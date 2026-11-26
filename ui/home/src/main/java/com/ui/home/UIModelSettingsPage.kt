@@ -290,7 +290,7 @@ fun UIModelSettingsPage(
                                         modifier = Modifier
                                             .uiControl(
                                                 shape = RoundedCornerShape(50),
-                                                color = if (selectedGroup) UIFriendBarTagBgBlue else Color.White.copy(alpha = 0.85f),
+                                                color = if (selectedGroup) UIFriendBarTagBgBlue else UIGlassSurfaceStrong,
                                             )
                                             .clickable { onGroupSelect(group.id) }
                                             .padding(horizontal = 12.dp, vertical = 6.dp),

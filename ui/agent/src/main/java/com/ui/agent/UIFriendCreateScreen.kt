@@ -959,7 +959,7 @@ private fun ModelVendorChip(
         modifier = Modifier
             .uiControl(
                 shape = RoundedCornerShape(50),
-                color = if (selected) UIFriendBarTagBgBlue else Color.White.copy(alpha = 0.9f)
+                color = if (selected) UIFriendBarTagBgBlue else UIGlassSurfaceStrong
             )
             .clickable { onClick() }
             .padding(horizontal = 12.dp, vertical = 7.dp),
@@ -1018,7 +1018,7 @@ private fun PriceRefreshButton(refreshing: Boolean, onClick: () -> Unit) {
         modifier = Modifier
             .uiControl(
                 shape = RoundedCornerShape(50),
-                color = Color.White.copy(alpha = 0.9f)
+                color = UIGlassSurfaceStrong
             )
             .clickable(enabled = !refreshing) { onClick() }
             .padding(horizontal = 10.dp, vertical = 5.dp),
@@ -1050,7 +1050,7 @@ private fun ModelOption(
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(UIRadiusControl))
-            .background(if (selected) UIFriendBarTagBgBlue else Color.White.copy(alpha = 0.9f))
+            .background(if (selected) UIFriendBarTagBgBlue else UIGlassSurfaceStrong)
             .clickable { onClick() }
             .padding(horizontal = 12.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically

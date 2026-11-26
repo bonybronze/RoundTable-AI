@@ -544,7 +544,7 @@ private fun ResumeCard(
                     text = if (resuming) "连接中…" else "接着打",
                     fontSize = 13.sp,
                     fontWeight = FontWeight.SemiBold,
-                    color = UIFriendBarTitleColor
+                    color = Color(0xFF171411)
                 )
             }
             Box(

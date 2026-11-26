@@ -40,6 +40,7 @@ import com.ui.common.theme.UIFriendBarRed
 import com.ui.common.theme.UIFriendBarTitleColor
 import com.ui.common.theme.UIDialogButtons
 import com.ui.common.theme.UIIosDialog
+import com.ui.common.theme.UIIsDarkTheme
 import com.ui.common.theme.UIRadiusControl
 import com.ui.werewolf.data.UIWerewolfDirection
 import com.ui.werewolf.data.UIWerewolfLive
@@ -110,29 +111,32 @@ fun UIWerewolfTableScreen(
     onReplayGodView: (Boolean) -> Unit = {},
 ) {
     val replay = live.replay
-    val night = live.night && !live.finished
+    val isGameNight = live.night && !live.finished
+    val appDark = UIIsDarkTheme
+    // 夜间模式下牌桌白昼阶段同样进入暗夜质感（暖铜暮色画布 + 深色气泡与控件），避免刺眼亮底；
+    // 只有标题「第 N 天/夜」、天体过场与草稿分桶仍严格跟随局内昼夜 [isGameNight]。
+    val night = isGameNight || appDark
     val textColor by animateColorAsState(
-        targetValue = if (night) NightText else UIFriendBarTitleColor,
-        animationSpec = tween(DAY_NIGHT_MS / 2),
+        targetValue = if (night) NightText else DayText,
+        animationSpec = tween(DAY_NIGHT_MS),
         label = "text"
     )
     val dimColor by animateColorAsState(
-        targetValue = if (night) NightDim else UIFriendBarItemSubtitleColor,
-        animationSpec = tween(DAY_NIGHT_MS / 2),
+        targetValue = if (night) NightDim else DayDim,
+        animationSpec = tween(DAY_NIGHT_MS),
         label = "dim"
     )
     val surface by animateColorAsState(
         targetValue = if (night) NightGlassSurface else DayGlassSurface,
-        animationSpec = tween(DAY_NIGHT_MS / 2),
+        animationSpec = tween(DAY_NIGHT_MS),
         label = "surface"
     )
 
-    // 背景整体按昼夜插值：白天图层乘 dayness、夜里图层乘 (1-dayness)。
-    // 用的是和文字、卡片同一段时长，天一黑是整片一起黑，不会出现
-    // 「字已经白了、天还亮着」那种半截状态。
+    // 背景整体按局内昼夜插值：与天体过场保持同一时长（DAY_NIGHT_MS），
+    // 白天入夜和夜里天亮都能匀速过渡，不会半途突然黑掉。
     val dayness by animateFloatAsState(
-        targetValue = if (night) 0f else 1f,
-        animationSpec = tween(DAY_NIGHT_MS / 2),
+        targetValue = if (isGameNight) 0f else 1f,
+        animationSpec = tween(DAY_NIGHT_MS),
         label = "dayness"
     )
 
@@ -157,7 +161,7 @@ fun UIWerewolfTableScreen(
 
     Box(modifier = Modifier.fillMaxSize()) {
         // 背景铺满整屏（含状态栏后面），内容再按安全区往里缩
-        TableBackdrop(dayness = dayness)
+        TableBackdrop(dayness = dayness, darkTheme = appDark)
 
         Column(modifier = Modifier.fillMaxSize().pageInsetsTop()) {
             TableTopBar(
@@ -171,11 +175,11 @@ fun UIWerewolfTableScreen(
                     replay != null -> "复盘演出"
                     // 结束时胜负最重要：原来它挤在底下那条状态条里，现在直接当标题
                     live.finished -> live.winnerLabel ?: "对局结束"
-                    night -> "第 ${live.day} 夜"
+                    isGameNight -> "第 ${live.day} 夜"
                     else -> "第 ${live.day} 天"
                 },
                 subtitle = when {
-                    replay != null -> "第 ${live.day} ${if (night) "夜" else "天"} · ${live.phaseLabel}"
+                    replay != null -> "第 ${live.day} ${if (isGameNight) "夜" else "天"} · ${live.phaseLabel}"
                     live.finished -> null
                     // 进度还没轮到（准备中、或是舞台还停在上一段朗读里）就只报阶段，
                     // 不编一个「0/8」出来
@@ -335,9 +339,9 @@ fun UIWerewolfTableScreen(
                     surface = surface,
                     seats = live.seats,
                     manualMarks = if (!live.spectating && !live.finished) manualMarks else emptyMap(),
-                    draftText = if (night) nightDraft else dayDraft,
+                    draftText = if (isGameNight) nightDraft else dayDraft,
                     onDraftChange = { updated ->
-                        if (night) nightDraft = updated else dayDraft = updated
+                        if (isGameNight) nightDraft = updated else dayDraft = updated
                     },
                     onSpeech = onSpeech,
                     onVote = onVote,
@@ -355,6 +359,7 @@ fun UIWerewolfTableScreen(
                     expanded = draftExpanded,
                     onToggleExpanded = { draftExpanded = !draftExpanded },
                     night = night,
+                    isGameNight = isGameNight,
                     isWolfSelf = live.selfFactionLabel == "狼人",
                     seats = live.seats,
                     selfSeat = live.selfSeat,
@@ -589,7 +594,7 @@ internal fun RetryStrip(
                     text = "放弃这一步",
                     fontSize = FsMeta,
                     fontWeight = FontWeight.Medium,
-                    color = if (night) Color(0xFFFFD8D6) else UIFriendBarItemSubtitleColor,
+                    color = if (night) Color(0xFFFFD8D6) else DayDim,
                     modifier = Modifier
                         .clip(RoundedCornerShape(50))
                         .background(if (night) NightControlFill else Color(0xCCFFFFFF))

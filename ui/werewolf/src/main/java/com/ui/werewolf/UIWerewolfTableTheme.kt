@@ -27,6 +27,10 @@ internal val FsBadge = 9.5.sp
 /** 座位卡最底下的模型名。 */
 internal val FsModel = 8.sp
 
+internal val DayText = Color(0xFF171411)
+
+internal val DayDim = Color(0xFF5A524A)
+
 internal val NightText = Color(0xFFF3ECE2)
 
 internal val NightDim = Color(0xFFB3A595)

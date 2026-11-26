@@ -413,8 +413,8 @@ private fun TargetDialogActions(
     onDismiss: () -> Unit,
 ) {
     val shape = RoundedCornerShape(UIRadiusControl)
-    val ctrlFill = if (night) NightControlFill else UIAtelierSand
-    val ctrlBorder = if (night) NightControlBorder else UIGlassStroke
+    val ctrlFill = if (night) NightControlFill else DayControlFill
+    val ctrlBorder = if (night) NightControlBorder else DayControlBorder
     val confirmReady = selectedSeat != null
     val confirmBrush = if (confirmReady) {
         Brush.linearGradient(listOf(theme.accent, theme.accentEnd))
