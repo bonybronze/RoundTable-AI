@@ -16,26 +16,40 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Mic
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.scale
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.ui.common.rememberSpeechToText
 import com.ui.common.theme.UIActionBrush
 import com.ui.common.theme.UIBlobBlue
 import com.ui.common.theme.UIFieldFill
@@ -371,6 +385,30 @@ internal fun SpeechInput(
     val setText: (String) -> Unit = { updated ->
         if (onExternalTextChange != null) onExternalTextChange(updated) else localText = updated
     }
+    var field by remember(externalText != null) {
+        mutableStateOf(TextFieldValue(text, TextRange(text.length)))
+    }
+    LaunchedEffect(text) {
+        if (text != field.text) {
+            field = TextFieldValue(text, TextRange(text.length))
+        }
+    }
+    var speechPrefix by remember { mutableStateOf("") }
+    var speechSuffix by remember { mutableStateOf("") }
+    val stt = rememberSpeechToText(
+        onStartSession = {
+            val start = field.selection.min.coerceIn(0, field.text.length)
+            val end = field.selection.max.coerceIn(0, field.text.length)
+            speechPrefix = field.text.substring(0, start)
+            speechSuffix = field.text.substring(end)
+        },
+        onTranscript = { recognized, _ ->
+            val updated = mergeDictationAtCursor(speechPrefix, speechSuffix, recognized)
+            field = updated
+            setText(updated.text)
+        },
+    )
+
     val fieldFill = if (night) NightControlFill else DayControlFill
     val fieldBorder = if (night) NightControlBorder else DayControlBorder
     val quickSeats = seats.filter { it.alive && it.seat != selfSeat }.sortedBy { it.seat }
@@ -394,7 +432,11 @@ internal fun SpeechInput(
                     label = "${s.seat}号",
                     night = night,
                     textColor = textColor,
-                    onClick = { setText(appendQuickToken(text, "${s.seat}号")) },
+                    onClick = {
+                        val updated = insertAtCursor(field, "${s.seat}号")
+                        field = updated
+                        setText(updated.text)
+                    },
                 )
             }
             quickWords.forEach { word ->
@@ -402,9 +444,30 @@ internal fun SpeechInput(
                     label = word,
                     night = night,
                     textColor = dimColor,
-                    onClick = { setText(appendQuickToken(text, word)) },
+                    onClick = {
+                        val updated = insertAtCursor(field, word)
+                        field = updated
+                        setText(updated.text)
+                    },
                 )
             }
+        }
+
+        val statusHint = when {
+            stt.listening -> "正在语音转写到输入框，说完停顿或点停止，确认后再点「发言」"
+            !stt.errorMessage.isNullOrBlank() -> stt.errorMessage
+            else -> null
+        }
+        if (statusHint != null) {
+            Text(
+                text = statusHint,
+                fontSize = 11.5.sp,
+                color = if (stt.listening) {
+                    if (night) SelfBlueNight else SelfBlue
+                } else {
+                    if (night) Color(0xFFFFB4B0) else FateRed
+                },
+            )
         }
 
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -413,10 +476,14 @@ internal fun SpeechInput(
                     .weight(1f)
                     .clip(RoundedCornerShape(UIRadiusControl))
                     .background(fieldFill)
-                    .border(0.8.dp, fieldBorder, RoundedCornerShape(UIRadiusControl))
+                    .border(
+                        0.8.dp,
+                        if (stt.listening) (if (night) SelfBlueNight else SelfBlue) else fieldBorder,
+                        RoundedCornerShape(UIRadiusControl),
+                    )
                     .padding(horizontal = 13.dp, vertical = 11.dp)
             ) {
-                if (text.isEmpty()) {
+                if (field.text.isEmpty()) {
                     Text(
                         text = "说点什么，其他人会据此投票",
                         fontSize = 13.5.sp,
@@ -424,8 +491,11 @@ internal fun SpeechInput(
                     )
                 }
                 BasicTextField(
-                    value = text,
-                    onValueChange = setText,
+                    value = field,
+                    onValueChange = { updated ->
+                        field = updated
+                        setText(updated.text)
+                    },
                     modifier = Modifier.fillMaxWidth(),
                     textStyle = TextStyle(fontSize = 15.sp, color = textColor),
                     cursorBrush = SolidColor(if (night) SelfBlueNight else SelfBlue),
@@ -433,7 +503,15 @@ internal fun SpeechInput(
                 )
             }
             Spacer(Modifier.width(8.dp))
-            val enabled = text.isNotBlank()
+            SttMicButton(
+                listening = stt.listening,
+                fieldFill = fieldFill,
+                fieldBorder = fieldBorder,
+                iconTint = textColor,
+                onClick = { stt.toggle() },
+            )
+            Spacer(Modifier.width(8.dp))
+            val enabled = field.text.isNotBlank()
             Box(
                 modifier = Modifier
                     .clip(RoundedCornerShape(UIRadiusControl))
@@ -445,8 +523,11 @@ internal fun SpeechInput(
                         else Modifier
                     )
                     .clickable(enabled = enabled) {
-                        onSubmit(text.trim())
+                        stt.stop()
+                        val outgoing = field.text.trim()
+                        field = TextFieldValue("")
                         setText("")
+                        onSubmit(outgoing)
                     }
                     .padding(horizontal = 18.dp, vertical = 11.dp)
             ) {
@@ -473,6 +554,7 @@ internal fun SpeechDraftDock(
     expanded: Boolean,
     onToggleExpanded: () -> Unit,
     night: Boolean,
+    isGameNight: Boolean = night,
     isWolfSelf: Boolean,
     seats: List<UIWerewolfSeatLive>,
     selfSeat: Int?,
@@ -487,6 +569,31 @@ internal fun SpeechDraftDock(
     val accent = if (night) SelfBlueNight else SelfBlue
     val quickSeats = seats.filter { it.alive && it.seat != selfSeat }.sortedBy { it.seat }
     val quickWords = listOf("金水", "查杀", "银水", "警徽流", "站边", "归票", "今天出", "认民", "过")
+
+    var draftField by remember { mutableStateOf(TextFieldValue(draft, TextRange(draft.length))) }
+    LaunchedEffect(draft) {
+        if (draft != draftField.text) {
+            draftField = TextFieldValue(draft, TextRange(draft.length))
+        }
+    }
+    var speechPrefix by remember { mutableStateOf("") }
+    var speechSuffix by remember { mutableStateOf("") }
+    val stt = rememberSpeechToText(
+        onStartSession = {
+            val start = draftField.selection.min.coerceIn(0, draftField.text.length)
+            val end = draftField.selection.max.coerceIn(0, draftField.text.length)
+            speechPrefix = draftField.text.substring(0, start)
+            speechSuffix = draftField.text.substring(end)
+        },
+        onTranscript = { recognized, _ ->
+            val updated = mergeDictationAtCursor(speechPrefix, speechSuffix, recognized)
+            draftField = updated
+            onDraftChange(updated.text)
+        },
+    )
+    LaunchedEffect(expanded) {
+        if (!expanded) stt.stop()
+    }
 
     Column(
         modifier = modifier
@@ -516,21 +623,22 @@ internal fun SpeechDraftDock(
                 color = accent,
             )
             val preview = when {
-                draft.isNotBlank() -> "${draft.replace('\n', ' ').trim()}（${draft.trim().length}字）"
-                night && isWolfSelf -> "趁等待预写白天发言草稿（不会发进夜聊）…"
-                night -> "趁等待预写明天白天发言草稿，轮到你自动填入…"
+                draftField.text.isNotBlank() ->
+                    "${draftField.text.replace('\n', ' ').trim()}（${draftField.text.trim().length}字）"
+                isGameNight && isWolfSelf -> "趁等待预写白天发言草稿（不会发进夜聊）…"
+                isGameNight -> "趁等待预写明天白天发言草稿，轮到你自动填入…"
                 else -> "趁等待预写发言草稿，轮到你自动填入…"
             }
             Text(
                 text = preview,
                 modifier = Modifier.weight(1f),
                 fontSize = 12.5.sp,
-                color = if (draft.isNotBlank()) textColor else dimColor,
+                color = if (draftField.text.isNotBlank()) textColor else dimColor,
                 maxLines = 1,
                 overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
             )
             Text(
-                text = if (expanded) "收起" else if (draft.isNotBlank()) "编辑" else "写草稿",
+                text = if (expanded) "收起" else if (draftField.text.isNotBlank()) "编辑" else "写草稿",
                 fontSize = 11.5.sp,
                 fontWeight = FontWeight.Medium,
                 color = accent,
@@ -550,7 +658,11 @@ internal fun SpeechDraftDock(
                         label = "${s.seat}号",
                         night = night,
                         textColor = textColor,
-                        onClick = { onDraftChange(appendQuickToken(draft, "${s.seat}号")) },
+                        onClick = {
+                            val updated = insertAtCursor(draftField, "${s.seat}号")
+                            draftField = updated
+                            onDraftChange(updated.text)
+                        },
                     )
                 }
                 quickWords.forEach { word ->
@@ -558,9 +670,26 @@ internal fun SpeechDraftDock(
                         label = word,
                         night = night,
                         textColor = dimColor,
-                        onClick = { onDraftChange(appendQuickToken(draft, word)) },
+                        onClick = {
+                            val updated = insertAtCursor(draftField, word)
+                            draftField = updated
+                            onDraftChange(updated.text)
+                        },
                     )
                 }
+            }
+
+            val draftHint = when {
+                stt.listening -> "正在语音录入草稿，说完停顿或点停止"
+                !stt.errorMessage.isNullOrBlank() -> stt.errorMessage
+                else -> null
+            }
+            if (draftHint != null) {
+                Text(
+                    text = draftHint,
+                    fontSize = 11.sp,
+                    color = if (stt.listening) accent else if (night) Color(0xFFFFB4B0) else FateRed,
+                )
             }
 
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -569,10 +698,14 @@ internal fun SpeechDraftDock(
                         .weight(1f)
                         .clip(RoundedCornerShape(UIRadiusControl))
                         .background(fieldFill)
-                        .border(0.8.dp, fieldBorder, RoundedCornerShape(UIRadiusControl))
+                        .border(
+                            0.8.dp,
+                            if (stt.listening) accent else fieldBorder,
+                            RoundedCornerShape(UIRadiusControl),
+                        )
                         .padding(horizontal = 12.dp, vertical = 9.dp),
                 ) {
-                    if (draft.isEmpty()) {
+                    if (draftField.text.isEmpty()) {
                         Text(
                             text = "提前记下你的站边、验人或归票思路，轮到发言自动带入",
                             fontSize = 12.5.sp,
@@ -580,15 +713,26 @@ internal fun SpeechDraftDock(
                         )
                     }
                     BasicTextField(
-                        value = draft,
-                        onValueChange = onDraftChange,
+                        value = draftField,
+                        onValueChange = { updated ->
+                            draftField = updated
+                            onDraftChange(updated.text)
+                        },
                         modifier = Modifier.fillMaxWidth(),
                         textStyle = TextStyle(fontSize = 14.sp, color = textColor),
                         cursorBrush = SolidColor(accent),
                         maxLines = 3,
                     )
                 }
-                if (draft.isNotBlank()) {
+                Spacer(Modifier.width(8.dp))
+                SttMicButton(
+                    listening = stt.listening,
+                    fieldFill = fieldFill,
+                    fieldBorder = fieldBorder,
+                    iconTint = textColor,
+                    onClick = { stt.toggle() },
+                )
+                if (draftField.text.isNotBlank()) {
                     Spacer(Modifier.width(8.dp))
                     Text(
                         text = "清空",
@@ -596,7 +740,11 @@ internal fun SpeechDraftDock(
                             .clip(RoundedCornerShape(UIRadiusControl))
                             .background(fieldFill)
                             .border(0.8.dp, fieldBorder, RoundedCornerShape(UIRadiusControl))
-                            .clickable { onDraftChange("") }
+                            .clickable {
+                                stt.stop()
+                                draftField = TextFieldValue("")
+                                onDraftChange("")
+                            }
                             .padding(horizontal = 12.dp, vertical = 9.dp),
                         fontSize = 12.5.sp,
                         color = dimColor,
@@ -604,6 +752,53 @@ internal fun SpeechDraftDock(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun SttMicButton(
+    listening: Boolean,
+    fieldFill: Color,
+    fieldBorder: Color,
+    iconTint: Color,
+    onClick: () -> Unit,
+) {
+    val shape = RoundedCornerShape(UIRadiusControl)
+    val pulseScale = if (listening) {
+        val transition = rememberInfiniteTransition(label = "micPulse")
+        transition.animateFloat(
+            initialValue = 1f,
+            targetValue = 1.12f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(650),
+                repeatMode = RepeatMode.Reverse,
+            ),
+            label = "micScale",
+        ).value
+    } else {
+        1f
+    }
+    Box(
+        modifier = Modifier
+            .size(40.dp)
+            .clip(shape)
+            .background(if (listening) FateRed else fieldFill)
+            .border(
+                width = if (listening) 1.dp else 0.8.dp,
+                color = if (listening) Color.White.copy(alpha = 0.45f) else fieldBorder,
+                shape = shape,
+            )
+            .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(
+            imageVector = Icons.Rounded.Mic,
+            contentDescription = if (listening) "停止语音输入" else "语音输入",
+            tint = if (listening) Color.White else iconTint,
+            modifier = Modifier
+                .size(20.dp)
+                .scale(pulseScale),
+        )
     }
 }
 
@@ -629,9 +824,32 @@ private fun QuickInsertChip(
     )
 }
 
-private fun appendQuickToken(current: String, token: String): String {
-    if (current.isBlank()) return token
-    return current + token
+internal fun insertAtCursor(current: TextFieldValue, token: String): TextFieldValue {
+    if (token.isEmpty()) return current
+    val start = current.selection.min.coerceIn(0, current.text.length)
+    val end = current.selection.max.coerceIn(0, current.text.length)
+    val updated = buildString(current.text.length + token.length) {
+        append(current.text, 0, start)
+        append(token)
+        append(current.text, end, current.text.length)
+    }
+    return TextFieldValue(
+        text = updated,
+        selection = TextRange(start + token.length),
+    )
+}
+
+internal fun mergeDictationAtCursor(
+    prefix: String,
+    suffix: String,
+    recognized: String,
+): TextFieldValue {
+    val clean = recognized.trim()
+    val updated = prefix + clean + suffix
+    return TextFieldValue(
+        text = updated,
+        selection = TextRange(prefix.length + clean.length),
+    )
 }
 
 @Composable
