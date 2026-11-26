@@ -87,15 +87,15 @@ class WerewolfSheriffTest {
     @Test
     fun `第 2 天顺延竞选时，第 2 夜倒牌者若当选警长仍能进入交徽流程`() {
         var mode = game()
-        // 第 1 夜刀 7 号 → 第 1 天竞选 1 号自爆顺延
+        // 第 1 夜刀 7 号 → 第 1 天竞选 1 号自爆顺延（4、5 号留在警上候选里）
         mode = mode.wolfVote(mapOf(1 to 7, 2 to 7, 3 to 7)).seerCheck(1).witchActSettled(heal = false)
-        mode = mode.signUpSheriff(setOf(1, 4)).wolfExplode(1).finishLastWords().beginWolfVote()
-        // 第 2 夜刀 5 号（女巫）：正常第 2 夜死者无遗言，但此时警徽顺延到第 2 天重新竞选
+        mode = mode.signUpSheriff(setOf(1, 4, 5)).wolfExplode(1).finishLastWords().beginWolfVote()
+        // 第 2 夜刀 5 号（女巫）：正常第 2 夜死者无遗言，但此时警徽顺延到第 2 天直接进入退水/投票
         mode = mode.wolfVote(mapOf(1 to 5, 2 to 5, 3 to 5)).seerCheck(2).witchActSettled(heal = false)
-        assertEquals(Phase.DAY_SHERIFF_SIGNUP, mode.phase)
-        assertTrue("第 2 夜倒牌未公布死讯的 5 号照常能上警", 5 in mode.sheriffEligibleSeats)
+        assertEquals(Phase.DAY_SHERIFF_WITHDRAW, mode.phase)
+        assertTrue("第 2 夜倒牌未公布死讯的 5 号照常保留在候选与在场名单中", 5 in mode.sheriffEligibleSeats && 5 in mode.sheriffCandidates)
 
-        val elected = mode.signUpSheriff(setOf(5))
+        val elected = mode.withdrawSheriff(setOf(4))
         assertEquals(5, elected.sheriffSeat)
         assertEquals(Phase.DAY_LAST_WORDS, elected.phase)
         assertEquals("倒牌当选警长必须排入交徽队列", listOf(5), elected.pendingLastWords)

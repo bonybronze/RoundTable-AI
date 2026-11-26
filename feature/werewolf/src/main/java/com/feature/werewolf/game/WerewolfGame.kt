@@ -1132,7 +1132,6 @@ data class WerewolfGame(
         var next = applyDeaths(listOf(seat to DeathCause.SELF_EXPLODE))
         // 出局立刻生效，但当夜狼队还要跟他商量：放进 ghost 名单，定刀结束才清掉。
         next = next.copy(ghostWolves = next.ghostWolves + seat)
-        next = next.copy(history = next.history + GameEvent.WolfExploded(next.day, seat))
 
         if (wasCampaigning) {
             val voids = next.sheriffElectionVoids + 1
@@ -1147,20 +1146,19 @@ data class WerewolfGame(
                         GameEvent.SheriffVacant(next.day, "连续两次竞选被自爆打断，警徽流失"),
                 )
             } else {
+                // 单爆顺延到次日：保留剩余警上候选人与全部上警名单（sheriffRunners），
+                // 第二天不再重新上警与竞选发言，而是直接进入退水与警下投票阶段。
                 next.copy(
-                    sheriffCandidates = emptyList(),
-                    sheriffRunners = emptyList(),
+                    sheriffCandidates = next.sheriffCandidates.filter { it != seat },
                     sheriffRound = 1,
                     sheriffElectionVoids = voids,
                     history = next.history + GameEvent.SheriffPostponed(next.day, seat),
                 )
             }
-            // 竞选自爆会把死讯的公布时机一起炸掉：有警长时，昨夜死讯压在
-            // pendingDawn 里等竞选结束才说（见 [settleNight]）。自爆直接跳过竞选，
-            // 这里不补的话，首夜死者会在一句「昨夜谁倒牌」都没播过的情况下直接留遗言，
-            // 而下一夜结算会把 pendingDawn 覆盖掉——这条死讯就永久消失了。
+            // 先补播压在 pendingDawn 里的昨夜死讯，再播「自爆直接进入黑夜」，避免先入夜后天亮。
             next = next.publishDawnIfHeld()
         }
+        next = next.copy(history = next.history + GameEvent.WolfExploded(next.day, seat))
 
         val winnerFaction = next.evaluateWinner()
         if (winnerFaction == Faction.GOOD) {
@@ -1507,11 +1505,10 @@ data class WerewolfGame(
         voteCandidates = null,
         ballots = emptyList(),
         pendingHunterSeat = null,
-        // 竞选最多办到选出来为止（被自爆打断就顺延到下一天），跨夜时把选举过程的
-        // 中间状态收干净；sheriffElectionDone / sheriffElectionVoids 留着，
-        // 它们记录的是「办完了没有」和「被打断过几次」
-        sheriffCandidates = emptyList(),
-        sheriffRunners = emptyList(),
+        // 若竞选被单爆顺延（!sheriffElectionDone），保留剩余候选人与上警名单供次日直接进入退水阶段；
+        // 选举已结束则清干净。
+        sheriffCandidates = if (sheriffElectionDone) emptyList() else sheriffCandidates,
+        sheriffRunners = if (sheriffElectionDone) emptyList() else sheriffRunners,
         sheriffRound = 1,
         pendingLastWords = emptyList(),
         afterLastWordsPhase = Phase.DAY_DISCUSSION,
@@ -1531,6 +1528,24 @@ data class WerewolfGame(
     private fun dayOpening(): WerewolfGame {
         val cleaned = if (pendingLastWords.contains(sheriffSeat)) this else dropDeadBadge()
         if (cleaned.config.hasSheriff && !cleaned.sheriffElectionDone) {
+            if (cleaned.sheriffElectionVoids > 0) {
+                val eligible = cleaned.sheriffEligibleSeats.toSet()
+                val remainingCandidates = cleaned.sheriffCandidates.filter { it in eligible }
+                return if (remainingCandidates.isEmpty()) {
+                    cleaned.copy(
+                        sheriffCandidates = emptyList(),
+                        sheriffRunners = emptyList(),
+                        sheriffElectionDone = true,
+                        history = cleaned.history + GameEvent.SheriffVacant(cleaned.day, "无人继续竞选，警徽流失"),
+                    ).afterSheriffElection()
+                } else {
+                    cleaned.copy(
+                        sheriffCandidates = remainingCandidates,
+                        sheriffRound = 1,
+                        phase = Phase.DAY_SHERIFF_WITHDRAW,
+                    )
+                }
+            }
             return cleaned.copy(phase = Phase.DAY_SHERIFF_SIGNUP)
         }
         return if (cleaned.pendingLastWords.isNotEmpty()) {

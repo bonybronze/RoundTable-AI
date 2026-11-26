@@ -253,9 +253,14 @@ object WerewolfDecisions {
             "现在除了你以外，还在竞选的是 ${list(remaining)}；" +
                 "他们如果全都退水，你直接当选。"
         }
+        val lead = if (game.sheriffElectionVoids > 0) {
+            "昨日竞选被自爆打断，今天不再上警或重说竞选发言，现在直接问你要不要**退水**（放弃竞选）。"
+        } else {
+            "竞选发言已经说完，现在问你要不要**退水**（放弃竞选）。"
+        }
         return StructuredSpec(
             instruction = "输出 {\"withdraw\": true 或 false, \"reason\": \"一句话理由\", \"note\": \"可选心证笔记\"}。" +
-                "竞选发言已经说完，现在问你要不要**退水**（放弃竞选）。" +
+                lead +
                 "退水的人不再被投票；首轮你也没有警长票（上过警的人首轮不投），" +
                 "但只要出现平票 PK，台上之外的人都能投，你这一轮照样有票。" +
                 stakes + INNER_REASON_HINT + BELIEF_NOTE_HINT,
