@@ -1515,7 +1515,11 @@ class WerewolfDirector(
             roundBoard = RoundBoard.of(table.game, seat),
             webSearch = webSearchFor(agent),
         )
-        val thinking = pacing.thinkingAllowed(seat, agent.thinkingEnabled)
+        // 如果所在并发批（如多人投票/上警）已经被玩家「催过」一次，排队候补进来的座位直接跳过慢思考，
+        // 避免点完一次催促后，下一批排队座位又各自陷入几十秒慢思考。
+        val batchAnchor = currentCoroutineContext()[NudgeBatchAnchor]?.epoch
+        val batchAlreadyNudged = batchAnchor != null && pacing.nudgeEpoch.value > batchAnchor
+        val thinking = pacing.thinkingAllowed(seat, agent.thinkingEnabled) && !batchAlreadyNudged
         val content = StringBuilder()
         val reasoning = StringBuilder()
         // 输入用量预先算好：system prompt 很长，没必要每 80ms 重算一遍。
@@ -1742,12 +1746,12 @@ class WerewolfDirector(
 
         // 思考被掐（玩家催了 / 思考复读 / 带着思考超时）且正文还没吐字：
         // 不直接扔掉前面的思考，带上已想内容关掉思考收尾，几秒拿到真正的发言。
-        // 完全没吐过任何思考的超时（链路真挂住）跳过收尾，避免对着死连接再等一轮。
+        // 完全没吐过任何思考（链路真挂住 / 还没首字响应）跳过收尾，避免对着死连接再等一轮。
         val concluded = if (
-            content.isEmpty() && !isHuman &&
-            (nudged || cutReasoningByDegeneration || (timedOut && reasoning.isNotBlank()))
+            content.isEmpty() && !isHuman && reasoning.isNotBlank() &&
+            (nudged || cutReasoningByDegeneration || timedOut)
         ) {
-            concludeSpeech(agent, messages, system, reasoning.toString())?.let { reply ->
+            concludeSpeech(agent, messages, system, reasoning.toString(), nudged = nudged)?.let { reply ->
                 usage = usage.plus(reply.usage)
                 reply.text
             }
@@ -1835,7 +1839,9 @@ class WerewolfDirector(
         // 深度思考是「角色属性 + 本局运行状态」相与：超时被关掉的座位，
         // 这一局剩下的步骤都按关着走，直到玩家在设置面板里手动打开。
         // 单轮覆盖排在最前面：它是一次性的，不写回任何状态。
-        val thinking = thinkingOverride ?: pacing.thinkingAllowed(seat, agent.thinkingEnabled)
+        val batchAnchor = currentCoroutineContext()[NudgeBatchAnchor]?.epoch
+        val batchAlreadyNudged = batchAnchor != null && pacing.nudgeEpoch.value > batchAnchor
+        val thinking = (thinkingOverride ?: pacing.thinkingAllowed(seat, agent.thinkingEnabled)) && !batchAlreadyNudged
         var lastPush = 0L
         // 抢到思考框才推：并发阶段好几个人同时在响，见 [thinkingOwner]
         var holdsBubble = false
@@ -2031,8 +2037,8 @@ class WerewolfDirector(
         if (outcome != null) return outcome
 
         // 思考被掐（玩家催了 / 思考复读 / 带着思考超时）：带上已想内容关思考收尾，
-        // 尽量拿到真实决定而不是直接随机兜底。完全没吐思考的超时直接兜底，不拖死连接。
-        if (!isHuman && (nudged || reasoningDegenerated || (timedOut && latestReasoning.isNotBlank()))) {
+        // 尽量拿到真实决定而不是直接随机兜底。完全没吐思考（链路卡死或本就关着思考）直接兜底，不拖死连接。
+        if (!isHuman && latestReasoning.isNotBlank() && (nudged || reasoningDegenerated || timedOut)) {
             val concluded = concludeDecision(
                 agent = agent,
                 messages = messages,
@@ -2041,6 +2047,7 @@ class WerewolfDirector(
                 fallback = fallback,
                 accumulatedReasoning = latestReasoning,
                 timedOut = timedOut,
+                nudged = nudged,
             )
             if (concluded != null) return concluded
         }
@@ -2068,29 +2075,22 @@ class WerewolfDirector(
         messages: List<ChatMessage>,
         system: String,
         accumulatedReasoning: String,
+        nudged: Boolean = false,
     ): com.core.ai.model.ChatReply? {
-        val timeoutMs = pacing.overrideConcludeMs ?: CONCLUDE_TIMEOUT_MS
         val concludeMessages = buildConcludeMessages(
             messages = messages,
             accumulatedReasoning = accumulatedReasoning,
             directive = "思考时间到此为止，不要再继续分析或纠结，请立刻直接说出你的最终发言。",
         )
-        return try {
-            withTimeoutOrNull(timeoutMs) {
-                agent.ai.chatWithUsage(
-                    messages = concludeMessages,
-                    model = agent.model,
-                    systemPrompt = system,
-                    enableThinking = false,
-                    jsonMode = false,
-                    webSearch = false,
-                )
-            }
-        } catch (cancelled: CancellationException) {
-            if (!currentCoroutineContext().isActive) throw cancelled
-            null
-        } catch (_: Throwable) {
-            null
+        return runConcludeWithNudgeWatch(nudged = nudged) {
+            agent.ai.chatWithUsage(
+                messages = concludeMessages,
+                model = agent.model,
+                systemPrompt = system,
+                enableThinking = false,
+                jsonMode = false,
+                webSearch = false,
+            )
         }
     }
 
@@ -2105,31 +2105,61 @@ class WerewolfDirector(
         fallback: () -> T,
         accumulatedReasoning: String,
         timedOut: Boolean,
+        nudged: Boolean = false,
     ): StructuredOutcome<T>? {
-        val timeoutMs = pacing.overrideConcludeMs ?: CONCLUDE_TIMEOUT_MS
         val concludeMessages = buildConcludeMessages(
             messages = messages,
             accumulatedReasoning = accumulatedReasoning,
             directive = "思考到此为止，不要再继续分析，请立刻直接输出符合要求的 JSON 决定。",
         )
+        return runConcludeWithNudgeWatch(nudged = nudged) {
+            agent.ai.decide(
+                messages = concludeMessages,
+                model = agent.model,
+                spec = spec,
+                fallback = fallback,
+                systemPrompt = system,
+                enableThinking = false,
+                maxAttempts = 1,
+                onReasoning = null,
+                webSearch = false,
+            )
+        }?.let { res ->
+            res.copy(
+                reasoning = res.reasoning.ifBlank { accumulatedReasoning },
+                timedOut = timedOut || res.timedOut,
+            )
+        }
+    }
+
+    /**
+     * 执行收尾请求：玩家主动「催一下」进来的用更短时限，且若在收尾期间再次点击「催一下」
+     * 立刻打断收尾转入兜底，杜绝连点「催一下」却还要傻等 25 秒的卡顿感。
+     */
+    private suspend fun <T> runConcludeWithNudgeWatch(
+        nudged: Boolean,
+        block: suspend () -> T,
+    ): T? {
+        val timeoutMs = pacing.overrideConcludeMs
+            ?: if (nudged) NUDGE_CONCLUDE_TIMEOUT_MS else CONCLUDE_TIMEOUT_MS
+        val startNudge = pacing.nudgeEpoch.value
         return try {
-            withTimeoutOrNull(timeoutMs) {
-                agent.ai.decide(
-                    messages = concludeMessages,
-                    model = agent.model,
-                    spec = spec,
-                    fallback = fallback,
-                    systemPrompt = system,
-                    enableThinking = false,
-                    maxAttempts = 1,
-                    onReasoning = null,
-                    webSearch = false,
-                )
-            }?.let { res ->
-                res.copy(
-                    reasoning = res.reasoning.ifBlank { accumulatedReasoning },
-                    timedOut = timedOut || res.timedOut,
-                )
+            coroutineScope {
+                var abortedByRenudge = false
+                val worker = async { block() }
+                val watcher = launch {
+                    pacing.nudgeEpoch.first { it > startNudge }
+                    abortedByRenudge = true
+                    worker.cancel()
+                }
+                try {
+                    withTimeoutOrNull(timeoutMs) { worker.await() }
+                } catch (cancelled: CancellationException) {
+                    if (!currentCoroutineContext().isActive) throw cancelled
+                    if (abortedByRenudge) null else throw cancelled
+                } finally {
+                    watcher.cancel()
+                }
             }
         } catch (cancelled: CancellationException) {
             if (!currentCoroutineContext().isActive) throw cancelled
@@ -2836,22 +2866,13 @@ class WerewolfDirector(
         val fastWindow = if (useSlowLane) (window - 1).coerceAtLeast(1) else window
         val gate = Semaphore(fastWindow)
         onTick(0, items.size, pending.toList())
+        val batchAnchor = NudgeBatchAnchor(pacing.nudgeEpoch.value)
         return coroutineScope {
-            items.map { item ->
-                async {
-                    if (useSlowLane && item == slowLane) {
-                        // 慢车道：不占 gate，独占运行
-                        val result = block(item)
-                        synchronized(lock) {
-                            done++
-                            pending.remove(item)
-                        }
-                        onTick(done, items.size, pending.toList())
-                        result
-                    } else {
-                        // 快车道：抢许可，空出补位。acquire 在 try 外，取消时不多 release。
-                        gate.acquire()
-                        try {
+            withContext(batchAnchor) {
+                items.map { item ->
+                    async {
+                        if (useSlowLane && item == slowLane) {
+                            // 慢车道：不占 gate，独占运行
                             val result = block(item)
                             synchronized(lock) {
                                 done++
@@ -2859,12 +2880,24 @@ class WerewolfDirector(
                             }
                             onTick(done, items.size, pending.toList())
                             result
-                        } finally {
-                            gate.release()
+                        } else {
+                            // 快车道：抢许可，空出补位。acquire 在 try 外，取消时不多 release。
+                            gate.acquire()
+                            try {
+                                val result = block(item)
+                                synchronized(lock) {
+                                    done++
+                                    pending.remove(item)
+                                }
+                                onTick(done, items.size, pending.toList())
+                                result
+                            } finally {
+                                gate.release()
+                            }
                         }
                     }
-                }
-            }.awaitAll()
+                }.awaitAll()
+            }
         }
     }
 
@@ -2962,6 +2995,9 @@ class WerewolfDirector(
         /** 「催一下」或思考被掐后的收尾请求时限（关思考发一次性请求，通常几秒回来）。 */
         const val CONCLUDE_TIMEOUT_MS = 25_000L
 
+        /** 玩家主动点「催一下」后的收尾时限：比后台超时收尾更干脆。 */
+        const val NUDGE_CONCLUDE_TIMEOUT_MS = 10_000L
+
         /** 收尾请求带回去的已思考尾部字数：留最新推理结论，不撑爆上下文。 */
         const val CONCLUDE_REASONING_CHARS = 1_500
 
@@ -2974,4 +3010,8 @@ class WerewolfDirector(
          */
         const val SILENT_SPEECH = "……我这轮先听大家的。"
     }
+}
+
+private data class NudgeBatchAnchor(val epoch: Long) : kotlin.coroutines.AbstractCoroutineContextElement(Key) {
+    companion object Key : kotlin.coroutines.CoroutineContext.Key<NudgeBatchAnchor>
 }
