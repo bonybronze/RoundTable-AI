@@ -388,7 +388,7 @@ class WerewolfDirectorTest {
 
         val result = director.sheriffSpeech(WerewolfTable(game))
 
-        assertFalse("单爆只是顺延，下一次天亮还要上警", result.game.sheriffElectionDone)
+        assertFalse("单爆只是顺延，下一次天亮继续退水投票", result.game.sheriffElectionDone)
         assertTrue(
             "要记下这次顺延",
             result.game.history.any { it is GameEvent.SheriffPostponed },

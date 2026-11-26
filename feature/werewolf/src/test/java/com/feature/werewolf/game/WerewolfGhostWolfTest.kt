@@ -65,11 +65,15 @@ class WerewolfGhostWolfTest {
 
     @Test
     fun `警长竞选里自爆仍然中止本次选举`() {
-        val exploded = day().copy(phase = Phase.DAY_SHERIFF_SPEECH, sheriffCandidates = listOf(1, 2))
-            .wolfExplode(1)
+        val exploded = day().copy(
+            phase = Phase.DAY_SHERIFF_SPEECH,
+            sheriffCandidates = listOf(1, 2),
+            sheriffRunners = listOf(1, 2),
+        ).wolfExplode(1)
 
         assertFalse("单爆不吞警徽，选举只是顺延", exploded.sheriffElectionDone)
-        assertTrue("候选人清空", exploded.sheriffCandidates.isEmpty())
+        assertEquals("保留剩余警上候选人供次日直接退水", listOf(2), exploded.sheriffCandidates)
+        assertEquals("保留上警名单", listOf(1, 2), exploded.sheriffRunners)
         assertTrue(
             "要留下「警徽顺延」这条播报",
             exploded.history.any { it is GameEvent.SheriffPostponed },

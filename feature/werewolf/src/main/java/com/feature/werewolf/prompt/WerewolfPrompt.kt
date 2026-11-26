@@ -290,7 +290,7 @@ object WerewolfPrompt {
         }
         is GameEvent.SheriffWithdrawn -> "${seatsText(event.seats)}退水，退出竞选"
         is GameEvent.SheriffVacant -> "没有警长（${event.reason}）"
-        is GameEvent.SheriffPostponed -> "竞选被自爆打断，警徽顺延到明天再选"
+        is GameEvent.SheriffPostponed -> "竞选被自爆打断，警徽顺延到明天（次日直接退水投票）"
         is GameEvent.SheriffPk -> null
         is GameEvent.SheriffBadgePassed ->
             if (event.toSeat == null) "警徽作废" else "警徽交给 ${event.toSeat} 号"
@@ -330,7 +330,7 @@ object WerewolfPrompt {
         }
         is GameEvent.SheriffWithdrawn -> "第${event.day}天：${seatsText(event.seats)}退水，退出竞选"
         is GameEvent.SheriffVacant -> "第${event.day}天：本局没有警长（${event.reason}）"
-        is GameEvent.SheriffPostponed -> "第${event.day}天：${event.seat} 号自爆，警长竞选中止，警徽顺延到下一个白天"
+        is GameEvent.SheriffPostponed -> "第${event.day}天：${event.seat} 号自爆，警长竞选中止，警徽顺延到下一个白天（次日直接退水并警下投票）"
         is GameEvent.SheriffPk -> "第${event.day}天：警长投票平票（${seatsText(event.seats)}），进入 PK 发言"
         is GameEvent.SheriffBadgePassed -> if (event.toSeat == null) {
             "第${event.day}天：警长 ${event.fromSeat} 号出局，警徽没有交出，已作废"

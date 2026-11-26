@@ -253,6 +253,7 @@ class WerewolfPromptTest {
         assertTrue(guardPrompt.contains("守救同归"))
         assertTrue(guardPrompt.contains("上警只是举手报名"))
         assertTrue(guardPrompt.contains("双爆"))
+        assertTrue("硬规则需说明单爆顺延后次日不再重新上警，直接退水与警下投票", guardPrompt.contains("次日不再重新上警"))
         assertTrue(guardPrompt.contains("不能投自己"))
         assertTrue(guardPrompt.contains("PK 发言后不再退水"))
         assertTrue(guardPrompt.contains("先遗言、再开枪"))
@@ -367,6 +368,12 @@ class WerewolfPromptTest {
 
         val seerWithdraw = WerewolfPrompt.task(sheriffGame.copy(phase = Phase.DAY_SHERIFF_WITHDRAW), seat = 3)
         assertTrue("真预言家退水阶段应坚定争徽", seerWithdraw.contains("不要退水"))
+
+        val postponedWithdraw = WerewolfPrompt.task(
+            sheriffGame.copy(day = 2, phase = Phase.DAY_SHERIFF_WITHDRAW, sheriffElectionVoids = 1),
+            seat = 3,
+        )
+        assertTrue("顺延次日退水应说明昨天被自爆打断、跳过上警直接退水", postponedWithdraw.contains("不再重新上警"))
     }
 
     @Test
