@@ -43,6 +43,7 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
+import java.util.concurrent.atomic.AtomicLong
 import kotlin.random.Random
 
 /**
@@ -1538,6 +1539,8 @@ class WerewolfDirector(
         var cutReasoningByDegeneration = false
         // 玩家点了「催一下」：掐断当前思考，带着已想内容关思考直接收尾。
         var nudged = false
+        val started = System.currentTimeMillis()
+        val lastProgressAt = AtomicLong(started)
         val isHuman = agent.ai is HumanSeatAI
         val startNudge = pacing.nudgeEpoch.value
 
@@ -1553,6 +1556,7 @@ class WerewolfDirector(
             ).takeWhile { delta ->
                 if (delta.timeoutDegraded) degradedByTimeout = true
                 if (delta.content.isEmpty() && delta.reasoning.isEmpty()) return@takeWhile true
+                lastProgressAt.set(System.currentTimeMillis())
                 content.append(delta.content)
                 reasoning.append(delta.reasoning)
                 // 退化检测放在推送之前：命中就把正文截到退化起点，并掐断上游。
@@ -1610,7 +1614,6 @@ class WerewolfDirector(
         val thinkingMs = pacing.limitMs(TurnKind.DECISION)
         val speechMs = pacing.limitMs(TurnKind.SPEECH)
         val bounded = (thinkingMs > 0 || speechMs > 0) && !isHuman
-        val started = System.currentTimeMillis()
         var timedOut = false
         // 真正掐下去的那一段的上限：思考段超时和发言段超时，提示里报的秒数不一样
         var timedOutLimitMs = 0L
@@ -1622,7 +1625,7 @@ class WerewolfDirector(
                 consume()
             } else {
                 // withTimeout 表达不了「跑着跑着换一个 deadline」（吐字的时刻因模型而异），
-                // 同时还要在「不限」档位下响应玩家的「催一下」广播——统一用协程 + 监听收口。
+                // 同时还要监控流式有效增量静默卡死，并在「不限」档位下响应玩家的「催一下」广播。
                 coroutineScope {
                     val worker = launch { consume() }
                     val nudgeWatcher = launch {
@@ -1631,32 +1634,46 @@ class WerewolfDirector(
                         worker.cancel()
                     }
                     try {
-                        if (!bounded) {
-                            worker.join()
-                        } else {
-                            while (worker.isActive) {
-                                if (speechStartedAt == 0L && content.isNotEmpty()) {
-                                    speechStartedAt = System.currentTimeMillis()
-                                }
-                                val segmentMs = if (speechStartedAt > 0L) speechMs else thinkingMs
-                                if (segmentMs <= 0L) {
-                                    // 本段不限。两段都不限不会进到这里（外层已拦），
-                                    // 所以另一段必然有限：轮询等收工或等段切换，切换后换 deadline。
-                                    if (withTimeoutOrNull(SEGMENT_POLL_MS) { worker.join() } != null) break
-                                    continue
-                                }
-                                val wait = (if (speechStartedAt > 0L) speechStartedAt else started) +
-                                    segmentMs - System.currentTimeMillis()
-                                if (wait <= 0) {
+                        while (worker.isActive) {
+                            if (speechStartedAt == 0L && content.isNotEmpty()) {
+                                speechStartedAt = System.currentTimeMillis()
+                            }
+                            val now = System.currentTimeMillis()
+                            val segmentMs = if (bounded) {
+                                if (speechStartedAt > 0L) speechMs else thinkingMs
+                            } else {
+                                0L
+                            }
+                            val segmentRemaining = if (segmentMs > 0L) {
+                                (if (speechStartedAt > 0L) speechStartedAt else started) + segmentMs - now
+                            } else {
+                                0L
+                            }
+                            val startedOutput = content.isNotEmpty() || reasoning.isNotEmpty()
+                            val stallMs = pacing.streamStallMs(startedOutput = startedOutput, bounded = bounded)
+                            val stallRemaining = if (stallMs > 0L) lastProgressAt.get() + stallMs - now else 0L
+                            when (
+                                val step = resolveWatchWait(
+                                    segmentRemainingMs = segmentRemaining,
+                                    segmentLimitMs = segmentMs,
+                                    stallRemainingMs = stallRemaining,
+                                    stallLimitMs = stallMs,
+                                    pollMs = SEGMENT_POLL_MS,
+                                )
+                            ) {
+                                is WatchWait.Timeout -> {
                                     timedOut = true
-                                    timedOutLimitMs = segmentMs
-                                    // 我们掐的：取消 worker 是正常收尾，不会把异常抛给外层
+                                    timedOutLimitMs = step.limitMs
                                     worker.cancel()
                                     break
                                 }
-                                // 等 worker 收工，最多等到本段的 deadline：谁先到算谁的。
-                                // 到点没等到（返回 null）就回循环再看一眼——可能刚好吐字，时钟要换段。
-                                if (withTimeoutOrNull(wait) { worker.join() } != null) break
+                                is WatchWait.Sleep -> {
+                                    if (withTimeoutOrNull(step.ms) { worker.join() } != null) break
+                                }
+                                WatchWait.Infinite -> {
+                                    worker.join()
+                                    break
+                                }
                             }
                         }
                     } finally {
@@ -1668,9 +1685,8 @@ class WerewolfDirector(
             // 和 [ask] 同一条规矩：外层还活着说明是这次时限到了；
             // 外层已经取消（退出、暂停、换局）就照常抛
             if (!currentCoroutineContext().isActive) throw cancelled
-            if (!bounded && !nudged) throw cancelled
-            if (!nudged) {
-                timedOut = true
+            if (!timedOut && !nudged) throw cancelled
+            if (!nudged && timedOutLimitMs == 0L) {
                 timedOutLimitMs = if (speechStartedAt > 0L) speechMs else thinkingMs
             }
         } catch (error: Throwable) {
@@ -1883,9 +1899,11 @@ class WerewolfDirector(
             roundBoard = RoundBoard.of(table.game, seat),
         )
         var timedOut = false
+        var timedOutLimitMs = limitMs
         var nudged = false
         var reasoningDegenerated = false
         var latestReasoning = ""
+        val lastProgressAt = AtomicLong(started)
 
         val outcome = try {
             suspend fun call(onReasoningCb: (suspend (String) -> Unit)?): StructuredOutcome<T> =
@@ -1908,6 +1926,7 @@ class WerewolfDirector(
                     lateinit var worker: Job
                     val onReasoningWrapped: (suspend (String) -> Unit)? = if (thinking) {
                         { reasoning ->
+                            lastProgressAt.set(System.currentTimeMillis())
                             val cut = SpeechDegeneration.cutReasoningIndex(reasoning)
                             if (cut != null) {
                                 latestReasoning = reasoning.substring(0, cut).trimEnd()
@@ -1930,13 +1949,39 @@ class WerewolfDirector(
                         worker.cancel()
                     }
                     try {
-                        if (bounded) {
-                            if (withTimeoutOrNull(limitMs) { worker.join() } == null) {
-                                timedOut = true
-                                worker.cancel()
+                        while (worker.isActive) {
+                            val now = System.currentTimeMillis()
+                            val segmentMs = if (bounded) limitMs else 0L
+                            val segmentRemaining = if (segmentMs > 0L) started + segmentMs - now else 0L
+                            val stallMs = if (thinking) {
+                                pacing.streamStallMs(startedOutput = latestReasoning.isNotEmpty(), bounded = bounded)
+                            } else {
+                                0L
                             }
-                        } else {
-                            worker.join()
+                            val stallRemaining = if (stallMs > 0L) lastProgressAt.get() + stallMs - now else 0L
+                            when (
+                                val step = resolveWatchWait(
+                                    segmentRemainingMs = segmentRemaining,
+                                    segmentLimitMs = segmentMs,
+                                    stallRemainingMs = stallRemaining,
+                                    stallLimitMs = stallMs,
+                                    pollMs = SEGMENT_POLL_MS,
+                                )
+                            ) {
+                                is WatchWait.Timeout -> {
+                                    timedOut = true
+                                    timedOutLimitMs = step.limitMs
+                                    worker.cancel()
+                                    break
+                                }
+                                is WatchWait.Sleep -> {
+                                    if (withTimeoutOrNull(step.ms) { worker.join() } != null) break
+                                }
+                                WatchWait.Infinite -> {
+                                    worker.join()
+                                    break
+                                }
+                            }
                         }
                     } finally {
                         nudgeWatcher.cancel()
@@ -1949,8 +1994,7 @@ class WerewolfDirector(
             // - 内层时限/催一下/思考复读取消了 worker → 外层 context 还是活的；
             // - 用户退出 / 暂停 / 换局 → 外层已经 inactive，照常往上抛，别伪装成超时。
             if (!currentCoroutineContext().isActive) throw cancelled
-            if (!bounded && !nudged && !reasoningDegenerated) throw cancelled
-            if (!nudged && !reasoningDegenerated) timedOut = true
+            if (!timedOut && !nudged && !reasoningDegenerated) throw cancelled
             null
         } catch (error: Throwable) {
             recordFailedActor(seat, table.game.playerAt(seat).name, agent)
@@ -1965,7 +2009,7 @@ class WerewolfDirector(
 
         val elapsed = System.currentTimeMillis() - started
         // 两种超时都要关思考：
-        // - timedOut：外层时限掐断了请求；
+        // - timedOut：外层时限或流式静默看门狗掐断了请求；
         // - outcome.timedOut：decide 内部超时后降级重试/兜底，正常返回了结果。
         // 玩家主动「催一下」或思考复读不算超时，不因此永久关掉该座位思考。
         if (timedOut || outcome?.timedOut == true) {
@@ -1974,7 +2018,7 @@ class WerewolfDirector(
                 TurnTimeout(
                     seat = seat,
                     kind = TurnKind.DECISION,
-                    limitMs = limitMs,
+                    limitMs = timedOutLimitMs,
                     elapsedMs = elapsed,
                     phase = phase,
                     thinkingDisabled = disabled,
@@ -2829,6 +2873,33 @@ class WerewolfDirector(
         val timings = pacing.timings.value
         val slowest = seats.maxByOrNull { timings[it]?.averageMs ?: 0L } ?: return null
         return slowest.takeIf { (timings[slowest]?.averageMs ?: 0L) > 0L }
+    }
+
+    private sealed interface WatchWait {
+        data class Timeout(val limitMs: Long) : WatchWait
+        data class Sleep(val ms: Long) : WatchWait
+        data object Infinite : WatchWait
+    }
+
+    /**
+     * 计算下一次看门狗休眠/判定动作：兼顾段总时限与「流式无新字静默」上限。
+     */
+    private fun resolveWatchWait(
+        segmentRemainingMs: Long,
+        segmentLimitMs: Long,
+        stallRemainingMs: Long,
+        stallLimitMs: Long,
+        pollMs: Long,
+    ): WatchWait {
+        if (segmentLimitMs > 0L && segmentRemainingMs <= 0L) return WatchWait.Timeout(segmentLimitMs)
+        if (stallLimitMs > 0L && stallRemainingMs <= 0L) return WatchWait.Timeout(stallLimitMs)
+        val waits = buildList {
+            if (segmentLimitMs > 0L) add(segmentRemainingMs)
+            if (stallLimitMs > 0L) add(stallRemainingMs)
+            if (segmentLimitMs <= 0L || stallLimitMs > 0L) add(pollMs)
+        }
+        val next = waits.minOrNull() ?: return WatchWait.Infinite
+        return WatchWait.Sleep(next.coerceAtLeast(1L))
     }
 
     private companion object {
