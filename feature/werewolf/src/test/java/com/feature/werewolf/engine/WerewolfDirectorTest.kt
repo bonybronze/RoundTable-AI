@@ -2575,4 +2575,175 @@ class WerewolfDirectorTest {
         assertEquals("三路合并完成后应推进到女巫阶段", Phase.NIGHT_WITCH, resumed.game.phase)
     }
 
+    @Test
+    fun `不限时档位下发言思考半截卡死不再吐字，超过静默阈值后带已想内容走收尾兜底`() = runBlocking {
+        val pacing = WerewolfPacing(limit = WerewolfTurnLimit.UNLIMITED)
+        pacing.overrideStallMs = 120L
+        val timeouts = mutableListOf<TurnTimeout>()
+        var concludeSawReasoning = false
+
+        val frozenThinkingAI = object : IAI {
+            override suspend fun requestModel() = Unit
+            override var modelSet: MutableSet<String> = mutableSetOf()
+            override var brandName: String = "卡思考"
+            override var company: String = "测试"
+
+            override fun chatStream(
+                messages: List<ChatMessage>,
+                model: String,
+                systemPrompt: String?,
+                enableThinking: Boolean,
+                jsonMode: Boolean,
+                webSearch: Boolean,
+            ): kotlinx.coroutines.flow.Flow<ChatDelta> = kotlinx.coroutines.flow.flow {
+                emit(ChatDelta(reasoning = "Final check on length: 3-5 sentences, check. N"))
+                // 持续模拟心跳空包不断重置底层 socket，但没有任何新字输出
+                repeat(40) {
+                    delay(50L)
+                    emit(ChatDelta())
+                }
+            }
+
+            override suspend fun chat(
+                messages: List<ChatMessage>,
+                model: String,
+                systemPrompt: String?,
+                enableThinking: Boolean,
+                jsonMode: Boolean,
+                webSearch: Boolean,
+            ): String {
+                concludeSawReasoning = messages.any { it.content.contains("Final check") }
+                return "2 号上警表水，先听后置位起跳。"
+            }
+
+            @Deprecated("测试用不到")
+            override suspend fun chat(message: String, model: String): String = "过。"
+        }
+
+        val game = standard9().copy(phase = Phase.DAY_DISCUSSION)
+        val agents = game.players.associate { p ->
+            p.seat to SeatAgent(
+                ai = if (p.seat == 2) frozenThinkingAI else ScriptedAI(listOf("过。")),
+                model = "test",
+                thinkingEnabled = true,
+            )
+        }
+        val director = WerewolfDirector(agents = agents, pacing = pacing, onTimedOut = { timeouts += it })
+        val result = director.discussion(WerewolfTable(game))
+
+        val speech2 = result.transcript.first { it.seat == 2 && it.kind == MessageKind.SPEECH }
+        assertTrue("带已想内容收尾应拿到有效发言：${speech2.text}", speech2.text.contains("2 号上警表水"))
+        assertTrue("收尾请求应带上卡住前的思考文本", concludeSawReasoning)
+        assertTrue("应触发静默超时通知", timeouts.any { it.seat == 2 && it.kind == TurnKind.SPEECH })
+        assertEquals(1, pacing.timings.value.getValue(2).timeouts)
+    }
+
+    @Test
+    fun `不限时档位下发言完全哑火静默卡死，按兜底空话推进不卡死牌桌`() = runBlocking {
+        val pacing = WerewolfPacing(limit = WerewolfTurnLimit.UNLIMITED)
+        pacing.overrideStallMs = 100L
+        val timeouts = mutableListOf<TurnTimeout>()
+
+        val silentHangAI = object : IAI {
+            override suspend fun requestModel() = Unit
+            override var modelSet: MutableSet<String> = mutableSetOf()
+            override var brandName: String = "哑火"
+            override var company: String = "测试"
+
+            override fun chatStream(
+                messages: List<ChatMessage>,
+                model: String,
+                systemPrompt: String?,
+                enableThinking: Boolean,
+                jsonMode: Boolean,
+                webSearch: Boolean,
+            ): kotlinx.coroutines.flow.Flow<ChatDelta> = kotlinx.coroutines.flow.flow {
+                delay(10_000L)
+            }
+
+            override suspend fun chat(
+                messages: List<ChatMessage>,
+                model: String,
+                systemPrompt: String?,
+                enableThinking: Boolean,
+                jsonMode: Boolean,
+                webSearch: Boolean,
+            ): String = "过。"
+
+            @Deprecated("测试用不到")
+            override suspend fun chat(message: String, model: String): String = "过。"
+        }
+
+        val game = standard9().copy(phase = Phase.DAY_DISCUSSION)
+        val agents = game.players.associate { p ->
+            p.seat to SeatAgent(
+                ai = if (p.seat == 2) silentHangAI else ScriptedAI(listOf("我跟票。")),
+                model = "test",
+                thinkingEnabled = true,
+            )
+        }
+        val director = WerewolfDirector(agents = agents, pacing = pacing, onTimedOut = { timeouts += it })
+        val result = director.discussion(WerewolfTable(game))
+
+        val speech2 = result.transcript.first { it.seat == 2 && it.kind == MessageKind.SPEECH }
+        assertEquals("一字未吐卡死应走认输兜底话术", "……我这轮先听大家的。", speech2.text)
+        assertTrue("应记录静默超时", timeouts.any { it.seat == 2 })
+    }
+
+    @Test
+    fun `发言持续流畅吐出思考增量时不误判为卡死`() = runBlocking {
+        val pacing = WerewolfPacing(limit = WerewolfTurnLimit.UNLIMITED)
+        pacing.overrideStallMs = 120L
+
+        val steadyThinkingAI = object : IAI {
+            override suspend fun requestModel() = Unit
+            override var modelSet: MutableSet<String> = mutableSetOf()
+            override var brandName: String = "稳步推理"
+            override var company: String = "测试"
+
+            override fun chatStream(
+                messages: List<ChatMessage>,
+                model: String,
+                systemPrompt: String?,
+                enableThinking: Boolean,
+                jsonMode: Boolean,
+                webSearch: Boolean,
+            ): kotlinx.coroutines.flow.Flow<ChatDelta> = kotlinx.coroutines.flow.flow {
+                // 总耗时 240ms > overrideStallMs(120ms)，但每 60ms 都有新思考文本吐出
+                repeat(4) { step ->
+                    delay(60L)
+                    emit(ChatDelta(reasoning = "分析第${step + 1}步 "))
+                }
+                emit(ChatDelta(content = "我听清前排逻辑，暂时出 7 号。"))
+            }
+
+            override suspend fun chat(
+                messages: List<ChatMessage>,
+                model: String,
+                systemPrompt: String?,
+                enableThinking: Boolean,
+                jsonMode: Boolean,
+                webSearch: Boolean,
+            ): String = "不应走收尾"
+
+            @Deprecated("测试用不到")
+            override suspend fun chat(message: String, model: String): String = "过。"
+        }
+
+        val game = standard9().copy(phase = Phase.DAY_DISCUSSION)
+        val agents = game.players.associate { p ->
+            p.seat to SeatAgent(
+                ai = if (p.seat == 2) steadyThinkingAI else ScriptedAI(listOf("过。")),
+                model = "test",
+                thinkingEnabled = true,
+            )
+        }
+        val director = WerewolfDirector(agents = agents, pacing = pacing)
+        val result = director.discussion(WerewolfTable(game))
+
+        val speech2 = result.transcript.first { it.seat == 2 && it.kind == MessageKind.SPEECH }
+        assertTrue("正常长思考不应该被静默看门狗误掐：${speech2.text}", speech2.text.contains("暂时出 7 号"))
+        assertEquals(0, pacing.timings.value.getValue(2).timeouts)
+    }
+
 }
