@@ -53,7 +53,9 @@ import com.ui.common.theme.UIFriendBarTagTextBlue
 import com.ui.common.theme.UIFriendBarTitleColor
 import com.ui.common.theme.UIGlassStroke
 import com.ui.common.theme.UIGlassSurfaceStrong
+import com.ui.common.theme.UIGradientMid
 import com.ui.common.theme.UIIosDialog
+import com.ui.common.theme.UIIsDarkTheme
 import com.ui.common.theme.UIRadiusCard
 import com.ui.common.theme.UIRadiusControl
 import com.ui.common.theme.UIRadiusSheet
@@ -111,7 +113,7 @@ fun UIWerewolfPaceSheet(
                 .fillMaxWidth()
                 .heightIn(max = 640.dp)
                 .clip(sheetShape)
-                .background(Color(0xFFF5F0E7))
+                .background(UIGradientMid)
                 .border(
                     width = 1.dp,
                     color = UIGlassStroke,
@@ -139,7 +141,7 @@ fun UIWerewolfPaceSheet(
                     .padding(bottom = 10.dp)
                     .size(width = 36.dp, height = 4.dp)
                     .clip(CircleShape)
-                    .background(Color(0x2E241C14))
+                    .background(if (UIIsDarkTheme) Color(0x38F5E8D8) else Color(0x2E241C14))
             )
 
             Row(

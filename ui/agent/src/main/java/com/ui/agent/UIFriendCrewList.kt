@@ -57,6 +57,8 @@ import com.ui.common.theme.UIFriendBarItemSubtitleColor
 import com.ui.common.theme.UIFriendBarItemTitleColor
 import com.ui.common.theme.UIFriendBarOnlineGreen
 import com.ui.common.theme.UIFriendBarRed
+import com.ui.common.theme.UIFriendBarTabSelectedBg
+import com.ui.common.theme.UIFriendBarTabSelectedText
 import com.ui.common.theme.UIFriendBarTabUnselectedText
 import com.ui.common.theme.UIFriendBarTagBgBlue
 import com.ui.common.theme.UIFriendBarTagTextBlue
@@ -232,7 +234,7 @@ private fun AgentTabRow(
                     .clip(RoundedCornerShape(UIRadiusTab - 3.dp))
                     .then(
                         if (isSelected) {
-                            Modifier.background(UIAtelierInk)
+                            Modifier.background(UIFriendBarTabSelectedBg)
                         } else {
                             Modifier
                         }
@@ -259,7 +261,7 @@ private fun AgentTabRow(
                     style = TextStyle(
                         fontSize = 11.5.sp,
                         fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
-                        color = if (isSelected) UIGlassSurfaceStrong else UIFriendBarTabUnselectedText,
+                        color = if (isSelected) UIFriendBarTabSelectedText else UIFriendBarTabUnselectedText,
                         platformStyle = PlatformTextStyle(includeFontPadding = false)
                     )
                 )
