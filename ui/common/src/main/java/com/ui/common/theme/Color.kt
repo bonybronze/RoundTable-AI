@@ -37,69 +37,69 @@ private fun themed(light: Color, dark: Color, starry: Color = dark): Color =
         else -> light
     }
 
-// 宣纸朱砂（白昼） × 烛影曜石（夜间） × 星辰科技（深空量子青）语义色体系
+// 宣纸朱砂（白昼） × 烛影曜石（夜间） × 星辰科技（青蓝粉紫极光星海）语义色体系
 val UIFriendBarTitleColor: Color
-    @Composable @ReadOnlyComposable get() = themed(Color(0xFF171411), Color(0xFFF3ECE2), Color(0xFFECF3FF))
+    @Composable @ReadOnlyComposable get() = themed(Color(0xFF171411), Color(0xFFF3ECE2), Color(0xFFF4F7FF))
 val UIFriendBarTitle2Color: Color
-    @Composable @ReadOnlyComposable get() = themed(Color(0xFF8C8277), Color(0xFF9C8E80), Color(0xFF7085AA))
+    @Composable @ReadOnlyComposable get() = themed(Color(0xFF8C8277), Color(0xFF9C8E80), Color(0xFF93A5CF))
 val UIFriendBarGray: Color
-    @Composable @ReadOnlyComposable get() = themed(Color(0xFFEDE7DC), Color(0xFF28221D), Color(0xFF15203B))
+    @Composable @ReadOnlyComposable get() = themed(Color(0xFFEDE7DC), Color(0xFF28221D), Color(0xFF1D224D))
 val UIFriendBarRed: Color
-    @Composable @ReadOnlyComposable get() = themed(Color(0xFFC2302B), Color(0xFFE86660), Color(0xFFF87171))
+    @Composable @ReadOnlyComposable get() = themed(Color(0xFFC2302B), Color(0xFFE86660), Color(0xFFFB7185))
 val UIFriendBarBlue: Color
     @Composable @ReadOnlyComposable get() = themed(Color(0xFF26201B), Color(0xFFF3ECE2), Color(0xFF38BDF8))
 val UIFriendBarHeaderTagGreenColor: Color
-    @Composable @ReadOnlyComposable get() = themed(Color(0xFFE5B869), Color(0xFFE5B869), Color(0xFF38BDF8))
+    @Composable @ReadOnlyComposable get() = themed(Color(0xFFE5B869), Color(0xFFE5B869), Color(0xFFF472B6))
 val UIFriendBarDividerLineColor: Color
-    @Composable @ReadOnlyComposable get() = themed(Color(0xFF3A312A), Color(0xFF473C33), Color(0xFF283B64))
+    @Composable @ReadOnlyComposable get() = themed(Color(0xFF3A312A), Color(0xFF473C33), Color(0xFF36457A))
 val UIFriendBarDecorativeWaveColor: Color
-    @Composable @ReadOnlyComposable get() = themed(Color(0xFFE07855), Color(0xFFE07855), Color(0xFF22D3EE))
+    @Composable @ReadOnlyComposable get() = themed(Color(0xFFE07855), Color(0xFFE07855), Color(0xFFF472B6))
 
 // 全站通用语义色
 val UIFriendBarTitleColor2: Color
-    @Composable @ReadOnlyComposable get() = themed(Color(0xFF171411), Color(0xFFF3ECE2), Color(0xFFECF3FF))
+    @Composable @ReadOnlyComposable get() = themed(Color(0xFF171411), Color(0xFFF3ECE2), Color(0xFFF4F7FF))
 val UIFriendBarSubtitleColor: Color
-    @Composable @ReadOnlyComposable get() = themed(Color(0xFF5A524A), Color(0xFFC2B6A8), Color(0xFFA4B6D6))
+    @Composable @ReadOnlyComposable get() = themed(Color(0xFF5A524A), Color(0xFFC2B6A8), Color(0xFFC0CEEE))
 val UIFriendBarCreateButtonBg: Color
-    @Composable @ReadOnlyComposable get() = themed(Color(0xFFF9EAE3), Color(0xFF3A2118), Color(0xFF102A45))
+    @Composable @ReadOnlyComposable get() = themed(Color(0xFFF9EAE3), Color(0xFF3A2118), Color(0xCC211C4A))
 val UIFriendBarCreateButtonText: Color
-    @Composable @ReadOnlyComposable get() = themed(Color(0xFFC84B2A), Color(0xFFE8704D), Color(0xFF22D3EE))
+    @Composable @ReadOnlyComposable get() = themed(Color(0xFFC84B2A), Color(0xFFE8704D), Color(0xFF67E8F9))
 val UIFriendBarSearchInputBg: Color
-    @Composable @ReadOnlyComposable get() = themed(Color(0xFFFFFDF9), Color(0xFF1D1815), Color(0xD90E162B))
+    @Composable @ReadOnlyComposable get() = themed(Color(0xFFFFFDF9), Color(0xFF1D1815), Color(0xBA121638))
 val UIFriendBarTabSelectedBg: Color
-    @Composable @ReadOnlyComposable get() = themed(Color(0xFF171411), Color(0xFFF3ECE2), Color(0xFF22D3EE))
+    @Composable @ReadOnlyComposable get() = themed(Color(0xFF171411), Color(0xFFF3ECE2), Color(0xFF38BDF8))
 val UIFriendBarTabSelectedText: Color
-    @Composable @ReadOnlyComposable get() = themed(Color(0xFFFFFDF9), Color(0xFF171411), Color(0xFF041C2C))
+    @Composable @ReadOnlyComposable get() = themed(Color(0xFFFFFDF9), Color(0xFF171411), Color(0xFF061529))
 val UIFriendBarTabUnselectedBg: Color
-    @Composable @ReadOnlyComposable get() = themed(Color(0xFFEDE7DC), Color(0xFF28221D), Color(0xFF15203B))
+    @Composable @ReadOnlyComposable get() = themed(Color(0xFFEDE7DC), Color(0xFF28221D), Color(0xB81B204B))
 val UIFriendBarTabUnselectedText: Color
-    @Composable @ReadOnlyComposable get() = themed(Color(0xFF7B7166), Color(0xFFA6998B), Color(0xFF8396B9))
+    @Composable @ReadOnlyComposable get() = themed(Color(0xFF7B7166), Color(0xFFA6998B), Color(0xFFA5B4DA))
 val UIFriendBarListCardBg: Color
-    @Composable @ReadOnlyComposable get() = themed(Color(0xFFFFFDF9), Color(0xFF1D1815), Color(0xD90E162B))
+    @Composable @ReadOnlyComposable get() = themed(Color(0xFFFFFDF9), Color(0xFF1D1815), Color(0xBA121638))
 val UIFriendBarItemTitleColor: Color
-    @Composable @ReadOnlyComposable get() = themed(Color(0xFF171411), Color(0xFFF3ECE2), Color(0xFFECF3FF))
+    @Composable @ReadOnlyComposable get() = themed(Color(0xFF171411), Color(0xFFF3ECE2), Color(0xFFF4F7FF))
 val UIFriendBarItemSubtitleColor: Color
-    @Composable @ReadOnlyComposable get() = themed(Color(0xFF5A524A), Color(0xFFC2B6A8), Color(0xFFA4B6D6))
+    @Composable @ReadOnlyComposable get() = themed(Color(0xFF5A524A), Color(0xFFC2B6A8), Color(0xFFC0CEEE))
 val UIFriendBarItemMetaColor: Color
-    @Composable @ReadOnlyComposable get() = themed(Color(0xFF8C8277), Color(0xFF9C8E80), Color(0xFF7085AA))
+    @Composable @ReadOnlyComposable get() = themed(Color(0xFF8C8277), Color(0xFF9C8E80), Color(0xFF93A5CF))
 val UIFriendBarOnlineGreen: Color
-    @Composable @ReadOnlyComposable get() = themed(Color(0xFF1F7A5A), Color(0xFF4CB894), Color(0xFF34D399))
+    @Composable @ReadOnlyComposable get() = themed(Color(0xFF1F7A5A), Color(0xFF4CB894), Color(0xFF2DD4BF))
 val UIFriendBarTagBgBlue: Color
-    @Composable @ReadOnlyComposable get() = themed(Color(0xFFF9EAE3), Color(0xFF3A2118), Color(0xFF102A45))
+    @Composable @ReadOnlyComposable get() = themed(Color(0xFFF9EAE3), Color(0xFF3A2118), Color(0xCC241C4C))
 val UIFriendBarTagTextBlue: Color
-    @Composable @ReadOnlyComposable get() = themed(Color(0xFFC84B2A), Color(0xFFE8704D), Color(0xFF38BDF8))
+    @Composable @ReadOnlyComposable get() = themed(Color(0xFFC84B2A), Color(0xFFE8704D), Color(0xFFF472B6))
 val UIFriendBarDividerColor: Color
-    @Composable @ReadOnlyComposable get() = themed(Color(0xFFE4DDD0), Color(0xFF332B24), Color(0xFF223359))
+    @Composable @ReadOnlyComposable get() = themed(Color(0xFFE4DDD0), Color(0xFF332B24), Color(0x3D7DD3FC))
 
 // 额外扩展色：用于新版 Bento 与编辑排版层次
 val UIAtelierInk: Color
-    @Composable @ReadOnlyComposable get() = themed(Color(0xFF1C1815), Color(0xFF221C18), Color(0xFF0E172E))
+    @Composable @ReadOnlyComposable get() = themed(Color(0xFF1C1815), Color(0xFF221C18), Color(0xCC13183C))
 val UIAtelierInkElevated: Color
-    @Composable @ReadOnlyComposable get() = themed(Color(0xFF28221D), Color(0xFF2F2721), Color(0xFF172342))
+    @Composable @ReadOnlyComposable get() = themed(Color(0xFF28221D), Color(0xFF2F2721), Color(0xD91D2152))
 val UIAtelierBrass: Color
-    @Composable @ReadOnlyComposable get() = themed(Color(0xFFB87A1F), Color(0xFFE5B869), Color(0xFFA78BFA))
+    @Composable @ReadOnlyComposable get() = themed(Color(0xFFB87A1F), Color(0xFFE5B869), Color(0xFFF472B6))
 val UIAtelierBrassBg: Color
-    @Composable @ReadOnlyComposable get() = themed(Color(0xFFFBF1DF), Color(0xFF332614), Color(0xFF211B3F))
+    @Composable @ReadOnlyComposable get() = themed(Color(0xFFFBF1DF), Color(0xFF332614), Color(0xFF2E184A))
 val UIAtelierJade: Color
     @Composable @ReadOnlyComposable get() = themed(Color(0xFF1F7A5A), Color(0xFF4CB894), Color(0xFF34D399))
 val UIAtelierJadeBg: Color

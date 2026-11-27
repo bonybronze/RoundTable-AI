@@ -26,7 +26,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -321,11 +323,18 @@ private fun ThemeModeCard(
                             horizontalArrangement = Arrangement.Center,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
+                            val swatchBrush = if (id == "starry") {
+                                Brush.linearGradient(
+                                    listOf(Color(0xFF22D3EE), Color(0xFF3B82F6), Color(0xFFEC4899), Color(0xFF8B5CF6))
+                                )
+                            } else {
+                                SolidColor(swatch)
+                            }
                             Box(
                                 modifier = Modifier
-                                    .size(8.dp)
+                                    .size(9.dp)
                                     .clip(CircleShape)
-                                    .background(swatch)
+                                    .background(swatchBrush)
                                     .border(0.6.dp, UIGlassStroke, CircleShape)
                             )
                             Spacer(Modifier.width(6.dp))

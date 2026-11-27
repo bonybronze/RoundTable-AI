@@ -115,28 +115,28 @@ private val AIFriendDarkColorScheme = darkColorScheme(
 )
 
 /**
- * 全站星光科技色板：深空星海 × 量子青辉（Starry Cyber Cosmos）。
- * 深空午夜蓝黑画布 + 星辉冷白正文 + 量子青蓝主强调 + 极光紫 / 霓虹薄荷语义色。
+ * 全站星辰科技色板：青 → 蓝 → 粉 → 紫极光星海（Aurora Starry Cosmos）。
+ * 深空星夜画布 + 星辉冷白正文 + 量子青蓝主强调 + 极光粉 / 霓虹紫语义色。
  */
 private val AIFriendStarryColorScheme = darkColorScheme(
-    primary = Color(0xFF22D3EE),
+    primary = Color(0xFF38BDF8),
     onPrimary = Color(0xFF041C2C),
-    primaryContainer = Color(0xFF102A45),
+    primaryContainer = Color(0xFF172B54),
     onPrimaryContainer = Color(0xFFCFFAFE),
-    secondary = Color(0xFF34D399),
-    onSecondary = Color(0xFF05241A),
-    secondaryContainer = Color(0xFF0E2B2A),
-    onSecondaryContainer = Color(0xFFA7F3D0),
+    secondary = Color(0xFFF472B6),
+    onSecondary = Color(0xFF380823),
+    secondaryContainer = Color(0xFF3E1844),
+    onSecondaryContainer = Color(0xFFFCE7F3),
     tertiary = Color(0xFFA78BFA),
     onTertiary = Color(0xFF1E123B),
-    background = Color(0xFF060A16),
-    onBackground = Color(0xFFECF3FF),
-    surface = Color(0xFF0F172A),
-    onSurface = Color(0xFFECF3FF),
-    surfaceVariant = Color(0xFF17223D),
-    onSurfaceVariant = Color(0xFFA4B6D6),
-    outline = Color(0xFF283B64),
-    error = Color(0xFFF87171),
+    background = Color(0xFF0E1334),
+    onBackground = Color(0xFFF2F6FF),
+    surface = Color(0xFF13183D),
+    onSurface = Color(0xFFF2F6FF),
+    surfaceVariant = Color(0xFF1C204C),
+    onSurfaceVariant = Color(0xFFB7C5E8),
+    outline = Color(0xFF3D4B82),
+    error = Color(0xFFFB7185),
     onError = Color(0xFF310B0E)
 )
 
