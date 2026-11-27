@@ -719,4 +719,16 @@ class WerewolfPromptTest {
         assertTrue(guardPrompt.contains("必须立刻拍明守卫身份并报出完整的逐夜守护记录"))
         assertTrue(guardPrompt.contains("必须果断拍明守卫身份并报出完整的逐夜守护记录"))
     }
+
+    @Test
+    fun `夜间局势明确写第X夜，上警报名无历史时不误报这是第一夜`() {
+        val night2 = standardGame().copy(day = 2, phase = Phase.NIGHT_SEER)
+        val sitNight2 = WerewolfPrompt.publicSituation(night2)
+        assertTrue("第 2 夜开头必须写第 2 夜而非第 2 天：$sitNight2", sitNight2.startsWith("【当前局势】第 2 夜"))
+
+        val signup1 = standardGame().copy(day = 1, phase = Phase.DAY_SHERIFF_SIGNUP, history = emptyList())
+        val sitSignup = WerewolfPrompt.publicSituation(signup1)
+        assertTrue("上警报名阶段应标明第 1 天：$sitSignup", sitSignup.startsWith("【当前局势】第 1 天"))
+        assertFalse("白天上警阶段绝不能说「这是第一夜」：$sitSignup", sitSignup.contains("这是第一夜"))
+    }
 }

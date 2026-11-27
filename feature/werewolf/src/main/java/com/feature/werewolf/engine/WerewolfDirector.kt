@@ -2254,9 +2254,10 @@ class WerewolfDirector(
         // 所以每次请求的正文开头都钉一条，短、硬、只在本人的请求里出现。
         appendMemoryAnchor(game, seat)
         appendBeliefNote(game, seat)
-        val lines = recentlySaid(renderRecent(recent, game.day))
+        val lines = recentlySaid(renderRecent(recent, game.day, game.phase.isNight))
         if (lines.isNotEmpty()) {
-            append("【本日进程】\n")
+            val nowPeriod = if (game.phase.isNight) "第 ${game.day} 夜" else "第 ${game.day} 天"
+            append("【近期发言与投票实录（当前：$nowPeriod · ${game.phase.displayName}）】\n")
             lines.forEach { append(it).append("\n") }
             append("\n")
         }
@@ -2312,6 +2313,7 @@ class WerewolfDirector(
             .takeLast(2)
         if (notes.isEmpty()) return ""
         val game = table.game
+        val isNight = game.phase.isNight
         val role = game.playerAt(seat).role
         val guidance = when {
             role == WerewolfRole.SEER ->
@@ -2319,15 +2321,25 @@ class WerewolfDirector(
             role == WerewolfRole.WITCH && !game.witch.antidoteAvailable && !game.witch.poisonAvailable ->
                 "下面这些是你夜里的用药与判断记录：你双药已空，白天保持昼夜逻辑一致，绝不推翻自己救过的银水或亲手毒死的人；需要自证或帮好人排坑时直接公开女巫身份报清用药记录。"
             role == WerewolfRole.WITCH ->
-                "下面这些是你昨夜自己的判断：未决定起跳前别在白天泄露用药细节，但务必保持昼夜逻辑一致，用它修正你的站边和票；若决定跳女巫带队或自证，可公开报出银水与毒口。"
+                "下面这些是你此前夜里的判断：未决定起跳前别在白天泄露用药细节，但务必保持昼夜逻辑一致，用它修正你的站边和票；若决定跳女巫带队或自证，可公开报出银水与毒口。"
             else ->
-                "下面这些是你昨夜自己想的事——未决定明跳前别在白天直接说出来（尤其别泄露守人路线），但别把已经想通的结论又推翻，白天用它修正站边和票。"
+                "下面这些是你此前夜里想的事——未决定明跳前别在白天直接说出来（尤其别泄露守人路线），但别把已经想通的结论又推翻，白天用它修正站边和票。"
         }
         return buildString {
-            append("【你昨夜的判断】\n")
+            if (isNight) {
+                append("【你前几夜的判断（请按夜次区分，勿与今夜混用）】\n")
+            } else {
+                append("【你夜间做过的判断】\n")
+            }
             append(guidance).append("\n")
             notes.forEach { message ->
-                append("· ").append(message.phase.displayName).append("：")
+                val nightRel = when {
+                    isNight && message.day == today -> "今夜"
+                    (!isNight && message.day == today) || (isNight && message.day == today - 1) -> "昨夜"
+                    else -> "更早"
+                }
+                append("· 第 ").append(message.day).append(" 夜（").append(nightRel).append("） · ")
+                    .append(message.phase.displayName).append("：")
                 append(message.text.replace('\n', ' ').take(NIGHT_NOTE_CHARS))
                 if (message.text.length > NIGHT_NOTE_CHARS) append("…")
                 append("\n")
@@ -2443,17 +2455,78 @@ class WerewolfDirector(
         }
     }
 
+    private data class TimedLine(
+        val groupKey: String,
+        val header: String,
+        val text: String,
+    )
+
+    private fun phaseBucket(phase: Phase): Pair<String, String> = when (phase) {
+        Phase.NIGHT_GUARD,
+        Phase.NIGHT_WOLF_CHAT,
+        Phase.NIGHT_WOLF,
+        Phase.NIGHT_SEER,
+        Phase.NIGHT_WITCH,
+        Phase.NIGHT_PENDING,
+        -> "NIGHT" to "夜间"
+
+        Phase.DAWN_SETTLE -> "DAWN" to "天亮播报"
+        Phase.DAY_SHERIFF_SIGNUP,
+        Phase.DAY_SHERIFF_SPEECH,
+        Phase.DAY_SHERIFF_WITHDRAW,
+        Phase.DAY_SHERIFF_VOTE,
+        -> "SHERIFF" to "警长竞选"
+
+        Phase.DAY_DISCUSSION,
+        Phase.DAY_VOTE,
+        -> "DAY" to "白天讨论"
+
+        Phase.DAY_LAST_WORDS,
+        Phase.HUNTER_SHOOT,
+        -> "AFTER" to "遗言与开枪"
+
+        Phase.FINISHED -> "END" to "结束"
+    }
+
     /**
-     * 跨天渲染。昨天和今天分开标，只有一天时不留标题——白天的预算全给发言原文。
+     * 按「第几天/第几夜 × 阶段分组」渲染近期实录，并把分组标题绑定到每行上。
+     *
+     * 旧写法把标题当成普通字符串排在最前，一旦 [recentlySaid] 按字数从顶部截断，
+     * 「— 第 1 天（昨天及更早） —」就会被裁掉，导致昨天残余的发言与投票孤零零挂在最前面，
+     * 模型直接把昨天的事当成今天发生（时间幻觉）。现在先裁剪正文，再给每组第一条存活行补回标题。
      */
-    private fun renderRecent(messages: List<WerewolfMessage>, today: Int): List<String> {
-        // 判据是「有没有更早的天」，不是「分了几个组」：第 2 天早上一条发言都还没有时，
-        // 列表里只剩昨天的内容，按组数判会以为只有一天，把日期标题省掉
-        if (messages.none { it.day < today }) return renderDay(messages)
-        val out = mutableListOf<String>()
-        messages.groupBy { it.day }.toSortedMap().forEach { (day, list) ->
-            out += if (day >= today) "— 第 $day 天 —" else "— 第 $day 天（昨天及更早） —"
-            out += renderDay(list)
+    private fun renderRecent(
+        messages: List<WerewolfMessage>,
+        today: Int,
+        currentIsNight: Boolean,
+    ): List<TimedLine> {
+        if (messages.isEmpty()) return emptyList()
+        val out = mutableListOf<TimedLine>()
+        var idx = 0
+        while (idx < messages.size) {
+            val first = messages[idx]
+            val msgDay = first.day
+            val msgIsNight = first.phase.isNight
+            val (bucketKey, bucketLabel) = phaseBucket(first.phase)
+            val groupKey = "$msgDay-$msgIsNight-$bucketKey"
+            val header = if (msgIsNight) {
+                val rel = if (currentIsNight && msgDay == today) "今夜" else "昨夜及更早"
+                "— 第 $msgDay 夜（$rel） · ${first.phase.displayName} —"
+            } else {
+                val rel = if (!currentIsNight && msgDay >= today) "今天" else "昨天及更早"
+                "— 第 $msgDay 天（$rel） · $bucketLabel —"
+            }
+            val chunk = mutableListOf<WerewolfMessage>()
+            while (idx < messages.size) {
+                val m = messages[idx]
+                val (mk, _) = phaseBucket(m.phase)
+                if (m.day != msgDay || m.phase.isNight != msgIsNight || mk != bucketKey) break
+                chunk += m
+                idx++
+            }
+            renderDay(chunk).forEach { rendered ->
+                out += TimedLine(groupKey = groupKey, header = header, text = rendered)
+            }
         }
         return out
     }
@@ -2525,17 +2598,26 @@ class WerewolfDirector(
      * 最后 [MIN_CONTEXT_MESSAGES] 行无条件保留：宁可这一次略超预算，
      * 也不能把「刚说完的话」裁掉——模型会立刻开始自相矛盾。
      */
-    private fun recentlySaid(lines: List<String>): List<String> {
-        val kept = ArrayDeque<String>()
+    private fun recentlySaid(lines: List<TimedLine>): List<String> {
+        val kept = ArrayDeque<TimedLine>()
         var chars = 0
         val budget = speechLength.contextBudget
         for (line in lines.asReversed()) {
-            val size = line.length + 1
+            val size = line.text.length + 1
             if (kept.size >= MIN_CONTEXT_MESSAGES && chars + size > budget) break
             kept.addFirst(line)
             chars += size
         }
-        return kept
+        val out = mutableListOf<String>()
+        var lastGroup: String? = null
+        kept.forEach { item ->
+            if (item.groupKey != lastGroup) {
+                out += item.header
+                lastGroup = item.groupKey
+            }
+            out += item.text
+        }
+        return out
     }
 
     /**

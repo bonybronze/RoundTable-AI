@@ -252,7 +252,7 @@ internal fun taskBrief(
                     )
                 }
                 append("只说自己的话，提到人一律用「X 号」，不要写「某某说：」，不要复述规则或念存活名单。")
-                append("公开台账与本日进程里没有的事，不要说成「我记得」；不要复读今天已经说过的话，必须补充新依据或回应最新发言。")
+                append("公开台账与近期发言实录里没有的事，不要说成「我记得」；不要复读今天已经说过的话，必须补充新依据或回应最新发言。")
                 if (guided && player.role == WerewolfRole.SEER && game.seerChecks.isNotEmpty()) {
                     val last = game.seerChecks.last()
                     append(

@@ -2968,4 +2968,72 @@ class WerewolfDirectorTest {
         assertTrue("公开台账应包含发言人的即时票向", ledgerSnapshots.any { it.contains("$targetSpeaker 号说投 $slowWolfSeat 号") })
     }
 
+    @Test
+    fun `上下文裁剪昨天早期发言后仍保留昨天分组标题，夜间思考也明确标注第几夜`() = runBlocking {
+        // 用短档位触发裁剪：第 1 天塞入足够多字数，让头部被裁掉一部分，第 1 天尾巴和第 2 天保留
+        val filler = "我认为场上还要再盘一盘前置位发言的逻辑与站边是否一致。"
+        val messages = buildList {
+            (1..9).forEach { s ->
+                add(
+                    WerewolfMessage(
+                        day = 1,
+                        phase = Phase.DAY_DISCUSSION,
+                        seat = s,
+                        kind = MessageKind.SPEECH,
+                        text = "${s}号第一天长发言：$filler$filler$filler",
+                    )
+                )
+            }
+            add(
+                WerewolfMessage(
+                    day = 1,
+                    phase = Phase.NIGHT_SEER,
+                    seat = 4,
+                    kind = MessageKind.NIGHT_ACT,
+                    text = "首夜先验 1 号。",
+                    audience = setOf(4),
+                )
+            )
+            add(
+                WerewolfMessage(
+                    day = 2,
+                    phase = Phase.NIGHT_SEER,
+                    seat = 4,
+                    kind = MessageKind.NIGHT_ACT,
+                    text = "二夜转验 2 号。",
+                    audience = setOf(4),
+                )
+            )
+            add(
+                WerewolfMessage(
+                    day = 2,
+                    phase = Phase.DAY_DISCUSSION,
+                    seat = 1,
+                    kind = MessageKind.SPEECH,
+                    text = "第二天开场发言，今天先把昨天的对跳理清楚。",
+                )
+            )
+        }
+        val table = WerewolfTable(
+            standard9().copy(day = 2, phase = Phase.DAY_DISCUSSION).markSpoken(1),
+            transcript = messages,
+        )
+        val seer = ScriptedAI(listOf("我是预言家，今天出 2 号。"))
+        val quiet = ScriptedAI(listOf("过。"))
+        val director = WerewolfDirector(
+            agents = agentsOf(
+                1 to quiet, 2 to quiet, 3 to quiet, 4 to seer,
+                5 to quiet, 6 to quiet, 7 to quiet, 8 to quiet, 9 to quiet,
+            ),
+            speechLength = com.feature.werewolf.game.WerewolfSpeechLength.SHORT,
+        )
+        director.discussion(table)
+
+        val userText = seer.calls.first().userText
+        assertTrue("裁剪后仍必须保留第 1 天（昨天及更早）分组标题，防止昨天的残余发言被当成今天：$userText", userText.contains("— 第 1 天（昨天及更早）"))
+        assertTrue("今天发言必须标明第 2 天（今天）：$userText", userText.contains("— 第 2 天（今天）"))
+        assertTrue("夜间思考必须明确标出第 1 夜（更早）：$userText", userText.contains("第 1 夜（更早）"))
+        assertTrue("夜间思考必须明确标出第 2 夜（昨夜）：$userText", userText.contains("第 2 夜（昨夜）"))
+    }
+
 }

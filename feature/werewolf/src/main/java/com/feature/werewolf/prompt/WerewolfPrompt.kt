@@ -219,8 +219,10 @@ object WerewolfPrompt {
         .sorted()
 
     fun publicSituation(game: WerewolfGame): String = buildString {
-        append("【当前局势】第 ").append(game.day).append(" 天 · ").append(game.phase.displayName).append("\n")
-        if (game.phase.name.startsWith("NIGHT_")) {
+        val isNight = game.phase.name.startsWith("NIGHT_")
+        val periodLabel = if (isNight) "第 ${game.day} 夜" else "第 ${game.day} 天"
+        append("【当前局势】").append(periodLabel).append(" · ").append(game.phase.displayName).append("\n")
+        if (isNight) {
             append("（时间线：现在是第 ").append(game.day).append(" 夜")
             if (game.day > 1) append("，第 ").append(game.day - 1).append(" 天白天已结束")
             append("）\n")
@@ -249,7 +251,8 @@ object WerewolfPrompt {
         }
         append("\n【已经发生的事】\n")
         if (game.history.isEmpty()) {
-            append("还没有任何播报，这是第一夜。")
+            val nowDesc = if (isNight) "这是第 ${game.day} 夜。" else "第 ${game.day} 天刚天亮，昨夜死讯尚未公布。"
+            append("还没有公开播报，").append(nowDesc)
             return@buildString
         }
         val expandedFrom = (game.day - EXPANDED_DAYS + 1).coerceAtLeast(1)
