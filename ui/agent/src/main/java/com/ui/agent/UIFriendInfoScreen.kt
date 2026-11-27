@@ -1,10 +1,13 @@
 package com.ui.agent
 
 import android.net.Uri
+import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -23,63 +26,68 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.PhotoCamera
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.core.common.theme.AIFriendTheme
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import com.ui.agent.data.UIBalanceState
 import com.ui.agent.data.UIBalanceStatus
 import com.ui.agent.data.UIBalanceTone
 import com.ui.common.UIAvatar
 import com.ui.common.UIAvatarCropDialog
-import com.ui.common.pageInsets
+import com.ui.common.data.getRandomColor
+import com.ui.common.pageInsetsBottom
+import com.ui.common.pageInsetsTop
+import com.ui.common.rememberAvatarBitmap
 import com.ui.common.theme.UIActionBrush
 import com.ui.common.theme.UIAtelierBrass
 import com.ui.common.theme.UIAtelierJade
+import com.ui.common.theme.UIAtelierJadeBg
+import com.ui.common.theme.UIBlobBlue
+import com.ui.common.theme.UICircleIconButton
 import com.ui.common.theme.UIFieldFill
 import com.ui.common.theme.UIFriendBarCreateButtonText
 import com.ui.common.theme.UIFriendBarItemMetaColor
 import com.ui.common.theme.UIFriendBarItemSubtitleColor
 import com.ui.common.theme.UIFriendBarItemTitleColor
 import com.ui.common.theme.UIFriendBarRed
-import com.ui.common.theme.UIFriendBarTagBgBlue
-import com.ui.common.theme.UIFriendBarTagTextBlue
 import com.ui.common.theme.UIFriendBarTitleColor
 import com.ui.common.theme.UIGlassStroke
 import com.ui.common.theme.UIGlassSurfaceStrong
 import com.ui.common.theme.UIGradientBackground
+import com.ui.common.theme.UIGradientBottom
+import com.ui.common.theme.UIGradientTop
+import com.ui.common.theme.UIIsDarkTheme
 import com.ui.common.theme.UIRadiusCard
-import com.ui.common.theme.UITopBar
+import com.ui.common.theme.UIRadiusControl
 import com.ui.common.theme.uiCard
+import com.ui.common.theme.uiControl
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
 /**
- * 智能体信息页。
- *
- * 聊天页顶栏原来点头像会直接弹出系统相册，跳得太快：
- * 用户往往只是想看看「这是个什么角色、用的什么模型」，
- * 却被硬塞了一个换头像的任务，还得先退出相册才能继续。
- *
- * 现在做成一步缓冲：这里先把角色的完整信息摊开，
- * 想换头像再单独点那一块。头像在这页才是可点的。
+ * 沉浸式智能体资料页：模糊头图渐变 + 居中头像与短标签 + 双列概览卡 + 主操作按钮。
  */
 @Composable
 fun UIFriendInfoScreen(
@@ -92,15 +100,13 @@ fun UIFriendInfoScreen(
     thinkingEnabled: Boolean,
     messageCount: Int,
     avatarPath: String?,
-    /** 服务商余额；null 表示还没开始查。 */
     balance: UIBalanceState? = null,
     onBack: () -> Unit,
     onChangeAvatar: (ByteArray) -> Unit,
     onRefreshBalance: () -> Unit = {},
-    onEdit: () -> Unit
+    onEdit: () -> Unit,
+    voiceLabel: String? = null,
 ) {
-    // 相册 → 裁剪 → 回传字节，这套流程从聊天页搬到这里：
-    // 换头像是「在这个页面上做什么」，不该由聊天页的顶栏直接拉起。
     var cropUri by remember { mutableStateOf<Uri?>(null) }
     val avatarPicker = rememberLauncherForActivityResult(
         ActivityResultContracts.PickVisualMedia()
@@ -113,78 +119,311 @@ fun UIFriendInfoScreen(
         )
     }
 
-    UIGradientBackground(modifier = Modifier.pageInsets()) {
-        Column(modifier = Modifier.fillMaxSize()) {
-            UITopBar(
-                title = "智能体信息",
-                onBack = onBack,
-                actions = {
-                    Text(
-                        text = "编辑",
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.Medium,
-                        color = UIFriendBarCreateButtonText,
+    val avatarBitmap = rememberAvatarBitmap(avatarPath)
+    val accentBg = getRandomColor(friendName.ifBlank { "?" })
+    val topFade = UIGradientTop
+    val bottomFade = UIGradientBottom
+    val dark = UIIsDarkTheme
+
+    UIGradientBackground {
+        Box(modifier = Modifier.fillMaxSize()) {
+            // 顶部沉浸式同源背景（带头像时用模糊头图向下渐隐）
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(340.dp)
+            ) {
+                if (avatarBitmap != null) {
+                    val blurModifier = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                        Modifier.blur(28.dp)
+                    } else {
+                        Modifier
+                    }
+                    Image(
+                        bitmap = avatarBitmap,
+                        contentDescription = null,
+                        contentScale = ContentScale.Crop,
                         modifier = Modifier
-                            .clip(RoundedCornerShape(50))
-                            .clickable { onEdit() }
-                            .padding(horizontal = 12.dp, vertical = 6.dp)
+                            .fillMaxSize()
+                            .then(blurModifier)
+                    )
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(
+                                Brush.verticalGradient(
+                                    colors = listOf(
+                                        Color.Black.copy(alpha = if (dark) 0.42f else 0.25f),
+                                        topFade.copy(alpha = 0.78f),
+                                        bottomFade
+                                    )
+                                )
+                            )
+                    )
+                } else {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(
+                                Brush.verticalGradient(
+                                    colors = listOf(
+                                        accentBg.copy(alpha = if (dark) 0.28f else 0.48f),
+                                        topFade.copy(alpha = 0.85f),
+                                        bottomFade
+                                    )
+                                )
+                            )
                     )
                 }
-            )
+            }
 
             Column(
                 modifier = Modifier
-                    .fillMaxWidth()
+                    .fillMaxSize()
+                    .pageInsetsTop()
                     .verticalScroll(rememberScrollState())
-                    .padding(horizontal = 16.dp, vertical = 20.dp),
-                verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
-                HeaderCard(
-                    friendName = friendName,
-                    role = role,
-                    avatarPath = avatarPath,
-                    onChangeAvatar = pickAvatar
-                )
-
-                SectionCard(title = "模型") {
-                    InfoRow(label = "服务商", value = company.ifBlank { brand })
-                    if (brand.isNotBlank() && brand != company) {
-                        InfoRow(label = "品牌", value = brand)
-                    }
-                    InfoRow(label = "模型", value = model, mono = true)
-                    InfoRow(
-                        label = "深度思考",
-                        value = if (thinkingEnabled) "已开启" else "已关闭"
+                // 悬浮顶部返回 & 编辑按钮
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 10.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    UICircleIconButton(
+                        icon = Icons.AutoMirrored.Filled.ArrowBack,
+                        contentDescription = "返回",
+                        onClick = onBack,
+                        containerColor = UIGlassSurfaceStrong.copy(alpha = 0.88f)
+                    )
+                    UICircleIconButton(
+                        icon = Icons.Filled.Edit,
+                        contentDescription = "编辑",
+                        onClick = onEdit,
+                        containerColor = UIGlassSurfaceStrong.copy(alpha = 0.88f)
                     )
                 }
 
-                /*
-                 * 服务商额度。
-                 *
-                 * 放在详情页而不是设置页，是因为这一页回答的是「这个好友还能不能聊」：
-                 * 余额见底了、套餐窗口用光了、方舟上的模型压根没开通——
-                 * 这些在设置页的厂商列表里看不出来，在「这个好友用哪家、余额多少」这里
-                 * 一眼就知道。
-                 */
-                SectionCard(title = "服务商额度") {
-                    BalanceBlock(state = balance, onRefresh = onRefreshBalance)
-                }
+                Spacer(Modifier.height(6.dp))
 
-                SectionCard(title = "对话") {
-                    InfoRow(label = "消息数", value = "$messageCount 条")
-                    InfoRow(label = "角色", value = role.ifBlank { "AI 好友" })
-                }
+                // 居中主档案：大头像 + 名字 + 模型短徽章 + 角色
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 24.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    Box(contentAlignment = Alignment.BottomEnd) {
+                        UIAvatar(
+                            name = friendName,
+                            avatarPath = avatarPath,
+                            size = 92.dp,
+                            shape = CircleShape,
+                            modifier = Modifier
+                                .border(2.5.dp, Color.White.copy(alpha = 0.85f), CircleShape)
+                                .clickable(onClick = pickAvatar)
+                        )
+                        Box(
+                            modifier = Modifier
+                                .size(28.dp)
+                                .clip(CircleShape)
+                                .background(UIActionBrush)
+                                .border(1.5.dp, UIGlassSurfaceStrong, CircleShape)
+                                .clickable(onClick = pickAvatar),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.PhotoCamera,
+                                contentDescription = "更换头像",
+                                tint = Color.White,
+                                modifier = Modifier.size(14.dp)
+                            )
+                        }
+                    }
 
-                if (prompt.isNotBlank()) {
-                    SectionCard(title = "详细设定") {
+                    Spacer(Modifier.height(14.dp))
+
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
                         Text(
-                            text = prompt,
-                            fontSize = 13.sp,
-                            lineHeight = 20.sp,
-                            color = UIFriendBarItemSubtitleColor,
-                            modifier = Modifier.fillMaxWidth()
+                            text = friendName,
+                            fontSize = 22.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = UIFriendBarTitleColor,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = shortModelTag(model),
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = UIAtelierJade,
+                            maxLines = 1,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(UIAtelierJadeBg)
+                                .padding(horizontal = 7.dp, vertical = 2.dp)
                         )
                     }
+
+                    val subtitleText = listOf(role, company.ifBlank { brand })
+                        .filter { it.isNotBlank() }
+                        .joinToString(" · ")
+                    if (subtitleText.isNotBlank()) {
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            text = subtitleText,
+                            fontSize = 13.sp,
+                            color = UIFriendBarItemMetaColor,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+
+                    Spacer(Modifier.height(18.dp))
+
+                    // 双列毛玻璃数据卡
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .uiCard(
+                                shape = RoundedCornerShape(18.dp),
+                                color = UIGlassSurfaceStrong.copy(alpha = 0.88f),
+                                elevation = 4.dp
+                            )
+                            .padding(vertical = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            Text(
+                                text = "$messageCount",
+                                fontSize = 19.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = UIFriendBarTitleColor
+                            )
+                            Spacer(Modifier.height(2.dp))
+                            Text(
+                                text = "累计对话",
+                                fontSize = 11.5.sp,
+                                color = UIFriendBarItemMetaColor
+                            )
+                        }
+                        Box(
+                            modifier = Modifier
+                                .width(0.75.dp)
+                                .height(28.dp)
+                                .background(UIGlassStroke)
+                        )
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            Text(
+                                text = if (thinkingEnabled) "深度思考" else "标准模式",
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = if (thinkingEnabled) UIAtelierJade else UIFriendBarTitleColor
+                            )
+                            Spacer(Modifier.height(2.dp))
+                            Text(
+                                text = "推理模式",
+                                fontSize = 11.5.sp,
+                                color = UIFriendBarItemMetaColor
+                            )
+                        }
+                    }
+
+                    Spacer(Modifier.height(14.dp))
+
+                    // 主操作栏：更换头像按钮 + 「开始聊天」
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(46.dp)
+                                .uiControl(shape = RoundedCornerShape(14.dp), color = UIGlassSurfaceStrong)
+                                .clickable(onClick = pickAvatar),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.PhotoCamera,
+                                contentDescription = "更换头像",
+                                tint = UIFriendBarTitleColor,
+                                modifier = Modifier.size(19.dp)
+                            )
+                        }
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(46.dp)
+                                .shadow(
+                                    elevation = 8.dp,
+                                    shape = RoundedCornerShape(14.dp),
+                                    clip = false,
+                                    ambientColor = UIBlobBlue,
+                                    spotColor = UIBlobBlue
+                                )
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(UIActionBrush)
+                                .clickable(onClick = onBack),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = "开始对话",
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = Color.White
+                            )
+                        }
+                    }
+                }
+
+                Spacer(Modifier.height(20.dp))
+
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp)
+                        .pageInsetsBottom(),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    SectionCard(title = "配置") {
+                        InfoRow(label = "服务商", value = company.ifBlank { brand })
+                        if (brand.isNotBlank() && brand != company) {
+                            InfoRow(label = "品牌", value = brand)
+                        }
+                        InfoRow(label = "模型", value = model, mono = true)
+                        if (!voiceLabel.isNullOrBlank()) {
+                            InfoRow(label = "朗读音色", value = voiceLabel)
+                        }
+                    }
+
+                    SectionCard(title = "服务商额度") {
+                        BalanceBlock(state = balance, onRefresh = onRefreshBalance)
+                    }
+
+                    if (prompt.isNotBlank()) {
+                        SectionCard(title = "角色设定") {
+                            Text(
+                                text = prompt,
+                                fontSize = 13.sp,
+                                lineHeight = 20.sp,
+                                color = UIFriendBarItemSubtitleColor,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        }
+                    }
+
+                    Spacer(Modifier.height(20.dp))
                 }
             }
         }
@@ -203,77 +442,6 @@ fun UIFriendInfoScreen(
     }
 }
 
-/** 顶部：大头像 + 名字 + 角色。头像可点，点这里才进换头像流程。 */
-@Composable
-private fun HeaderCard(
-    friendName: String,
-    role: String,
-    avatarPath: String?,
-    onChangeAvatar: () -> Unit
-) {
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .uiCard(shape = RoundedCornerShape(UIRadiusCard))
-            .padding(vertical = 24.dp),
-        horizontalAlignment = Alignment.CenterHorizontally
-    ) {
-        Box(contentAlignment = Alignment.BottomEnd) {
-            UIAvatar(
-                name = friendName,
-                avatarPath = avatarPath,
-                size = 88.dp,
-                shape = RoundedCornerShape(24.dp),
-                modifier = Modifier.clickable { onChangeAvatar() }
-            )
-            // 小相机角标：暗示这块能点，否则纯头像看不出来
-            Box(
-                modifier = Modifier
-                    .size(28.dp)
-                    .clip(CircleShape)
-                    .background(UIActionBrush)
-                    .clickable { onChangeAvatar() },
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    imageVector = Icons.Filled.PhotoCamera,
-                    contentDescription = "更换头像",
-                    tint = androidx.compose.ui.graphics.Color.White,
-                    modifier = Modifier.size(15.dp)
-                )
-            }
-        }
-
-        Spacer(Modifier.height(14.dp))
-        Text(
-            text = friendName,
-            fontSize = 20.sp,
-            fontWeight = FontWeight.Bold,
-            color = UIFriendBarTitleColor,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.padding(horizontal = 24.dp)
-        )
-        if (role.isNotBlank()) {
-            Spacer(Modifier.height(4.dp))
-            Text(
-                text = role,
-                fontSize = 13.sp,
-                color = UIFriendBarItemMetaColor,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.padding(horizontal = 24.dp)
-            )
-        }
-        Spacer(Modifier.height(12.dp))
-        Text(
-            text = "点头像换头像",
-            fontSize = 11.sp,
-            color = UIFriendBarItemMetaColor.copy(alpha = 0.8f)
-        )
-    }
-}
-
 @Composable
 private fun SectionCard(title: String, content: @Composable () -> Unit) {
     Column(
@@ -288,21 +456,12 @@ private fun SectionCard(title: String, content: @Composable () -> Unit) {
             fontSize = 12.sp,
             fontWeight = FontWeight.SemiBold,
             color = UIFriendBarItemMetaColor,
-            style = TextStyle(
-                platformStyle = PlatformTextStyle(includeFontPadding = false)
-            )
+            style = TextStyle(platformStyle = PlatformTextStyle(includeFontPadding = false))
         )
         content()
     }
 }
 
-/**
- * 一行「标签 + 值」。
- *
- * 模型 id 会有 `Pro/deepseek-ai/DeepSeek-V3.1-Terminus` 这种长值，
- * 所以值这一侧用 weight 吃满剩余宽度并允许换行 —— 这里是详情页，
- * 宁可换行也别省略号截断，用户来这页就是要看全的。
- */
 @Composable
 private fun InfoRow(label: String, value: String, mono: Boolean = false) {
     Row(
@@ -317,7 +476,7 @@ private fun InfoRow(label: String, value: String, mono: Boolean = false) {
             text = label,
             fontSize = 12.sp,
             color = UIFriendBarItemMetaColor,
-            modifier = Modifier.widthIn(min = 52.dp)
+            modifier = Modifier.widthIn(min = 56.dp)
         )
         Spacer(Modifier.width(12.dp))
         Text(
@@ -330,16 +489,6 @@ private fun InfoRow(label: String, value: String, mono: Boolean = false) {
     }
 }
 
-/**
- * 额度区块。
- *
- * 三种「拿不到数」要分开说，因为处置方式完全不同：
- * - 还没查 → 点一下刷新；
- * - 这家压根没开放这个接口 → 是产品事实，不是出错了；
- * - 查失败 → 可能 Key 过期或者网络不通，该去查凭证。
- *
- * 混成一句「查询失败」，用户会去刷新十次，然后发现根本刷新不出来。
- */
 @Composable
 private fun BalanceBlock(state: UIBalanceState?, onRefresh: () -> Unit) {
     Row(
@@ -354,7 +503,7 @@ private fun BalanceBlock(state: UIBalanceState?, onRefresh: () -> Unit) {
             when {
                 state == null || state.status == UIBalanceStatus.Idle ->
                     Text(
-                        text = "还没查过这个服务商的额度",
+                        text = "未查询",
                         fontSize = 12.sp,
                         color = UIFriendBarItemSubtitleColor
                     )
@@ -368,7 +517,7 @@ private fun BalanceBlock(state: UIBalanceState?, onRefresh: () -> Unit) {
 
                 state.status == UIBalanceStatus.Unsupported ->
                     Text(
-                        text = state.message ?: "这家没有公开的额度查询接口",
+                        text = state.message ?: "不支持余额查询",
                         fontSize = 12.sp,
                         lineHeight = 18.sp,
                         color = UIFriendBarItemMetaColor
@@ -421,7 +570,6 @@ private fun BalanceBlock(state: UIBalanceState?, onRefresh: () -> Unit) {
     }
 }
 
-/** 余额主数字的颜色：快见底和见底要一眼看出来。 */
 @Composable
 private fun balanceToneColor(tone: UIBalanceTone): Color = when (tone) {
     UIBalanceTone.Normal -> UIFriendBarTitleColor
@@ -432,24 +580,3 @@ private fun balanceToneColor(tone: UIBalanceTone): Color = when (tone) {
 
 private fun formatBalanceTime(millis: Long): String =
     SimpleDateFormat("MM-dd HH:mm", Locale.getDefault()).format(Date(millis))
-
-@Preview
-@Composable
-private fun PUIFriendInfoScreen() {
-    AIFriendTheme {
-        UIFriendInfoScreen(
-            friendName = "小咪",
-            role = "打工猫娘",
-            model = "deepseek-ai/DeepSeek-R1-0528-Qwen3-8B",
-            brand = "硅基流动",
-            company = "硅基流动",
-            prompt = "你是一只住在办公室的猫娘，说话带点懒散。",
-            thinkingEnabled = true,
-            messageCount = 4,
-            avatarPath = null,
-            onBack = {},
-            onChangeAvatar = {},
-            onEdit = {}
-        )
-    }
-}

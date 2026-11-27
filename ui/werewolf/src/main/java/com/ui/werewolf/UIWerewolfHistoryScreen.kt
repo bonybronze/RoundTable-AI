@@ -24,6 +24,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.FileDownload
 import androidx.compose.material.icons.filled.IosShare
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -53,13 +54,16 @@ import com.ui.common.pageInsetsBottom
 import com.ui.common.pageInsetsTop
 import com.ui.common.theme.UIBlobBlue
 import com.ui.common.theme.UIActionBrush
+import com.ui.common.theme.UICircleIconButton
 import com.ui.common.theme.UIDialogButtons
+import com.ui.common.theme.UIFloatingBottomBarHeight
 import com.ui.common.theme.UIFriendBarItemSubtitleColor
 import com.ui.common.theme.UIFriendBarRed
 import com.ui.common.theme.UIFriendBarSubtitleColor
 import com.ui.common.theme.UIFriendBarTagTextBlue
 import com.ui.common.theme.UIFriendBarTitleColor
 import com.ui.common.theme.UIGradientBackground
+import com.ui.common.theme.UIHomeHeaderBar
 import com.ui.common.theme.UIIosDialog
 import com.ui.common.theme.UIFriendBarItemMetaColor
 import com.ui.common.theme.UIHeroBrush
@@ -121,6 +125,9 @@ fun UIWerewolfHistoryScreen(
     /** 选好每个座位的替身后提交。参数是「座位号 → 新好友 id」。 */
     onSwapSeats: (Map<Int, String>) -> Unit = {},
     onDismissRecast: () -> Unit = {},
+    embeddedInHome: Boolean = false,
+    userAvatarPath: String? = null,
+    onPickUserAvatar: () -> Unit = {},
 ) {
     // 未打完的排前面：一类是「接着打」，一类是「翻旧账」，混在一起排会看不出区别
     val unfinished = remember(records) { records.filter { !it.finished } }
@@ -144,28 +151,43 @@ fun UIWerewolfHistoryScreen(
 
     UIGradientBackground(modifier = Modifier.pageInsetsTop()) {
         Column(modifier = Modifier.fillMaxSize()) {
-            UITopBar(title = "狼人杀", onBack = onBack) {
-                // 导入放在「几局」前面：它是个动作，不是统计。列表为空时也在，
-                // 否则第一台新手机没有任何存档，用户根本找不到导入的入口
-                if (onImport != null) {
-                    Text(
-                        text = "导入",
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(UIRadiusControl))
-                            .clickable { onImport() }
-                            .padding(horizontal = 10.dp, vertical = 6.dp),
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.Medium,
-                        color = UIFriendBarTagTextBlue
-                    )
-                }
-                if (records.isNotEmpty()) {
-                    Text(
-                        text = "${records.size} 局",
-                        modifier = Modifier.padding(end = 12.dp),
-                        fontSize = 13.sp,
-                        color = UIFriendBarItemSubtitleColor
-                    )
+            if (embeddedInHome) {
+                UIHomeHeaderBar(
+                    title = "狼人杀",
+                    userAvatarPath = userAvatarPath,
+                    onAvatarClick = onPickUserAvatar,
+                    actions = {
+                        if (onImport != null) {
+                            UICircleIconButton(
+                                icon = Icons.Filled.FileDownload,
+                                contentDescription = "导入对局",
+                                onClick = onImport
+                            )
+                        }
+                    }
+                )
+            } else {
+                UITopBar(title = "狼人杀", onBack = onBack) {
+                    if (onImport != null) {
+                        Text(
+                            text = "导入",
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(UIRadiusControl))
+                                .clickable { onImport() }
+                                .padding(horizontal = 10.dp, vertical = 6.dp),
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = UIFriendBarTagTextBlue
+                        )
+                    }
+                    if (records.isNotEmpty()) {
+                        Text(
+                            text = "${records.size} 局",
+                            modifier = Modifier.padding(end = 12.dp),
+                            fontSize = 13.sp,
+                            color = UIFriendBarItemSubtitleColor
+                        )
+                    }
                 }
             }
 
@@ -191,7 +213,11 @@ fun UIWerewolfHistoryScreen(
             }
 
             if (records.isEmpty()) {
-                EmptyState(modifier = Modifier.weight(1f))
+                EmptyState(
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(bottom = if (embeddedInHome) UIFloatingBottomBarHeight else 0.dp)
+                )
             } else {
                 LazyColumn(
                     modifier = Modifier
@@ -200,16 +226,16 @@ fun UIWerewolfHistoryScreen(
                     contentPadding = PaddingValues(
                         start = 16.dp,
                         end = 16.dp,
-                        top = 16.dp,
-                        bottom = 12.dp
+                        top = 12.dp,
+                        bottom = if (embeddedInHome) UIFloatingBottomBarHeight else 12.dp
                     ),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     if (unfinished.isNotEmpty()) {
                         item(key = "unfinished-title") {
                             SectionHeader(
-                                title = "没打完的",
-                                hint = "接着上次停下的阶段继续"
+                                title = "进行中",
+                                hint = null
                             )
                         }
                         items(unfinished, key = { it.id }) { record ->
@@ -228,10 +254,8 @@ fun UIWerewolfHistoryScreen(
                         item(key = "finished-title") {
                             SectionHeader(
                                 modifier = Modifier.padding(top = if (unfinished.isEmpty()) 0.dp else 8.dp),
-                                title = "已结束的",
-                                hint = "点开看那一局所有人的底牌",
-                                // 只有攒到三局以上才提「清空」：刚打完一局就催人删记录，
-                                // 会让人以为这些数据是负担
+                                title = "已结束",
+                                hint = null,
                                 action = "清空".takeIf { finished.size >= 3 },
                                 onAction = { confirmClear = true }
                             )
@@ -265,7 +289,9 @@ fun UIWerewolfHistoryScreen(
                 }
             }
 
-            NewGameBar(onClick = onNewGame)
+            if (!embeddedInHome) {
+                NewGameBar(onClick = onNewGame)
+            }
         }
     }
 
@@ -404,7 +430,7 @@ private fun HistoryBar(
 @Composable
 private fun SectionHeader(
     title: String,
-    hint: String,
+    hint: String? = null,
     modifier: Modifier = Modifier,
     action: String? = null,
     onAction: () -> Unit = {},
@@ -423,11 +449,13 @@ private fun SectionHeader(
                 fontWeight = FontWeight.SemiBold,
                 color = UIFriendBarTitleColor
             )
-            Text(
-                text = hint,
-                fontSize = 12.sp,
-                color = UIFriendBarItemSubtitleColor
-            )
+            if (!hint.isNullOrBlank()) {
+                Text(
+                    text = hint,
+                    fontSize = 12.sp,
+                    color = UIFriendBarItemSubtitleColor
+                )
+            }
         }
         if (action != null) {
             Text(
@@ -701,11 +729,10 @@ private fun EmptyState(modifier: Modifier = Modifier) {
             fontWeight = FontWeight.Bold,
             color = UIFriendBarTitleColor
         )
-        Spacer(Modifier.height(8.dp))
+        Spacer(Modifier.height(6.dp))
         Text(
-            text = "挑几个好友凑一桌，你也能坐进去。打完的每一局都会留在这里，随时能翻回来看底牌。",
+            text = "6–12 人 AI 推理剧场",
             fontSize = 13.sp,
-            lineHeight = 20.sp,
             color = UIFriendBarItemSubtitleColor,
             textAlign = TextAlign.Center
         )

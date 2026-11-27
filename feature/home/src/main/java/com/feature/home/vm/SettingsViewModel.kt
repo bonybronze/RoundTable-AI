@@ -162,8 +162,10 @@ class SettingsViewModel(application: Application) : BaseViewModel(application) {
         val activeGroup = initialGroups.firstOrNull()
         val initialModels = initialModelsFor(provider.id, activeGroup?.id)
         val initialPriced = initialPricedFor(provider.id, activeGroup?.id)
-        val themeModeId = withContext(Dispatchers.IO) {
-            runCatching { themeSettings.loadModeId() }.getOrDefault(AppThemeMode.SYSTEM.id)
+        val (themeModeId, disclaimerAccepted) = withContext(Dispatchers.IO) {
+            val mode = runCatching { themeSettings.loadModeId() }.getOrDefault(AppThemeMode.SYSTEM.id)
+            val accepted = runCatching { themeSettings.loadKeyDisclaimerAccepted() }.getOrDefault(false)
+            mode to accepted
         }
         val before = _state.value
         // 若首次 IO 期间用户已经交互切走过服务商或外观模式，尊重用户当前操作，不整份覆盖
@@ -214,7 +216,17 @@ class SettingsViewModel(application: Application) : BaseViewModel(application) {
             canRefreshPrice = ModelPrices.canRefresh(targetProvider.id),
             tts = before.tts,
             themeModeId = effectiveThemeId,
+            keyDisclaimerLoaded = true,
+            keyDisclaimerAccepted = before.keyDisclaimerAccepted || disclaimerAccepted,
         )
+    }
+
+    /** 记录用户已确认 API Key 使用风险提醒，后续不再每次弹出。 */
+    fun acknowledgeKeyDisclaimer() {
+        _state.value = _state.value.copy(keyDisclaimerAccepted = true)
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching { themeSettings.saveKeyDisclaimerAccepted() }
+        }
     }
 
     /** 切换全站外观模式（跟随系统 / 浅色宣纸 / 深色曜石）。 */

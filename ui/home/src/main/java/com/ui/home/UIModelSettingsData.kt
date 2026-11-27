@@ -96,6 +96,9 @@ data class UIModelSettingsState(
     val tts: UITTSState = UITTSState(),
     /** 全站外观模式（system / light / dark）。 */
     val themeModeId: String = "system",
+    /** Key 风险提醒是否已读确认（持久记住一次，不反复拦路）。 */
+    val keyDisclaimerLoaded: Boolean = false,
+    val keyDisclaimerAccepted: Boolean = false,
 ) {
     val selectedProvider: UIProviderOption?
         get() = providers.firstOrNull { it.id == selectedProviderId }

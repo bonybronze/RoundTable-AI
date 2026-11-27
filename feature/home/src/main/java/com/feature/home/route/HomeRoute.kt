@@ -9,9 +9,11 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -23,6 +25,7 @@ import com.core.ai.probe.formatProbeElapsed
 import com.feature.agent.contract.AgentScreen
 import com.feature.agent.route.AgentRoute
 import com.feature.home.contract.HomeScreen
+import com.feature.home.contract.HomeTab
 import com.feature.home.vm.HomeViewModel
 import com.feature.room.contract.RoomScreen
 import com.feature.room.route.RoomRoute
@@ -32,7 +35,11 @@ import com.ui.agent.data.UIFriendProbeState
 import com.ui.common.UIAvatarCropDialog
 import com.ui.common.UIGroupMember
 import com.ui.common.data.getRandomColor
+import com.ui.common.theme.UIActionSheet
+import com.ui.common.theme.UIActionSheetItem
 import com.ui.home.UIFriendPage
+import com.ui.home.UIHomeFloatingNavBar
+import com.ui.home.UIRoomsPage
 import com.ui.room.data.UIRoomData
 
 @Composable
@@ -51,6 +58,11 @@ fun HomeRoute(viewModel: HomeViewModel = viewModel()) {
         )
     }
 
+    var werewolfInSubPage by remember { mutableStateOf(false) }
+    var settingsInSubPage by remember { mutableStateOf(false) }
+    var werewolfLaunchSetupSignal by remember { mutableIntStateOf(0) }
+    var showQuickCreateSheet by remember { mutableStateOf(false) }
+
     val pendingUserCrop = userCropUri
     if (pendingUserCrop != null) {
         UIAvatarCropDialog(
@@ -63,62 +75,132 @@ fun HomeRoute(viewModel: HomeViewModel = viewModel()) {
         )
     }
 
-    // 设置页有自己的两级返回逻辑（二级→首页→退出），这里让位给它，
-    // 避免两个 BackHandler 都 enabled 时行为依赖注册顺序。
-    BackHandler(enabled = state.screen != HomeScreen.List && state.screen != HomeScreen.Settings) {
-        viewModel.back()
+    if (showQuickCreateSheet) {
+        UIActionSheet(
+            title = "新建",
+            onDismiss = { showQuickCreateSheet = false },
+            items = listOf(
+                UIActionSheetItem(
+                    label = "新建 AI 好友",
+                    onClick = {
+                        showQuickCreateSheet = false
+                        viewModel.openCreate()
+                    }
+                ),
+                UIActionSheetItem(
+                    label = "新建聊天室",
+                    onClick = {
+                        showQuickCreateSheet = false
+                        viewModel.openRoomCreate()
+                    }
+                ),
+                UIActionSheetItem(
+                    label = "新开狼人杀对局",
+                    onClick = {
+                        showQuickCreateSheet = false
+                        viewModel.selectTab(HomeTab.WEREWOLF)
+                        werewolfLaunchSetupSignal++
+                    }
+                ),
+            )
+        )
+    }
+
+    val isEmbeddedTopTab = state.screen == HomeScreen.List
+    val showBottomBar = isEmbeddedTopTab && when (state.tab) {
+        HomeTab.AGENTS, HomeTab.ROOMS -> true
+        HomeTab.WEREWOLF -> !werewolfInSubPage
+        HomeTab.SETTINGS -> !settingsInSubPage
+    }
+
+    // 非首页 Tab 时按返回先回到第一个 Tab；子路由内让子路由自己接管返回键
+    BackHandler(
+        enabled = when {
+            state.screen == HomeScreen.List -> state.tab != HomeTab.AGENTS && !werewolfInSubPage && !settingsInSubPage
+            state.screen == HomeScreen.Settings || state.screen == HomeScreen.Werewolf -> false
+            else -> true
+        }
+    ) {
+        if (state.screen == HomeScreen.List) {
+            viewModel.selectTab(HomeTab.AGENTS)
+        } else {
+            viewModel.back()
+        }
+    }
+
+    val roomsUi = remember(state.visibleRooms, state.friends) {
+        state.visibleRooms.map { room ->
+            val members = room.memberIds.mapNotNull { id ->
+                state.friends.firstOrNull { it.id == id }
+            }.map { UIGroupMember(name = it.name, avatarPath = it.avatarPath) }
+            UIRoomData(
+                id = room.id,
+                name = room.name,
+                memberCount = room.memberIds.size,
+                pinned = room.pinned,
+                avatarPath = room.avatarPath,
+                memberAvatars = members
+            )
+        }
     }
 
     Box(modifier = Modifier.fillMaxSize()) {
         when (state.screen) {
-            HomeScreen.List -> UIFriendPage(
-                list = state.visibleFriends.map { friend ->
-                    friend.toUiModel(state.apiChecks[friend.id])
-                },
-                createdCount = state.friends.size,
-                messageCount = state.messageCount,
-                activeCount = state.activeCount,
-                mostActive = state.mostActive,
-                rooms = state.visibleRooms.map { room ->
-                    // 按成员 ID 查出好友，拿名字和头像拼群头像；
-                    // 顺序跟着 memberIds 走，成员增删后拼图也跟着变。
-                    val members = room.memberIds.mapNotNull { id ->
-                        state.friends.firstOrNull { it.id == id }
-                    }.map { UIGroupMember(name = it.name, avatarPath = it.avatarPath) }
-                    UIRoomData(
-                        id = room.id,
-                        name = room.name,
-                        memberCount = room.memberIds.size,
-                        pinned = room.pinned,
-                        avatarPath = room.avatarPath,
-                        memberAvatars = members
-                    )
-                },
-                userAvatarPath = state.userAvatarPath,
-                searchText = state.search,
-                onSearchTextChange = viewModel::updateSearch,
-                onCreateClick = viewModel::openCreate,
-                onFriendClick = { viewModel.openChat(it.id) },
-                onCreateRoom = viewModel::openRoomCreate,
-                onRoomClick = { viewModel.openRoom(it.id) },
-                onDeleteFriend = { viewModel.deleteFriend(it) },
-                onDeleteRoom = { viewModel.deleteRoom(it) },
-                onTogglePin = { viewModel.toggleRoomPin(it) },
-                onEditFriend = { viewModel.startEditFriend(it) },
-                onPickUserAvatar = pickUserAvatar,
-                onOpenSettings = viewModel::openSettings,
-                onOpenWerewolf = viewModel::openWerewolf,
-                isProbing = state.isProbing,
-                probeCompleted = state.probeProgress.completed,
-                probeTotal = state.probeProgress.total,
-                probedCount = state.probedCount,
-                aliveCount = state.aliveCount,
-                failedCount = state.failedCount,
-                onProbeAll = { viewModel.probeAllFriends(force = true) },
-                onProbeFailed = viewModel::probeFailedFriends,
-                onProbeFriend = viewModel::probeFriend,
-                onCancelProbe = viewModel::cancelProbe,
-            )
+            HomeScreen.List -> when (state.tab) {
+                HomeTab.AGENTS -> UIFriendPage(
+                    list = state.visibleFriends.map { friend ->
+                        friend.toUiModel(state.apiChecks[friend.id])
+                    },
+                    createdCount = state.friends.size,
+                    userAvatarPath = state.userAvatarPath,
+                    searchText = state.search,
+                    onSearchTextChange = viewModel::updateSearch,
+                    onCreateClick = viewModel::openCreate,
+                    onFriendClick = { viewModel.openChat(it.id) },
+                    onEditFriend = { viewModel.startEditFriend(it) },
+                    onDeleteFriend = { viewModel.deleteFriend(it) },
+                    onPickUserAvatar = pickUserAvatar,
+                    isProbing = state.isProbing,
+                    probeCompleted = state.probeProgress.completed,
+                    probeTotal = state.probeProgress.total,
+                    probedCount = state.probedCount,
+                    aliveCount = state.aliveCount,
+                    failedCount = state.failedCount,
+                    onProbeAll = { viewModel.probeAllFriends(force = true) },
+                    onProbeFailed = viewModel::probeFailedFriends,
+                    onProbeFriend = viewModel::probeFriend,
+                    onCancelProbe = viewModel::cancelProbe,
+                )
+
+                HomeTab.ROOMS -> UIRoomsPage(
+                    rooms = roomsUi,
+                    userAvatarPath = state.userAvatarPath,
+                    searchText = state.search,
+                    onSearchTextChange = viewModel::updateSearch,
+                    onCreateRoom = viewModel::openRoomCreate,
+                    onRoomClick = { viewModel.openRoom(it.id) },
+                    onDeleteRoom = { viewModel.deleteRoom(it) },
+                    onTogglePin = { viewModel.toggleRoomPin(it) },
+                    onPickUserAvatar = pickUserAvatar,
+                )
+
+                HomeTab.WEREWOLF -> WerewolfRoute(
+                    onExit = { viewModel.selectTab(HomeTab.AGENTS) },
+                    embeddedInHome = true,
+                    userAvatarPath = state.userAvatarPath,
+                    onPickUserAvatar = pickUserAvatar,
+                    launchSetupSignal = werewolfLaunchSetupSignal,
+                    onSubPageChange = { inSub -> werewolfInSubPage = inSub },
+                )
+
+                HomeTab.SETTINGS -> SettingsRoute(
+                    onExit = { viewModel.selectTab(HomeTab.AGENTS) },
+                    embeddedInHome = true,
+                    userAvatarPath = state.userAvatarPath,
+                    onPickUserAvatar = pickUserAvatar,
+                    onSubPageChange = { inSub -> settingsInSubPage = inSub },
+                )
+            }
 
             HomeScreen.Create -> AgentRoute(
                 initial = AgentScreen.Create,
@@ -170,6 +252,27 @@ fun HomeRoute(viewModel: HomeViewModel = viewModel()) {
                     viewModel.back()
                     viewModel.refresh()
                 }
+            )
+        }
+
+        if (showBottomBar) {
+            UIHomeFloatingNavBar(
+                selectedKey = state.tab.name,
+                onSelect = { key ->
+                    val nextTab = HomeTab.entries.firstOrNull { it.name == key } ?: HomeTab.AGENTS
+                    werewolfInSubPage = false
+                    settingsInSubPage = false
+                    viewModel.selectTab(nextTab)
+                },
+                onCenterAction = {
+                    when (state.tab) {
+                        HomeTab.AGENTS -> viewModel.openCreate()
+                        HomeTab.ROOMS -> viewModel.openRoomCreate()
+                        HomeTab.WEREWOLF -> werewolfLaunchSetupSignal++
+                        HomeTab.SETTINGS -> showQuickCreateSheet = true
+                    }
+                },
+                modifier = Modifier.align(Alignment.BottomCenter),
             )
         }
     }

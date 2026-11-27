@@ -4,6 +4,7 @@ import android.content.Intent
 import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -14,47 +15,72 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.core.repository.settings.AIProviderCatalog
 import com.core.repository.settings.TTSProviderCatalog
 import com.feature.home.vm.SettingsViewModel
+import com.ui.home.UIModelProvidersPage
 import com.ui.home.UIModelSettingsPage
 import com.ui.home.UISettingsHomePage
 import com.ui.home.UITtsSettingsPage
 
-/** 设置页内部的两级导航：首页只放入口，配置各在二级页。 */
-private enum class SettingsPage { Home, Model, Tts }
+/** 设置页三层导航：首页总览 -> 服务商列表 / TTS -> 单个服务商配置。 */
+private enum class SettingsPage { Home, ModelList, ModelDetail, Tts }
 
-/**
- * 设置页的路由壳。
- *
- * 只做三件事：把 ViewModel 的状态摊平成 UI 需要的形状、
- * 管理「首页 → 二级页」的内部导航，以及把「去申请 Key」翻译成外部浏览器跳转
- * （这部分需要 Context，不适合放在 ViewModel 里）。
- */
 @Composable
 fun SettingsRoute(
     onExit: () -> Unit,
-    viewModel: SettingsViewModel = viewModel()
+    viewModel: SettingsViewModel = viewModel(),
+    embeddedInHome: Boolean = false,
+    userAvatarPath: String? = null,
+    onPickUserAvatar: () -> Unit = {},
+    onSubPageChange: (Boolean) -> Unit = {},
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     val context = LocalContext.current
     var page by remember { mutableStateOf(SettingsPage.Home) }
 
-    // 设置页自己接管返回键：二级页先回首页，首页才退出设置。
-    // HomeRoute 的外层 BackHandler 在设置页时已让位，这里唯一生效。
-    BackHandler {
-        if (page == SettingsPage.Home) onExit() else page = SettingsPage.Home
+    LaunchedEffect(page) {
+        onSubPageChange(page != SettingsPage.Home)
+    }
+
+    BackHandler(enabled = !embeddedInHome || page != SettingsPage.Home) {
+        page = when (page) {
+            SettingsPage.ModelDetail -> SettingsPage.ModelList
+            SettingsPage.ModelList, SettingsPage.Tts -> SettingsPage.Home
+            SettingsPage.Home -> {
+                onExit()
+                SettingsPage.Home
+            }
+        }
     }
 
     when (page) {
         SettingsPage.Home -> UISettingsHomePage(
             state = state,
             onBack = onExit,
-            onOpenModel = { page = SettingsPage.Model },
+            onOpenModel = { page = SettingsPage.ModelList },
             onOpenTts = { page = SettingsPage.Tts },
             onThemeModeSelect = viewModel::selectThemeMode,
+            embeddedInHome = embeddedInHome,
+            userAvatarPath = userAvatarPath,
+            onPickUserAvatar = onPickUserAvatar,
         )
 
-        SettingsPage.Model -> UIModelSettingsPage(
+        SettingsPage.ModelList -> UIModelProvidersPage(
             state = state,
             onBack = { page = SettingsPage.Home },
+            onOpenProvider = { providerId ->
+                viewModel.selectProvider(providerId)
+                page = SettingsPage.ModelDetail
+            },
+            onAddCustom = {
+                viewModel.addCustom()
+                page = SettingsPage.ModelDetail
+            },
+            onDeleteCustom = viewModel::deleteCustom,
+            onAcknowledgeDisclaimer = viewModel::acknowledgeKeyDisclaimer,
+        )
+
+        SettingsPage.ModelDetail -> UIModelSettingsPage(
+            state = state,
+            onBack = { page = SettingsPage.ModelList },
             onProviderSelect = viewModel::selectProvider,
             onKeyChange = viewModel::setKeyInput,
             onAccessKeyIdChange = viewModel::setAccessKeyIdInput,

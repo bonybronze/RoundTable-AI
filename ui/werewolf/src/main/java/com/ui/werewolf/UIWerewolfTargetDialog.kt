@@ -375,7 +375,7 @@ private fun SelectionHintBanner(
                 modifier = Modifier.border(1.dp, theme.accent, CircleShape),
             )
             Text(
-                text = "已选 ${selectedSeat.seat} 号「${selectedSeat.name}」，再点头像或点确认提交",
+                text = "已选 ${selectedSeat.seat} 号「${selectedSeat.name}」",
                 fontSize = 12.sp,
                 fontWeight = FontWeight.SemiBold,
                 color = textColor,
@@ -390,7 +390,7 @@ private fun SelectionHintBanner(
                     .background(theme.accent.copy(alpha = 0.7f))
             )
             Text(
-                text = "点选一位目标 · 再点同一座位或点确认生效",
+                text = "点选目标后确认",
                 fontSize = 11.5.sp,
                 color = dimColor,
                 maxLines = 1,

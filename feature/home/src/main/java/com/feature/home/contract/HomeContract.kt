@@ -6,6 +6,9 @@ import com.core.ai.probe.ApiCheckState
 import com.core.ai.probe.ProbeProgress
 import com.feature.room.model.Room
 
+/** 底部悬浮导航的一级分类页。 */
+enum class HomeTab { AGENTS, ROOMS, WEREWOLF, SETTINGS }
+
 /** 单 Activity 内的页面状态，导航由 HomeRoute 持有。 */
 sealed interface HomeScreen {
     data object List : HomeScreen
@@ -15,10 +18,10 @@ sealed interface HomeScreen {
     data object RoomCreate : HomeScreen
     data class RoomChat(val roomId: String) : HomeScreen
 
-    /** 狼人杀：开局配置与对局，自己持有一套页面状态，不参与这里的导航。 */
+    /** 狼人杀：独立页入口。 */
     data object Werewolf : HomeScreen
 
-    /** 模型与密钥设置，从首页右上角齿轮进入。 */
+    /** 设置页入口。 */
     data object Settings : HomeScreen
 }
 
@@ -27,6 +30,7 @@ data class HomeUiState(
     val rooms: List<Room> = emptyList(),
     val userAvatarPath: String? = null,
     val search: String = "",
+    val tab: HomeTab = HomeTab.AGENTS,
     val screen: HomeScreen = HomeScreen.List,
     /** 好友 id → 普通对话连通性探活结果，与狼人杀开局页共用进程内缓存。 */
     val apiChecks: Map<String, ApiCheck> = emptyMap(),

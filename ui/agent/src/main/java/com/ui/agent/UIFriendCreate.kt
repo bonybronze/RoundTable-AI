@@ -377,13 +377,13 @@ private fun ProbeSummaryStrip(
     }
     val summary = when {
         isProbing && probeTotal > 0 ->
-            "正在按模型去重探活（$probeCompleted / $probeTotal 组），开局将自动复用"
+            "探活中（$probeCompleted / $probeTotal）"
         isProbing ->
-            "正在探活中，结果将实时点亮并在开局时自动复用"
+            "正在探活…"
         failedCount > 0 ->
-            "已测 $probedCount/$createdCount · $aliveCount 可用 · $failedCount 异常（开局自动复用）"
+            "已测 $probedCount/$createdCount · $aliveCount 可用 · $failedCount 异常"
         else ->
-            "已测 $probedCount/$createdCount · 全部 $aliveCount 位可用（开局自动复用）"
+            "已测 $probedCount/$createdCount · 全部可用"
     }
 
     Row(
