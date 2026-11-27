@@ -288,7 +288,7 @@ data class WerewolfGame(
      */
     fun currentRoundSpeakers(): List<Int> = when (phase) {
         Phase.DAY_DISCUSSION -> if (speechDirectionPending) emptyList() else discussionOrder
-        Phase.DAY_SHERIFF_SPEECH -> sheriffCandidates.sorted()
+        Phase.DAY_SHERIFF_SPEECH -> sheriffSpeechOrder
         Phase.DAY_LAST_WORDS -> pendingLastWords
         Phase.NIGHT_WOLF_CHAT -> nightWolfSpeechOrder()
         else -> emptyList()
@@ -409,6 +409,19 @@ data class WerewolfGame(
      *    警徽顺延期间（竞选被打断）、双爆作废、警长死了没交接，都会落到这一条。
      */
     val discussionOrder: List<Int> get() = discussionOrderFor(speechDirection)
+
+    /**
+     * 警长竞选发言顺序（含平票 PK）：竞选期间尚未选出警长，起点候选人与顺/逆方向由系统随机指定，
+     * 同局同一轮次可确定性重算，避免 1 号永久固定先手。
+     */
+    val sheriffSpeechOrder: List<Int>
+        get() {
+            val sorted = sheriffCandidates.sorted()
+            if (sorted.size <= 1) return sorted
+            val seed = day * 31 + sheriffRound * 97 + players.hashCode() * 17 + sorted.hashCode()
+            val rng = Random(seed)
+            return turnOrder(sorted, sorted[rng.nextInt(sorted.size)], rng.nextBoolean())
+        }
 
     /**
      * 按指定方向排出的发言顺序，给「警长还没选」的那一步用：

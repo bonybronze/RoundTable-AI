@@ -96,9 +96,11 @@ class RoundBoardTest {
     }
 
     @Test
-    fun `竞选发言按候选人名单，遗言按待遗言名单`() {
+    fun `竞选发言按候选人随机起点与方向，遗言按待遗言名单`() {
         val sheriff = game().copy(phase = Phase.DAY_SHERIFF_SPEECH, sheriffCandidates = listOf(3, 5, 7))
-        assertTrue(RoundBoard.of(sheriff, seat = 5).contains("发言顺序：3-5-7"))
+        val expectedSheriffOrder = sheriff.sheriffSpeechOrder.joinToString("-")
+        assertTrue(RoundBoard.of(sheriff, seat = 5).contains("发言顺序：$expectedSheriffOrder"))
+        assertEquals(listOf(3, 5, 7), sheriff.sheriffSpeechOrder.sorted())
 
         val last = game().copy(phase = Phase.DAY_LAST_WORDS, pendingLastWords = listOf(4, 6))
         assertTrue(RoundBoard.of(last, seat = 6).contains("发言顺序：4-6"))

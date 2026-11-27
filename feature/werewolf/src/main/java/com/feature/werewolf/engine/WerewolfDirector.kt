@@ -782,7 +782,7 @@ class WerewolfDirector(
     suspend fun sheriffSpeech(table: WerewolfTable): WerewolfTable {
         var current = table
         if (current.game.phase != Phase.DAY_SHERIFF_SPEECH) return current
-        val speakers = current.game.sheriffCandidates.sorted()
+        val speakers = current.game.sheriffSpeechOrder
         val pk = current.game.sheriffRound > 1
         // 续档跳过本阶段已发过言的座位（PK 会经过投票阶段再回来，key 变了会重新说）
         val pending = speakers.filterNot { current.game.hasSpoken(it) }
