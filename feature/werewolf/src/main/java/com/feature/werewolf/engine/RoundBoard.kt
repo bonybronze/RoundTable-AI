@@ -52,9 +52,10 @@ object RoundBoard {
         val pending = speakers.filterNot { it in spoken }
 
         return buildString {
+            val periodUnit = if (game.phase.isNight) "夜" else "天"
             append("【每轮记录】\n")
             append("本轮阶段：").append(game.phase.displayName)
-            append("（第 ").append(game.day).append(" 天）。")
+            append("（第 ").append(game.day).append(" ").append(periodUnit).append("）。")
             append("下面是本轮的事实，用来判断该说什么、别说什么：\n")
             append("· 发言顺序：").append(speakers.joinToString("-")).append("\n")
             append("· 已经发过言：")
