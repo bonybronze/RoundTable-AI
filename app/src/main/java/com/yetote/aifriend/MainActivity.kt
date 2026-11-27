@@ -15,6 +15,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.core.common.theme.AIFriendTheme
 import com.core.common.theme.AppThemeController
 import com.core.common.theme.AppThemeMode
+import com.core.common.theme.AppThemeStyle
 import com.core.repository.storage.ThemeSettings
 import com.feature.home.route.HomeRoute
 import kotlinx.coroutines.Dispatchers
@@ -38,10 +39,17 @@ class MainActivity : ComponentActivity() {
                 AppThemeController.setMode(AppThemeMode.fromId(modeId))
             }
             val mode by AppThemeController.mode.collectAsStateWithLifecycle()
+            val systemDark = isSystemInDarkTheme()
             val darkTheme = when (mode) {
-                AppThemeMode.SYSTEM -> isSystemInDarkTheme()
+                AppThemeMode.SYSTEM -> systemDark
                 AppThemeMode.LIGHT -> false
-                AppThemeMode.DARK -> true
+                AppThemeMode.DARK, AppThemeMode.STARRY -> true
+            }
+            val style = when (mode) {
+                AppThemeMode.SYSTEM -> if (systemDark) AppThemeStyle.DARK_OBSIDIAN else AppThemeStyle.LIGHT_PAPER
+                AppThemeMode.LIGHT -> AppThemeStyle.LIGHT_PAPER
+                AppThemeMode.DARK -> AppThemeStyle.DARK_OBSIDIAN
+                AppThemeMode.STARRY -> AppThemeStyle.DARK_STARRY
             }
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                 DisposableEffect(darkTheme) {
@@ -57,7 +65,7 @@ class MainActivity : ComponentActivity() {
                     onDispose {}
                 }
             }
-            AIFriendTheme(darkTheme = darkTheme) {
+            AIFriendTheme(darkTheme = darkTheme, style = style) {
                 GlobalUiEventObserver()
                 HomeRoute()
             }
