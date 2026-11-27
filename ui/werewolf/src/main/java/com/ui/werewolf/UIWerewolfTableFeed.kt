@@ -957,7 +957,7 @@ internal fun BallotCardRow(
         }
 
         // 按目标分组：一行一个「被投的人」，下面挂着投给他的人——
-        // 和网易狼人杀的票型一致，扫一眼就知道票集中在哪里，不用在箭头流里找。
+        // 遵循主流竞技票型展示：扫一眼就知道票集中在哪里，不用在箭头流里找。
         // 排序：得票多的在前，弃票沉底；同票数按座位号，稳定好读。
         val votesBySeat = card.tally.associate { it.seat to it.votes }
         val groups = card.ballots.groupBy({ it.targetSeat }, { it.voterSeat })

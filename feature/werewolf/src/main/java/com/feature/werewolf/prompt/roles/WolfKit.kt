@@ -49,16 +49,17 @@ internal object WolfKit : RoleKit {
 
     private fun buildNotes(game: WerewolfGame, seat: Int, guided: Boolean): List<String> {
         val lines = mutableListOf<String>()
-        val king = game.playerAt(seat).role == WerewolfRole.WEREWOLF_KING
+        val role = game.playerAt(seat).role
+        val king = role == WerewolfRole.WEREWOLF_KING
         if (king) {
             lines += "你是狼王：夜里和普通狼一样行动，**仅在白天被投票放逐时**可以开枪带走一个人" +
-                "（自刀/被刀、自爆、被毒或被猎人带走均不能开枪）。" +
+                "（自刀/被刀、自爆、被毒、被决斗或被枪带走均不能开枪）。" +
                 "那一枪即使在队友已经全灭之后也有效。"
             if (guided) lines += "真到了那一枪的局面，别轻易放弃。"
         }
-        val mates = game.wolves().filter { it.seat != seat }
+        val mates = game.visiblePackMates(seat)
         lines += if (mates.isEmpty()) {
-            "你是唯一的狼人。"
+            "目前你的狼队列表里没有其他可见队友。"
         } else {
             "你的狼队友：" + mates.joinToString("、") { mate ->
                 "${mate.seat} 号「${mate.name}」" + when {
@@ -67,6 +68,9 @@ internal object WolfKit : RoleKit {
                     else -> "（已出局）"
                 }
             }
+        }
+        if (game.config.has(WerewolfRole.GARGOYLE) && !game.gargoyleJoinedPack() && role != WerewolfRole.GARGOYLE) {
+            lines += "注意：本局还有一名独狼「石像鬼」，其余狼队友未全灭前他不进狼群、你们彼此互不认识。"
         }
         lines += "【保密红线】狼队内部的一切**真事**（队友是谁、商量了什么、今晚刀谁、狼队剩几人）只能在夜里说。" +
             "白天发言不许出现「队友」「我们狼」「昨夜我们」这类字眼，也不许复述夜聊原文——说出口就是自曝。"

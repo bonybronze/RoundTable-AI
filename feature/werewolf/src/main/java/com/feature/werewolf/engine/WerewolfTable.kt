@@ -248,6 +248,54 @@ internal fun WerewolfTable.recordExplode(
     return recorded.copy(game = before.wolfExplode(seat)).syncPublicEvents(before)
 }
 
+internal fun WerewolfTable.recordWhiteWolfExplode(
+    seat: Int,
+    targetSeat: Int?,
+    text: String = "",
+    reasoning: String = "",
+    usage: TokenUsage = TokenUsage.EMPTY,
+): WerewolfTable {
+    val before = game
+    val said = text.trim().ifEmpty {
+        if (targetSeat == null) I_EXPLODED else "我自爆，带走 $targetSeat 号。"
+    }
+    val recorded = append(
+        WerewolfMessage(
+            day = before.day,
+            phase = before.phase,
+            seat = seat,
+            kind = MessageKind.SPEECH,
+            text = said,
+            reasoning = reasoning,
+            usage = usage,
+        )
+    )
+    return recorded.copy(game = before.whiteWolfExplode(seat, targetSeat)).syncPublicEvents(before)
+}
+
+internal fun WerewolfTable.recordKnightDuel(
+    knightSeat: Int,
+    targetSeat: Int,
+    text: String = "",
+    reasoning: String = "",
+    usage: TokenUsage = TokenUsage.EMPTY,
+): WerewolfTable {
+    val before = game
+    val said = text.trim().ifEmpty { "我亮明骑士身份，决斗 $targetSeat 号！" }
+    val recorded = append(
+        WerewolfMessage(
+            day = before.day,
+            phase = before.phase,
+            seat = knightSeat,
+            kind = MessageKind.SPEECH,
+            text = said,
+            reasoning = reasoning,
+            usage = usage,
+        )
+    )
+    return recorded.copy(game = before.knightDuel(knightSeat, targetSeat)).syncPublicEvents(before)
+}
+
 /**
  * 把 [previous] 之后新增的 history 事件补成上帝播报。
  *

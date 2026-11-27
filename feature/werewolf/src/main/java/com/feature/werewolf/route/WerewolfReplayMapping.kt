@@ -58,10 +58,14 @@ internal fun WerewolfReplay.toLive(
             // 避免普通视角回放提前泄露出谁是被毒的。
             fate = if (out) {
                 player.deathCause?.toFate()?.let { f ->
-                    if (!godView && (f == UIWerewolfFate.WOLF_KILL || f == UIWerewolfFate.WITCH_POISON)) {
-                        UIWerewolfFate.NIGHT
-                    } else {
-                        f
+                    when {
+                        godView -> f
+                        f == UIWerewolfFate.WOLF_KILL ||
+                            f == UIWerewolfFate.WITCH_POISON ||
+                            f == UIWerewolfFate.DREAM_KILL -> UIWerewolfFate.NIGHT
+                        f == UIWerewolfFate.DREAM_LINK || f == UIWerewolfFate.CHARM_LINK ->
+                            UIWerewolfFate.LINKED
+                        else -> f
                     }
                 }
             } else {

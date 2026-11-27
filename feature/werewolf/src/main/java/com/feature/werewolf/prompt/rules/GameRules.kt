@@ -63,8 +63,26 @@ internal fun rulesBrief(config: WerewolfConfig): String {
         }
         append("自爆狼**当晚仍参与狼队商议与定刀**，定刀结束后彻底离场。\n")
         append("【夜刀】狼人多数决，平票加商一次；可刀任何人（含自刀、刀队友），也可空刀。")
+        if (config.has(WerewolfRole.GARGOYLE)) {
+            append("\n【石像鬼】场上仍有其他非石像鬼狼存活时，石像鬼不入狼群、每夜独立查验一人具体底牌；其余狼全灭后接管夜刀。")
+        }
+        if (config.has(WerewolfRole.DREAM_WEAVER)) {
+            append("\n【摄梦人】每夜盲梦一人（不能自梦），当晚免疫狼刀与毒药；连梦两夜同一人必梦死；摄梦人昼夜出局时梦游者随同出局。")
+        }
+        if (config.has(WerewolfRole.BEAUTY_WOLF)) {
+            append("\n【狼美人】定刀后单独魅惑一人（不自魅、不连魅）；除被女巫毒死或自爆外，狼美人出局时被魅惑者一同出局（不能开枪）。")
+        }
+        if (config.has(WerewolfRole.KNIGHT)) {
+            append("\n【骑士】白天讨论期间每局一次亮明决斗一人：命中狼人则对方直接出局（不开枪）并立刻入夜；命中好人则骑士以死谢罪，白天继续。")
+        }
+        if (config.has(WerewolfRole.WHITE_WOLF_KING)) {
+            append("\n【白狼王】被放逐不开枪；白天或竞选期间可主动自爆并带走一人（竞选期爆带人直接吞徽），被带走者无遗言且不能开枪。")
+        }
+        if (config.has(WerewolfRole.GRAVEKEEPER)) {
+            append("\n【守墓人】第 2 夜起自动获知前日白天被投票放逐者的好/狼阵营（无操作延迟）。")
+        }
         if (config.has(WerewolfRole.WITCH)) {
-            append("\n【夜间结算与女巫用毒】狼刀、守卫守护、预言家查验与女巫用药都在同一夜结算——**女巫当夜被狼刀中，仍然可以在天亮出局前照常使用毒药**（刀女巫**不能**当夜废掉她的毒）。")
+            append("\n【夜间结算与女巫用毒】狼刀、守卫守护、预言家查验、女巫用药都在同一夜结算——**女巫当夜被狼刀中，仍然可以在天亮出局前照常使用毒药**（刀女巫**不能**当夜废掉她的毒）。")
         }
     }
 }

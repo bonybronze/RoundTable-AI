@@ -39,6 +39,27 @@ enum class WerewolfRole(val faction: Faction) {
      * 最后一神如果被打掉，胜负会当场翻盘。
      */
     WEREWOLF_KING(Faction.WEREWOLF),
+
+    /**
+     * 白狼王。夜间与狼队友共同商议、下刀，但**被投票放逐时不能开枪**；
+     * 白天发言或警长竞选期间可随时**主动自爆并指定带走一名存活玩家**
+     * （竞选期间自爆带人直接吞掉警徽、当天入夜；被带走者无遗言且不能开枪）。
+     */
+    WHITE_WOLF_KING(Faction.WEREWOLF),
+
+    /**
+     * 狼美人。夜间参与狼队商议与定刀，定刀后单独魅惑一名玩家（不能自魅、不能连续两夜魅惑同一人）。
+     * 狼美人被放逐或被击杀出局时，被魅惑者一同出局；**被女巫毒死或主动自爆时不触发连带**。
+     */
+    BEAUTY_WOLF(Faction.WEREWOLF),
+
+    /**
+     * 石像鬼。狼人阵营的独狼侦察位：场上尚有其他非石像鬼狼队友存活时，
+     * 不进入狼队夜聊与定刀（彼此不知道对方身份），每晚单独查验一名玩家的**真实具体底牌**；
+     * 当所有其他狼队友均出局后，石像鬼接管夜刀，独自商议并定刀。
+     */
+    GARGOYLE(Faction.WEREWOLF),
+
     SEER(Faction.GOOD),
     WITCH(Faction.GOOD),
     HUNTER(Faction.GOOD),
@@ -66,31 +87,56 @@ enum class WerewolfRole(val faction: Faction) {
      */
     BEAR(Faction.GOOD),
 
+    /**
+     * 骑士。每局一次，在白天讨论放逐前可亮明身份并决斗一名存活玩家：
+     * 若对方是狼人阵营，狼人立即出局（不能开枪）并直接跳过放逐入夜；
+     * 若对方是好人，骑士立即以死谢罪，白天讨论与放逐继续。
+     */
+    KNIGHT(Faction.GOOD),
+
+    /**
+     * 守墓人。第 2 夜起自动获知前一天白天被投票放逐者的阵营（好人 / 狼人），夜间无需选目标。
+     */
+    GRAVEKEEPER(Faction.GOOD),
+
+    /**
+     * 摄梦人。每夜盲梦一名其他存活玩家：当晚被梦游者免疫狼刀与女巫毒药；
+     * 若连续两夜梦游同一名玩家，则该玩家梦死；摄梦人无论昼夜出局，当夜被梦游者亦随同出局。
+     */
+    DREAM_WEAVER(Faction.GOOD),
+
     VILLAGER(Faction.GOOD),
     ;
 
-    /** 狼人阵营。狼王也算狼，不能只判 WEREWOLF 一个枚举值。 */
+    /** 狼人阵营。所有特殊狼牌均算狼人阵营。 */
     val isWerewolf: Boolean get() = faction == Faction.WEREWOLF
 
-    /** 死亡时能否开枪。猎人和狼王共用同一套开枪阶段，但触发条件完全相同。 */
+    /** 死亡时能否开枪。猎人和狼王共用同一套开枪阶段（白狼王只在自爆时带人）。 */
     val canShootOnDeath: Boolean get() = this == HUNTER || this == WEREWOLF_KING
 
-    /** 神职：预言家、女巫、猎人、守卫、白痴、熊。屠边规则里「神全灭」指的就是这一组。 */
+    /** 神职：预、女、猎、守、白、熊、骑、墓、梦。屠边规则里「神全灭」指的就是这一组。 */
     val isGod: Boolean
         get() = this == SEER || this == WITCH || this == HUNTER || this == GUARD ||
-            this == IDIOT || this == BEAR
+            this == IDIOT || this == BEAR || this == KNIGHT || this == GRAVEKEEPER ||
+            this == DREAM_WEAVER
 
     /** 中文名，直接用于上帝播报和提示词，避免多处各写一份。 */
     val displayName: String
         get() = when (this) {
             WEREWOLF -> "狼人"
             WEREWOLF_KING -> "狼王"
+            WHITE_WOLF_KING -> "白狼王"
+            BEAUTY_WOLF -> "狼美人"
+            GARGOYLE -> "石像鬼"
             SEER -> "预言家"
             WITCH -> "女巫"
             HUNTER -> "猎人"
             GUARD -> "守卫"
             IDIOT -> "白痴"
             BEAR -> "熊"
+            KNIGHT -> "骑士"
+            GRAVEKEEPER -> "守墓人"
+            DREAM_WEAVER -> "摄梦人"
             VILLAGER -> "平民"
         }
 
@@ -99,12 +145,18 @@ enum class WerewolfRole(val faction: Faction) {
         get() = when (this) {
             WEREWOLF -> "狼"
             WEREWOLF_KING -> "王"
+            WHITE_WOLF_KING -> "白"
+            BEAUTY_WOLF -> "美"
+            GARGOYLE -> "石"
             SEER -> "预"
             WITCH -> "女"
             HUNTER -> "猎"
             GUARD -> "守"
             IDIOT -> "白"
             BEAR -> "熊"
+            KNIGHT -> "骑"
+            GRAVEKEEPER -> "墓"
+            DREAM_WEAVER -> "梦"
             VILLAGER -> "民"
         }
 }

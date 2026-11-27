@@ -37,7 +37,20 @@ internal interface RoleKit {
 internal object Roles {
 
     private val all: List<RoleKit> = listOf(
-        WolfKit, SeerKit, WitchKit, GuardKit, HunterKit, IdiotKit, BearKit, VillagerKit,
+        WhiteWolfKingKit,
+        BeautyWolfKit,
+        GargoyleKit,
+        WolfKit,
+        SeerKit,
+        WitchKit,
+        HunterKit,
+        GuardKit,
+        IdiotKit,
+        BearKit,
+        KnightKit,
+        GravekeeperKit,
+        DreamWeaverKit,
+        VillagerKit,
     )
 
     fun of(role: WerewolfRole): RoleKit =

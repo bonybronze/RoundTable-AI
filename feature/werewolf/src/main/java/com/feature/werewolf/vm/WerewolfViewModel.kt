@@ -1790,29 +1790,44 @@ class WerewolfViewModel(application: Application) : AndroidViewModel(application
      * 能不能爆由状态机说了算（[com.feature.werewolf.game.WerewolfGame.canExplode]：
      * 白天发言环节、活着、是狼）。按钮只在能爆的时候画出来，这里再兜一次底。
      */
-    fun explodeNow() {
+    fun explodeNow(targetSeat: Int? = null) {
         val seat = _humanSeat.value ?: return
         val table = controller.state.value.table ?: return
         if (!table.game.canExplode(seat)) return
 
         val turn = humanTurn.value
-        if (turn != null && !turn.jsonMode) {
+        val isWhiteWolfKing = table.game.playerAt(seat).role == WerewolfRole.WHITE_WOLF_KING
+        if (targetSeat == null && turn != null && !turn.jsonMode) {
             human.submit(EXPLODE_MARKER)
             return
         }
 
         val previous = playJob
         playJob = viewModelScope.launch {
-            // 先停引擎、再停朗读。反过来（先 stopSpeech）会让 awaitStage 里的
-            // 「等喇叭念完」当场满足，引擎可能抢在取消之前又往前走一步
             previous?.cancelAndJoin()
-            // 这一步万一正挂着「请求失败、等你重发」，也一起放走：
-            // 自爆之后那一步已经没有意义，留着它只会在重启后立刻又弹出来
             retryCoordinator.cancelAll()
             stopSpeech(clearQueue = true)
-            if (!controller.explodeNow(seat)) return@launch
-            // 自爆那句已经落库，从新末尾开始念：历史不补念，也不再把
-            // 自己那句念一遍（人类座位通常没有音色，但配置过就该按配置走）
+            val ok = controller.explodeNow(seat, targetSeat = if (isWhiteWolfKing) targetSeat else null)
+            if (!ok) return@launch
+            resetSpeech(fromIndex = controller.state.value.table?.transcript?.size ?: 0)
+            controller.play(awaitStage = { awaitSpeechCaughtUp() })
+            refresh()
+        }
+    }
+
+    /** 人类骑士发动白天决斗（中断当前等待，直接结算决斗胜负并继续流程）。 */
+    fun knightDuelNow(targetSeat: Int) {
+        val seat = _humanSeat.value ?: return
+        val table = controller.state.value.table ?: return
+        if (!table.game.canKnightDuel(seat)) return
+        if (targetSeat !in table.game.knightDuelTargets(seat)) return
+
+        val previous = playJob
+        playJob = viewModelScope.launch {
+            previous?.cancelAndJoin()
+            retryCoordinator.cancelAll()
+            stopSpeech(clearQueue = true)
+            if (!controller.knightDuelNow(seat, targetSeat)) return@launch
             resetSpeech(fromIndex = controller.state.value.table?.transcript?.size ?: 0)
             controller.play(awaitStage = { awaitSpeechCaughtUp() })
             refresh()

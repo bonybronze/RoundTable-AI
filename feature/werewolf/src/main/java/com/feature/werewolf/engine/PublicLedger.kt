@@ -256,8 +256,8 @@ object PublicLedger {
 
     private const val SEER_ROLE = "预言家"
     private const val WITCH_ROLE = "女巫"
-    private val ALLOWED_CLAIM_ROLES = setOf("预言家", "女巫", "猎人", "白痴", "守卫", "熊")
-    private val ROLE_WORDS = "(预言家|女巫|猎人|白痴|守卫|熊)"
+    private val ALLOWED_CLAIM_ROLES = setOf("预言家", "女巫", "猎人", "白痴", "守卫", "熊", "骑士", "守墓人", "摄梦人")
+    private val ROLE_WORDS = "(预言家|女巫|猎人|白痴|守卫|熊|骑士|守墓人|摄梦人)"
 
     private val ROLE_CLAIM = Regex(
         """(?:我是|我跳|我认|我就是|我这边是|我才是)\s*(?:\d{1,2}\s*号\s*)?(?:那个|一名|一张|真|正牌)?\s*$ROLE_WORDS"""

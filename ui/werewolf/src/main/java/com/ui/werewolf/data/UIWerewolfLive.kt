@@ -51,6 +51,9 @@ enum class UIWerewolfPlayerMark(
     WITCH("女", "女巫"),
     HUNTER("猎", "猎人"),
     GUARD("守", "守卫"),
+    KNIGHT("骑", "骑士"),
+    DREAM_WEAVER("梦", "摄梦人"),
+    GRAVEKEEPER("墓", "守墓人"),
     VILLAGER("民", "平民"),
     SUSPECT("疑", "存疑", hostile = true),
     WOLF("狼", "狼人", hostile = true),
@@ -165,6 +168,24 @@ enum class UIWerewolfFate(val short: String, val full: String) {
 
     /** 自爆：狼人自己结束的白天。字形用「爆」，和「票」区分得开。 */
     SELF_EXPLODE("爆", "狼人自爆，白天就此结束"),
+
+    /** 白狼王自爆带人。 */
+    WHITE_WOLF_TAKE("带", "被白狼王自爆带走"),
+
+    /** 骑士白天决斗出局。 */
+    KNIGHT_DUEL("决", "骑士决斗出局"),
+
+    /** 摄梦人连续两夜梦死。 */
+    DREAM_KILL("梦", "夜里被摄梦人连梦致死"),
+
+    /** 游玩模式白天中性连带标记（不泄具体身份）。 */
+    LINKED("连", "随同连带出局"),
+
+    /** 摄梦人出局连带梦游者出局。 */
+    DREAM_LINK("连", "随摄梦人出局"),
+
+    /** 狼美人出局连带魅惑者殉情。 */
+    CHARM_LINK("殉", "随狼美人殉情"),
 }
 
 /** 一条记录在界面上的性质。不同性质用不同排版，不要都塞成一行字。 */
@@ -493,6 +514,8 @@ data class UIWerewolfLive(
      * 严格隔离：仅在参与局且本人是守卫时非 null，其他身份与上帝观战恒为 null。
      */
     val selfGuard: UIWerewolfGuardNotebook? = null,
+    /** 其余新神/狼牌本人的私有简报笔记（石像鬼查验、守墓验尸、摄梦梦游、狼美人魅惑）。 */
+    val selfPrivateNotes: List<String> = emptyList(),
     /**
      * 实时公开台账（基于已公开且已播报到舞台的发言与唱票摘录，绝不含私有信息或未来剧透）。
      */
@@ -514,6 +537,10 @@ data class UIWerewolfLive(
      * 那时 [turn] 是 null；只有轮到自己发言才给爆，等于把最该用的时机封掉了。
      */
     val canExplode: Boolean = false,
+    /** 人类本人是白狼王且处于可自爆阶段，允许弹出「纯自爆 / 自爆带人」选择。 */
+    val canWhiteWolfTake: Boolean = false,
+    /** 人类本人是骑士且在白天讨论阶段尚未使用过决斗。 */
+    val canKnightDuel: Boolean = false,
     /** 出错信息（多为网络或 Key 问题），局面不会因此丢失。 */
     val error: String? = null,
     /**

@@ -180,9 +180,27 @@ internal fun buildTurn(
             null
         }
 
+        Phase.NIGHT_DREAM -> if (me.role == WerewolfRole.DREAM_WEAVER) {
+            UIWerewolfTurn(
+                kind = UIWerewolfTurnKind.SEAT,
+                seat = humanSeat,
+                title = "今晚梦游谁",
+                hint = game.lastDreamedSeat?.let {
+                    "昨夜梦游了 $it 号（今晚再梦将直接梦死他）；梦游者当晚免疫狼刀与毒药"
+                } ?: "梦游者当晚免疫狼刀与毒药；你出局时他将随同出局",
+                targets = game.alivePlayers
+                    .filter { it.seat in game.dreamTargets }
+                    .map { UIWerewolfTarget(seat = it.seat, name = it.name) },
+                canAbstain = true,
+                abstainLabel = "今夜不梦",
+            )
+        } else {
+            null
+        }
+
         // 狼队内部商量。人也要能开口：他这一句队友看得见，下一步定刀才谈得拢。
         // 没人说话也能过——真正的决定在下一个阶段
-        Phase.NIGHT_WOLF_CHAT -> if (me.role.isWerewolf) {
+        Phase.NIGHT_WOLF_CHAT -> if (me.role.isWerewolf && (me.role != WerewolfRole.GARGOYLE || game.gargoyleJoinedPack())) {
             UIWerewolfTurn(
                 kind = UIWerewolfTurnKind.SPEECH,
                 seat = humanSeat,
@@ -193,11 +211,7 @@ internal fun buildTurn(
             null
         }
 
-        // 定刀。用 VOTE 面板而不是 SEAT：「不做」在这里是**空刀**，走弃权那条路正好
-        // 就是 VoteChoice(null)，和 AI 座位用的是同一套决策。
-        // 候选是**全部存活座位**（含自己与队友）——自刀骗解药、刀队友做身份都是正经打法，
-        // 候选里不给，人类玩家就只能照着 AI 的旧打法走。
-        Phase.NIGHT_WOLF -> if (me.role.isWerewolf) {
+        Phase.NIGHT_WOLF -> if (me.role.isWerewolf && (me.role != WerewolfRole.GARGOYLE || game.gargoyleJoinedPack())) {
             UIWerewolfTurn(
                 kind = UIWerewolfTurnKind.VOTE,
                 seat = humanSeat,
@@ -218,6 +232,36 @@ internal fun buildTurn(
                 title = "查验谁",
                 hint = "只知道是好人还是狼",
                 targets = others,
+            )
+        } else {
+            null
+        }
+
+        Phase.NIGHT_GARGOYLE -> if (me.role == WerewolfRole.GARGOYLE && !game.gargoyleJoinedPack()) {
+            UIWerewolfTurn(
+                kind = UIWerewolfTurnKind.SEAT,
+                seat = humanSeat,
+                title = "石像鬼探查谁的底牌",
+                hint = "获知对方真实具体身份；其余狼全灭前你与狼队互不知晓身份",
+                targets = others,
+            )
+        } else {
+            null
+        }
+
+        Phase.NIGHT_CHARM -> if (me.role == WerewolfRole.BEAUTY_WOLF) {
+            val targets = game.alivePlayers
+                .filter { it.seat in game.charmTargets }
+                .map { UIWerewolfTarget(seat = it.seat, name = it.name) }
+            UIWerewolfTurn(
+                kind = UIWerewolfTurnKind.SEAT,
+                seat = humanSeat,
+                title = "今晚魅惑谁",
+                hint = game.lastCharmedSeat?.let { "昨夜魅惑了 $it 号，今晚不能连魅；除被毒或自爆外，你出局将连带他出局" }
+                    ?: "除被毒或自爆外，你出局时被魅惑者一同出局",
+                targets = targets,
+                canAbstain = true,
+                abstainLabel = "今夜不魅",
             )
         } else {
             null
@@ -277,7 +321,7 @@ internal fun buildTurn(
 
         Phase.FINISHED -> null
         // 汇聚节点不问人类；人类守卫/狼人/预言家在各自虚拟化阶段下走老路径
-        Phase.NIGHT_PENDING -> null
+        Phase.NIGHT_PENDING, Phase.NIGHT_POST_WOLF -> null
         Phase.DAWN_SETTLE -> null // 结算阶段无人需要操作
     }
     return turn?.copy(isNight = nightPhase)
