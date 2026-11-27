@@ -61,6 +61,7 @@ suspend fun <T> IAI.decide(
      * 靠 [parseReply] 的括号扫描兜住，真拿不到 JSON 还有一次重试。
      */
     webSearch: Boolean = false,
+    onProgress: (suspend () -> Unit)? = null,
 ): StructuredOutcome<T> {
     require(maxAttempts >= 1) { "至少要有一次尝试" }
 
@@ -91,6 +92,7 @@ suspend fun <T> IAI.decide(
                 jsonMode = supportsJsonMode,
                 onReasoning = onReasoning,
                 webSearch = search,
+                onProgress = onProgress,
             )
         } catch (error: Throwable) {
             // 超时值得再试一次：模型排队、网抖、客户端长连接被回收都可能，
@@ -183,6 +185,7 @@ private suspend fun IAI.askOnce(
     jsonMode: Boolean,
     onReasoning: (suspend (String) -> Unit)?,
     webSearch: Boolean,
+    onProgress: (suspend () -> Unit)? = null,
 ): Reply {
     if (onReasoning == null) {
         val reply = chatWithUsage(
@@ -207,6 +210,9 @@ private suspend fun IAI.askOnce(
         jsonMode = jsonMode,
         webSearch = webSearch,
     ).collect { delta ->
+        if (delta.content.isNotEmpty() || delta.reasoning.isNotEmpty()) {
+            onProgress?.invoke()
+        }
         content.append(delta.content)
         if (delta.reasoning.isNotEmpty()) {
             chain.append(delta.reasoning)

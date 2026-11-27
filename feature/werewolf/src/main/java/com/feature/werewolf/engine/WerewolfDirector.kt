@@ -1909,6 +1909,7 @@ class WerewolfDirector(
         var nudged = false
         var reasoningDegenerated = false
         var latestReasoning = ""
+        val hasStreamOutput = java.util.concurrent.atomic.AtomicBoolean(false)
         val lastProgressAt = AtomicLong(started)
 
         val outcome = try {
@@ -1922,6 +1923,10 @@ class WerewolfDirector(
                     enableThinking = thinking,
                     onReasoning = onReasoningCb,
                     webSearch = webSearchFor(agent),
+                    onProgress = {
+                        hasStreamOutput.set(true)
+                        lastProgressAt.set(System.currentTimeMillis())
+                    },
                 )
 
             if (isHuman) {
@@ -1932,6 +1937,7 @@ class WerewolfDirector(
                     lateinit var worker: Job
                     val onReasoningWrapped: (suspend (String) -> Unit)? = if (thinking) {
                         { reasoning ->
+                            hasStreamOutput.set(true)
                             lastProgressAt.set(System.currentTimeMillis())
                             val cut = SpeechDegeneration.cutReasoningIndex(reasoning)
                             if (cut != null) {
@@ -1960,7 +1966,10 @@ class WerewolfDirector(
                             val segmentMs = if (bounded) limitMs else 0L
                             val segmentRemaining = if (segmentMs > 0L) started + segmentMs - now else 0L
                             val stallMs = if (thinking) {
-                                pacing.streamStallMs(startedOutput = latestReasoning.isNotEmpty(), bounded = bounded)
+                                pacing.streamStallMs(
+                                    startedOutput = hasStreamOutput.get() || latestReasoning.isNotEmpty(),
+                                    bounded = bounded,
+                                )
                             } else {
                                 0L
                             }
