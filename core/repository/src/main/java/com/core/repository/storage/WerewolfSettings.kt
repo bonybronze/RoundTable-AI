@@ -1,13 +1,21 @@
 package com.core.repository.storage
 
 import android.content.Context
+import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.stringPreferencesKey
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+
+/** 一局狼人杀的本地预写草稿（白天公开发言与夜间狼聊分桶保存）。 */
+data class WerewolfDrafts(
+    val day: String = "",
+    val night: String = "",
+)
 
 /**
  * 狼人杀的少量用户设置。
@@ -93,12 +101,88 @@ class WerewolfSettings(context: Context) {
         }
     }
 
+    /** 读出指定对局已保存的草稿；无记录或异常时返回空草稿。 */
+    suspend fun drafts(gameId: String): WerewolfDrafts {
+        if (gameId.isBlank()) return WerewolfDrafts()
+        return runCatching {
+            val prefs = store.data.first()
+            WerewolfDrafts(
+                day = prefs[dayDraftKey(gameId)].orEmpty(),
+                night = prefs[nightDraftKey(gameId)].orEmpty(),
+            )
+        }.onFailure {
+            if (it is kotlinx.coroutines.CancellationException) throw it
+        }.getOrDefault(WerewolfDrafts())
+    }
+
+    /** 实时写入单个时段草稿（白天或夜间狼聊），避免覆盖尚未加载完的另一时段桶。 */
+    suspend fun setDraft(gameId: String, night: Boolean, text: String) {
+        if (gameId.isBlank()) return
+        val key = if (night) nightDraftKey(gameId) else dayDraftKey(gameId)
+        runCatching {
+            store.edit { prefs ->
+                if (text.isEmpty()) prefs.remove(key) else prefs[key] = text
+            }
+        }
+    }
+
+    /** 实时写入指定对局的白天与夜间草稿；空串条目顺手删键，避免 DataStore 堆积空项。 */
+    suspend fun setDrafts(gameId: String, drafts: WerewolfDrafts) {
+        if (gameId.isBlank()) return
+        val dayKey = dayDraftKey(gameId)
+        val nightKey = nightDraftKey(gameId)
+        runCatching {
+            store.edit { prefs ->
+                if (drafts.day.isEmpty()) prefs.remove(dayKey) else prefs[dayKey] = drafts.day
+                if (drafts.night.isEmpty()) prefs.remove(nightKey) else prefs[nightKey] = drafts.night
+            }
+        }
+    }
+
+    /** 删除指定对局的草稿（对局结束或被删除时调用）。 */
+    suspend fun clearDrafts(gameId: String) {
+        if (gameId.isBlank()) return
+        runCatching {
+            store.edit { prefs ->
+                prefs.remove(dayDraftKey(gameId))
+                prefs.remove(nightDraftKey(gameId))
+            }
+        }
+    }
+
+    /** 清理不在活跃对局列表里的残余草稿键。 */
+    suspend fun pruneDrafts(keepIds: Set<String>) {
+        runCatching {
+            store.edit { prefs ->
+                val stale = prefs.asMap().keys.filter { key ->
+                    val name = key.name
+                    val gameId = when {
+                        name.startsWith(DRAFT_DAY_PREFIX) -> name.removePrefix(DRAFT_DAY_PREFIX)
+                        name.startsWith(DRAFT_NIGHT_PREFIX) -> name.removePrefix(DRAFT_NIGHT_PREFIX)
+                        else -> null
+                    }
+                    gameId != null && gameId !in keepIds
+                }
+                stale.forEach { prefs.remove(it) }
+            }
+        }
+    }
+
     private companion object {
+        const val DRAFT_DAY_PREFIX = "werewolf_draft_day_"
+        const val DRAFT_NIGHT_PREFIX = "werewolf_draft_night_"
+
         val AUTO_SPEAK = booleanPreferencesKey("werewolf_auto_speak")
         val SHOW_THINKING = booleanPreferencesKey("werewolf_show_thinking")
         val PROMPT_STYLE = stringPreferencesKey("werewolf_prompt_style")
         val PLAYER_STYLE_ON = booleanPreferencesKey("werewolf_player_style_on")
         val GM_BRAND = stringPreferencesKey("werewolf_gm_brand")
         val GM_MODEL = stringPreferencesKey("werewolf_gm_model")
+
+        fun dayDraftKey(gameId: String): Preferences.Key<String> =
+            stringPreferencesKey(DRAFT_DAY_PREFIX + gameId)
+
+        fun nightDraftKey(gameId: String): Preferences.Key<String> =
+            stringPreferencesKey(DRAFT_NIGHT_PREFIX + gameId)
     }
 }

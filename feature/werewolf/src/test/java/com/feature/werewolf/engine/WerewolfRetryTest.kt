@@ -288,4 +288,37 @@ class WerewolfRetryTest {
         coordinator.resolve(RetryDecision.RETRY)
         assertEquals("补发成功", reply.await().text)
     }
+
+    @Test
+    fun `只吐过思考但正文未吐字时连接被重置仍可弹重试条并重发成功`() = runBlocking {
+        class NetworkException(message: String) : Exception(message)
+        val coordinator = WerewolfRetryCoordinator()
+        var calls = 0
+        val delegate = object : IAI by stub(emptyList()) {
+            override fun chatStream(
+                messages: List<ChatMessage>,
+                model: String,
+                systemPrompt: String?,
+                enableThinking: Boolean,
+                jsonMode: Boolean,
+                webSearch: Boolean,
+            ): Flow<ChatDelta> = flow {
+                calls++
+                if (calls == 1) {
+                    emit(ChatDelta(reasoning = "先想一半……"))
+                    throw NetworkException("连接被服务端或代理中断（流被重置），请稍后重试或检查代理/线路设置")
+                }
+                emit(ChatDelta(content = "重发后的完整发言"))
+            }
+        }
+        val ai = RetryableAI(delegate, 2, "大小姐", coordinator)
+        val parts = async { ai.chatStream(listOf(ChatMessage.user("hi")), "m").toList() }
+        while (coordinator.prompt.value == null) kotlinx.coroutines.yield()
+        assertTrue(coordinator.prompt.value!!.message.contains("流被重置"))
+        coordinator.resolve(RetryDecision.RETRY)
+        val result = parts.await()
+        assertEquals(listOf("先想一半……", ""), result.map { it.reasoning })
+        assertEquals(listOf("", "重发后的完整发言"), result.map { it.content })
+        assertEquals(2, calls)
+    }
 }

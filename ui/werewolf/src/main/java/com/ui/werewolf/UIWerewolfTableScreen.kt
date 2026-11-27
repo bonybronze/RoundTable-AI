@@ -109,6 +109,13 @@ fun UIWerewolfTableScreen(
     onReplaySpeed: () -> Unit = {},
     /** 演出页里切上帝视角：时间线重摊、从头再放。 */
     onReplayGodView: (Boolean) -> Unit = {},
+    /** 外置托管的白天/夜间草稿（传非 null 时与 ViewModel / DataStore 实时同步，不传则退回组件内状态）。 */
+    dayDraft: String? = null,
+    nightDraft: String? = null,
+    onDayDraftChange: ((String) -> Unit)? = null,
+    onNightDraftChange: ((String) -> Unit)? = null,
+    /** 当前对局唯一 ID：用于隔离不同局的本地记号，同时保证同局热换人时保留记号。 */
+    gameId: String? = null,
 ) {
     val replay = live.replay
     val isGameNight = live.night && !live.finished
@@ -143,12 +150,22 @@ fun UIWerewolfTableScreen(
     // 座位头像在窗口里的位置。思考气泡要挂在头像头顶，得知道它在哪。
     val seatAnchors = remember { mutableStateMapOf<Int, Offset>() }
 
-    // 游玩模式下玩家手动给座位贴的私密身份记号：按本局座位名单做 key，换局自动清空，局内昼夜切换保留
-    val seatRosterKey = remember(live.seats) { live.seats.map { it.seat to it.name } }
+    // 游玩模式下玩家手动给座位贴的私密身份记号：有 gameId 时按局锁定，局内热换人不清记号
+    val seatRosterKey = remember(gameId, live.seats.size, live.selfSeat) {
+        gameId ?: (live.seats.map { it.seat } to live.selfSeat)
+    }
     val manualMarks = remember(seatRosterKey) { mutableStateMapOf<Int, UIWerewolfPlayerMark>() }
     // 游玩模式下等待期预写的发言草稿：白天与夜间狼聊严格分桶，防止误把夜聊草稿发到白天（或反之）
-    var dayDraft by remember(seatRosterKey) { mutableStateOf("") }
-    var nightDraft by remember(seatRosterKey) { mutableStateOf("") }
+    var localDayDraft by remember(seatRosterKey) { mutableStateOf("") }
+    var localNightDraft by remember(seatRosterKey) { mutableStateOf("") }
+    val activeDayDraft = dayDraft ?: localDayDraft
+    val activeNightDraft = nightDraft ?: localNightDraft
+    val setDayDraft: (String) -> Unit = { updated ->
+        if (onDayDraftChange != null) onDayDraftChange(updated) else localDayDraft = updated
+    }
+    val setNightDraft: (String) -> Unit = { updated ->
+        if (onNightDraftChange != null) onNightDraftChange(updated) else localNightDraft = updated
+    }
     var draftExpanded by remember(seatRosterKey) { mutableStateOf(false) }
     // 点击侧边座位头像查看档案与历史发言
     var inspectingSeat by remember { mutableStateOf<Int?>(null) }
@@ -334,14 +351,15 @@ fun UIWerewolfTableScreen(
                     turn = turn,
                     day = live.day,
                     night = night,
+                    isGameNight = turn.isNight,
                     textColor = textColor,
                     dimColor = dimColor,
                     surface = surface,
                     seats = live.seats,
                     manualMarks = if (!live.spectating && !live.finished) manualMarks else emptyMap(),
-                    draftText = if (isGameNight) nightDraft else dayDraft,
+                    draftText = if (turn.isNight) activeNightDraft else activeDayDraft,
                     onDraftChange = { updated ->
-                        if (isGameNight) nightDraft = updated else dayDraft = updated
+                        if (turn.isNight) setNightDraft(updated) else setDayDraft(updated)
                     },
                     onSpeech = onSpeech,
                     onVote = onVote,
@@ -354,8 +372,8 @@ fun UIWerewolfTableScreen(
                 )
 
                 canDraft -> SpeechDraftDock(
-                    draft = dayDraft,
-                    onDraftChange = { dayDraft = it },
+                    draft = activeDayDraft,
+                    onDraftChange = setDayDraft,
                     expanded = draftExpanded,
                     onToggleExpanded = { draftExpanded = !draftExpanded },
                     night = night,

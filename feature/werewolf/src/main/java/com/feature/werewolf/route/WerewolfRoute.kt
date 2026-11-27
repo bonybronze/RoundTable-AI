@@ -96,6 +96,8 @@ fun WerewolfRoute(
     val speechBusy by viewModel.speechBusy.collectAsState()
     val speakingSeat by viewModel.speakingSeat.collectAsState()
     val notice by viewModel.notice.collectAsState()
+    val dayDraft by viewModel.dayDraft.collectAsState()
+    val nightDraft by viewModel.nightDraft.collectAsState()
     // 续档连不上时的换人面板数据。null = 不需要换人。
     val recast by viewModel.recast.collectAsState()
     // 某一步请求失败、正挂着等人重发。它不属于 controller.state（引擎根本不知道断过），
@@ -703,6 +705,11 @@ fun WerewolfRoute(
                     // 自爆：能不能点由 live.canExplode 决定（牌桌内部再 gate 一次），
                     // 这里只负责把动作交下去
                     onExplode = viewModel::explodeNow,
+                    dayDraft = dayDraft,
+                    nightDraft = nightDraft,
+                    onDayDraftChange = { viewModel.updateDraft(night = false, text = it) },
+                    onNightDraftChange = { viewModel.updateDraft(night = true, text = it) },
+                    gameId = state.gameId,
                 )
                 if (showPaceSheet) {
                     UIWerewolfPaceSheet(

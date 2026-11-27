@@ -19,6 +19,9 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 
 /**
  * 封装系统自带 [SpeechRecognizer] 的语音转文字控制器：
@@ -30,6 +33,7 @@ import androidx.core.content.ContextCompat
 class SpeechToTextController internal constructor(
     private val onStartRequest: () -> Unit,
     private val onStopRequest: () -> Unit,
+    private val onCancelRequest: () -> Unit,
     private val onClearErrorRequest: () -> Unit,
 ) {
     var listening: Boolean by mutableStateOf(false)
@@ -47,6 +51,11 @@ class SpeechToTextController internal constructor(
         if (listening) onStopRequest()
     }
 
+    /** 立即作废当前会话并丢弃迟到回调（发送/清空/收起输入框时用）。 */
+    fun cancel() {
+        onCancelRequest()
+    }
+
     fun clearError() {
         onClearErrorRequest()
     }
@@ -60,6 +69,8 @@ fun rememberSpeechToText(
 ): SpeechToTextController {
     val context = LocalContext.current
     val appContext = remember(context) { context.applicationContext }
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val latestLanguageTag by rememberUpdatedState(languageTag)
     val latestOnStart by rememberUpdatedState(onStartSession)
     val latestOnTranscript by rememberUpdatedState(onTranscript)
 
@@ -67,6 +78,7 @@ fun rememberSpeechToText(
         object {
             var recognizer: SpeechRecognizer? = null
             var latestPartial: String = ""
+            var sessionId: Long = 0L
         }
     }
 
@@ -78,6 +90,13 @@ fun rememberSpeechToText(
         holder.recognizer = null
     }
 
+    fun cancelRecognition() {
+        holder.sessionId++
+        holder.latestPartial = ""
+        controller.listening = false
+        destroyRecognizer()
+    }
+
     fun startRecognition() {
         if (!SpeechRecognizer.isRecognitionAvailable(appContext)) {
             controller.listening = false
@@ -85,26 +104,32 @@ fun rememberSpeechToText(
             return
         }
         destroyRecognizer()
+        val mySession = ++holder.sessionId
         holder.latestPartial = ""
         val recognizer = SpeechRecognizer.createSpeechRecognizer(appContext)
         holder.recognizer = recognizer
         recognizer.setRecognitionListener(
             object : RecognitionListener {
+                private fun isCurrentSession(): Boolean =
+                    mySession == holder.sessionId && holder.recognizer === recognizer
+
                 override fun onReadyForSpeech(params: Bundle?) = Unit
                 override fun onBeginningOfSpeech() = Unit
                 override fun onRmsChanged(rmsdB: Float) = Unit
                 override fun onBufferReceived(buffer: ByteArray?) = Unit
                 override fun onEndOfSpeech() {
-                    controller.listening = false
+                    // 静默尾音检测到后系统仍在解码最终结果，等 onResults/onError 再置 false，防止中间双击销毁识别器
                 }
 
                 override fun onPartialResults(partialResults: Bundle?) {
+                    if (!isCurrentSession()) return
                     val partial = extractBestText(partialResults) ?: return
                     holder.latestPartial = partial
                     latestOnTranscript(partial, false)
                 }
 
                 override fun onResults(results: Bundle?) {
+                    if (!isCurrentSession()) return
                     controller.listening = false
                     val finalText = extractBestText(results) ?: holder.latestPartial
                     holder.latestPartial = ""
@@ -115,6 +140,7 @@ fun rememberSpeechToText(
                 }
 
                 override fun onError(error: Int) {
+                    if (!isCurrentSession()) return
                     controller.listening = false
                     val fallback = holder.latestPartial
                     holder.latestPartial = ""
@@ -134,10 +160,11 @@ fun rememberSpeechToText(
             }
         )
 
+        val currentTag = latestLanguageTag
         val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
             putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-            putExtra(RecognizerIntent.EXTRA_LANGUAGE, languageTag)
-            putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, languageTag)
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE, currentTag)
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, currentTag)
             putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
             putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
             putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 2_500L)
@@ -183,17 +210,25 @@ fun rememberSpeechToText(
             onStopRequest = {
                 controller.listening = false
                 runCatching { holder.recognizer?.stopListening() }
-                    .onFailure { destroyRecognizer() }
+                    .onFailure { cancelRecognition() }
             },
+            onCancelRequest = { cancelRecognition() },
             onClearErrorRequest = {
                 controller.errorMessage = null
             },
         )
     }
 
-    DisposableEffect(Unit) {
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_STOP) {
+                cancelRecognition()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
         onDispose {
-            destroyRecognizer()
+            lifecycleOwner.lifecycle.removeObserver(observer)
+            cancelRecognition()
         }
     }
 

@@ -234,12 +234,24 @@ class HomeViewModel(application: Application) : BaseViewModel(application) {
         _uiState.update { it.copy(screen = HomeScreen.Werewolf) }
     }
 
+    private var settingsReturnScreen: HomeScreen = HomeScreen.List
+
     fun openSettings() {
+        val current = _uiState.value.screen
+        if (current != HomeScreen.Settings) {
+            settingsReturnScreen = current
+        }
         _uiState.update { it.copy(screen = HomeScreen.Settings) }
     }
 
     fun back() {
-        _uiState.update { it.copy(screen = HomeScreen.List) }
+        val target = if (_uiState.value.screen == HomeScreen.Settings) {
+            settingsReturnScreen
+        } else {
+            HomeScreen.List
+        }
+        settingsReturnScreen = HomeScreen.List
+        _uiState.update { it.copy(screen = target) }
     }
 
     // ---------------- 删除 / 置顶 ----------------

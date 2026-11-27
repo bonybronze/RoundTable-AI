@@ -39,8 +39,12 @@ data class ChatDelta(
  * 用 null 表达「跳过」会让调用方分不清「跳过」和「坏了」。
  */
 sealed interface ChatStreamEvent {
-    data class Delta(val content: String, val reasoning: String) : ChatStreamEvent
-    /** 最后一帧只带 usage、没有 choices，单独分出来免得被当成心跳丢掉。 */
+    data class Delta(
+        val content: String,
+        val reasoning: String,
+        val usage: TokenUsage? = null,
+    ) : ChatStreamEvent
+    /** 最后一帧只带 usage、没有正文/思考增量，单独分出来免得被当成心跳丢掉。 */
     data class Usage(val usage: TokenUsage) : ChatStreamEvent
     data object Done : ChatStreamEvent
     data object Skip : ChatStreamEvent
@@ -106,15 +110,16 @@ object ChatStreamParser {
 
         val chunk = runCatching { json.decodeFromString<ChatStreamResponse>(payload) }.getOrNull()
             ?: return ChatStreamEvent.Skip
-        // usage 帧的 choices 是空的，必须先看 usage 再看 delta，否则会被 Skip 吞掉。
-        chunk.usage?.toUsage()?.let { return ChatStreamEvent.Usage(it) }
-        val delta = chunk.choices.firstOrNull()?.delta ?: return ChatStreamEvent.Skip
-
-        val content = delta.content.orEmpty()
-        // 两个字段名只有一个会有值；都空说明这一帧只带了 role 或 finish_reason
-        val reasoning = delta.reasoningContent ?: delta.reasoning.orEmpty()
-        if (content.isEmpty() && reasoning.isEmpty()) return ChatStreamEvent.Skip
-        return ChatStreamEvent.Delta(content = content, reasoning = reasoning)
+        val usage = chunk.usage?.toUsage()
+        val delta = chunk.choices.firstOrNull()?.delta
+        val content = delta?.content.orEmpty()
+        // 两个字段名只有一个会有值；都空说明这一帧只带了 role / finish_reason / usage
+        val reasoning = delta?.let { it.reasoningContent ?: it.reasoning }.orEmpty()
+        if (content.isNotEmpty() || reasoning.isNotEmpty()) {
+            return ChatStreamEvent.Delta(content = content, reasoning = reasoning, usage = usage)
+        }
+        if (usage != null) return ChatStreamEvent.Usage(usage)
+        return ChatStreamEvent.Skip
     }
 }
 

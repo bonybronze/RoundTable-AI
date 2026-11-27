@@ -5,6 +5,7 @@ import android.media.MediaPlayer
 import android.util.Log
 import com.core.repository.settings.TTSProviderCatalog
 import com.core.repository.storage.TTSCredentials
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -31,9 +32,23 @@ class CloudSpeechEngine(context: Context) : SpeechEngine {
     private val appContext = context.applicationContext
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
+    @Volatile
     private var currentJob: Job? = null
+    @Volatile
     private var mediaPlayer: MediaPlayer? = null
+    @Volatile
     private var currentFile: File? = null
+
+    init {
+        // 清理上一次进程异常退出留下的孤儿 TTS 缓存文件
+        scope.launch {
+            runCatching {
+                appContext.cacheDir.listFiles { f ->
+                    f.isFile && f.name.startsWith("tts_") && !f.name.startsWith("tts_preview_")
+                }?.forEach { it.delete() }
+            }
+        }
+    }
 
     /**
      * 有没有任意一套配置好了的 TTS Key。凭证在 ViewModel init 里异步 load，
@@ -132,10 +147,17 @@ class CloudSpeechEngine(context: Context) : SpeechEngine {
                     bytes[0] == 'R'.code.toByte() && bytes[1] == 'I'.code.toByte() &&
                     bytes[2] == 'F'.code.toByte() && bytes[3] == 'F'.code.toByte()
                 val file = File(appContext.cacheDir, "tts_$utteranceId.${if (isWav) "wav" else "mp3"}")
-                withContext(Dispatchers.IO) { file.writeBytes(bytes) }
+                withContext(Dispatchers.IO) {
+                    val prev = currentFile
+                    if (prev != null && prev != file) prev.delete()
+                    file.writeBytes(bytes)
+                }
                 currentFile = file
                 Log.d(TAG, "speak $utteranceId: 音频 ${bytes.size} 字节，开始播放")
                 playFile(file, ::done)
+            } catch (cancelled: CancellationException) {
+                // stop()/release() 取消协程时不回调 onDone，遵循 SpeechEngine.stop() 契约
+                throw cancelled
             } catch (t: Throwable) {
                 Log.w(TAG, "speak $utteranceId: 失败 ${t.javaClass.simpleName}: ${t.message}")
                 done()
@@ -148,9 +170,17 @@ class CloudSpeechEngine(context: Context) : SpeechEngine {
         val player = mediaPlayer ?: MediaPlayer().also { mediaPlayer = it }
         player.reset()
         player.setDataSource(file.absolutePath)
-        player.setOnCompletionListener { onDone() }
+        fun deleteFile() {
+            if (currentFile == file) currentFile = null
+            file.delete()
+        }
+        player.setOnCompletionListener {
+            deleteFile()
+            onDone()
+        }
         player.setOnErrorListener { _, what, extra ->
             Log.w(TAG, "MediaPlayer error what=$what extra=$extra")
+            deleteFile()
             onDone()
             true
         }
@@ -158,18 +188,26 @@ class CloudSpeechEngine(context: Context) : SpeechEngine {
         player.prepareAsync()
     }
 
-    private fun cleanup() {
-        mediaPlayer?.let { runCatching { it.reset(); it.release() } }
+    private fun releasePlayerOnMain() {
+        val mp = mediaPlayer
         mediaPlayer = null
-        currentFile?.delete()
+        val file = currentFile
         currentFile = null
+        if (mp != null) {
+            scope.launch(Dispatchers.Main.immediate) {
+                runCatching { mp.stop() }
+                runCatching { mp.reset(); mp.release() }
+            }
+        }
+        if (file != null) {
+            scope.launch(Dispatchers.IO) { runCatching { file.delete() } }
+        }
     }
 
     override fun stop() {
         currentJob?.cancel()
         currentJob = null
-        mediaPlayer?.let { runCatching { it.stop() } }
-        cleanup()
+        releasePlayerOnMain()
     }
 
     /** 重新读一次凭证状态并通知界面。用户点灰色喇叭走这里。 */
@@ -178,8 +216,20 @@ class CloudSpeechEngine(context: Context) : SpeechEngine {
     }
 
     override fun release() {
+        currentJob?.cancel()
+        currentJob = null
+        val mp = mediaPlayer
+        mediaPlayer = null
+        val file = currentFile
+        currentFile = null
+        if (mp != null) {
+            kotlinx.coroutines.CoroutineScope(Dispatchers.Main.immediate).launch {
+                runCatching { mp.stop() }
+                runCatching { mp.reset(); mp.release() }
+            }
+        }
+        runCatching { file?.delete() }
         scope.cancel()
-        cleanup()
     }
 
     private companion object {

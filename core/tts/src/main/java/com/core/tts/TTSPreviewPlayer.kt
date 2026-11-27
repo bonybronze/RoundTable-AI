@@ -5,8 +5,13 @@ import android.media.MediaPlayer
 import com.core.repository.settings.TTSProvider
 import com.core.repository.storage.TTSCredential
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
@@ -23,83 +28,111 @@ import java.util.UUID
 class TTSPreviewPlayer(context: Context) {
 
     private val appContext = context.applicationContext
+    private val mutex = Mutex()
+    @Volatile
     private var player: MediaPlayer? = null
+    @Volatile
     private var currentFile: File? = null
+    @Volatile
+    private var activeJob: Job? = null
 
     suspend fun preview(
         provider: TTSProvider,
         credential: TTSCredential,
         voiceId: String?,
         text: String = PREVIEW_TEXT,
-    ): Result<Unit> = runCatching {
-        val effectiveVoice = voiceId?.takeIf { it.isNotBlank() } ?: provider.defaultVoice
-        val bytes = TTSProtocols.synthesize(
-            provider.protocol,
-            TTSProtocols.Request(
-                text = text,
-                voiceId = effectiveVoice,
-                apiKey = credential.apiKey,
-                apiSecret = credential.apiSecret,
-                appId = credential.appId,
-                baseUrl = credential.resolvedBaseUrl(provider),
-            ),
-        )
-        if (bytes.isEmpty()) throw TTSException("服务返回了空音频，请检查音色 ID 是否正确")
-        play(bytes).getOrThrow()
+    ): Result<Unit> {
+        activeJob?.cancel()
+        return mutex.withLock {
+            runCatching {
+                activeJob = kotlinx.coroutines.currentCoroutineContext()[Job]
+                val effectiveVoice = voiceId?.takeIf { it.isNotBlank() } ?: provider.defaultVoice
+                val bytes = TTSProtocols.synthesize(
+                    provider.protocol,
+                    TTSProtocols.Request(
+                        text = text,
+                        voiceId = effectiveVoice,
+                        apiKey = credential.apiKey,
+                        apiSecret = credential.apiSecret,
+                        appId = credential.appId,
+                        baseUrl = credential.resolvedBaseUrl(provider),
+                    ),
+                )
+                if (bytes.isEmpty()) throw TTSException("服务返回了空音频，请检查音色 ID 是否正确")
+                play(bytes).getOrThrow()
+            }.also { result ->
+                activeJob = null
+                result.exceptionOrNull()?.let { if (it is CancellationException) throw it }
+            }
+        }
     }
 
     /** 写文件和 MediaPlayer 都放这里：网络阶段已经结束，结果只等播放完成。 */
-    private suspend fun play(bytes: ByteArray): Result<Unit> = runCatching {
-        withContext(Dispatchers.Main) {
-            val file = withContext(Dispatchers.IO) {
-                File(appContext.cacheDir, "tts_preview_${UUID.randomUUID()}.mp3").also {
-                    it.writeBytes(bytes)
+    private suspend fun play(bytes: ByteArray): Result<Unit> {
+        val file = withContext(Dispatchers.IO) {
+            File(appContext.cacheDir, "tts_preview_${UUID.randomUUID()}.mp3").also {
+                it.writeBytes(bytes)
+            }
+        }
+        return try {
+            withContext(Dispatchers.Main) {
+                cleanupMain()
+                suspendCancellableCoroutine<Unit> { cont ->
+                    var settled = false
+                    fun finish(result: Result<Unit>) {
+                        if (settled) return
+                        settled = true
+                        cleanupMain()
+                        result.fold(
+                            onSuccess = { cont.resume(Unit) },
+                            onFailure = { cont.resumeWithException(it) },
+                        )
+                    }
+
+                    val mp = runCatching { MediaPlayer() }
+                        .onFailure { finish(Result.failure(it)) }
+                        .getOrNull() ?: return@suspendCancellableCoroutine
+                    player = mp
+                    currentFile = file
+
+                    mp.setOnPreparedListener { runCatching { it.start() } }
+                    mp.setOnCompletionListener { finish(Result.success(Unit)) }
+                    mp.setOnErrorListener { _, what, extra ->
+                        finish(Result.failure(TTSException("音频播放失败（$what / $extra）")))
+                        true
+                    }
+                    cont.invokeOnCancellation {
+                        runCatching { mp.stop() }
+                        finish(Result.failure(CancellationException("试听已取消")))
+                    }
+
+                    runCatching {
+                        mp.setDataSource(file.absolutePath)
+                        mp.prepareAsync()
+                    }.onFailure { finish(Result.failure(it)) }
                 }
             }
-            suspendCancellableCoroutine<Unit> { cont ->
-                var settled = false
-                fun finish(result: Result<Unit>) {
-                    if (settled) return
-                    settled = true
-                    cleanup()
-                    result.fold(
-                        onSuccess = { cont.resume(Unit) },
-                        onFailure = { cont.resumeWithException(it) },
-                    )
-                }
-
-                val mp = runCatching { MediaPlayer() }
-                    .onFailure { finish(Result.failure(it)) }
-                    .getOrNull() ?: return@suspendCancellableCoroutine
-                player = mp
-                currentFile = file
-
-                mp.setOnPreparedListener { runCatching { it.start() } }
-                mp.setOnCompletionListener { finish(Result.success(Unit)) }
-                mp.setOnErrorListener { _, what, extra ->
-                    finish(Result.failure(TTSException("音频播放失败（$what / $extra）")))
-                    true
-                }
-                cont.invokeOnCancellation {
-                    runCatching { mp.stop() }
-                    finish(Result.failure(CancellationException("试听已取消")))
-                }
-
-                runCatching {
-                    mp.setDataSource(file.absolutePath)
-                    mp.prepareAsync()
-                }.onFailure { finish(Result.failure(it)) }
-            }
+            Result.success(Unit)
+        } catch (c: CancellationException) {
+            throw c
+        } catch (t: Throwable) {
+            Result.failure(t)
+        } finally {
+            runCatching { file.delete() }
         }
     }
 
     /** ViewModel 销毁时兜底释放，避免设置页退出了还在念。 */
     fun stop() {
-        runCatching { player?.stop() }
-        cleanup()
+        activeJob?.cancel()
+        activeJob = null
+        CoroutineScope(Dispatchers.Main.immediate).launch {
+            runCatching { player?.stop() }
+            cleanupMain()
+        }
     }
 
-    private fun cleanup() {
+    private fun cleanupMain() {
         player?.let { runCatching { it.reset(); it.release() } }
         player = null
         currentFile?.delete()

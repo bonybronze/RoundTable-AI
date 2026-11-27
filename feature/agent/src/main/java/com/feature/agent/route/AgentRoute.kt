@@ -2,6 +2,7 @@ package com.feature.agent.route
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -32,6 +33,10 @@ fun AgentRoute(
 
     LaunchedEffect(Unit) {
         if (state.loaded) viewModel.refresh()
+    }
+
+    DisposableEffect(Unit) {
+        onDispose { viewModel.stopVoicePreview() }
     }
 
     LaunchedEffect(screen) {
