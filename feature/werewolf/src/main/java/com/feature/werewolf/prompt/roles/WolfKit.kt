@@ -110,8 +110,9 @@ internal object WolfKit : RoleKit {
         if (game.phase == Phase.NIGHT_WOLF) {
             lines += "商议结束，现在各自定刀：目标可以是好人、队友或自己（自刀骗解药），填 null 为空刀；多数决，平票可能空刀。"
         }
-        game.nights.lastOrNull { it.day == game.day - 1 }?.wolfTarget?.let { target ->
-            lines += "上一夜你们定了刀 $target 号。"
+        val lastNightDay = if (game.phase.isNight) game.day - 1 else game.day
+        game.nights.lastOrNull { it.day == lastNightDay }?.wolfTarget?.let { target ->
+            lines += "昨夜（第 $lastNightDay 夜）你们定了刀 $target 号。"
         }
         if (game.phase.isNight) {
             if (game.wolfVoteRound > 1 && game.wolfVotes.isNotEmpty()) {

@@ -731,4 +731,20 @@ class WerewolfPromptTest {
         assertTrue("上警报名阶段应标明第 1 天：$sitSignup", sitSignup.startsWith("【当前局势】第 1 天"))
         assertFalse("白天上警阶段绝不能说「这是第一夜」：$sitSignup", sitSignup.contains("这是第一夜"))
     }
+
+    @Test
+    fun `第2天白天狼人私有简报引用的昨夜刀口必须是第2夜而非第1夜`() {
+        val day2 = standardGame().copy(
+            day = 2,
+            phase = Phase.DAY_DISCUSSION,
+            wolfPlan = "今晚刀 6 号，1 号继续悍跳报 6 金水。",
+            nights = listOf(
+                NightRecord(day = 1, wolfTarget = 8, deaths = emptyList()),
+                NightRecord(day = 2, wolfTarget = 6, deaths = listOf(6)),
+            ),
+        )
+        val wolfPrompt = WerewolfPrompt.systemPrompt(day2, seat = 1)
+        assertTrue("第 2 天应引用第 2 夜刀口 6 号：$wolfPrompt", wolfPrompt.contains("昨夜（第 2 夜）你们定了刀 6 号"))
+        assertFalse("第 2 天绝不能把第 1 夜刀口 8 号当成上一夜：$wolfPrompt", wolfPrompt.contains("定了刀 8 号"))
+    }
 }
