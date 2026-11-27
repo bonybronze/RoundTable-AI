@@ -61,6 +61,7 @@ fun UndercoverRoute(
     val summaries by viewModel.summaries.collectAsState()
     val apiChecks by viewModel.apiChecks.collectAsState()
     val probing by viewModel.probing.collectAsState()
+    val starting by viewModel.starting.collectAsState()
     val state by viewModel.state.collectAsState()
     val historyError by viewModel.historyError.collectAsState()
     val setupError by viewModel.setupError.collectAsState()
@@ -93,6 +94,10 @@ fun UndercoverRoute(
         if (historyError != null) resumingId = null
     }
 
+    LaunchedEffect(setupError) {
+        if (setupError != null) pendingEnter = false
+    }
+
     val inHistoryRoot = nav == UndercoverNav.History && recordView == null
     LaunchedEffect(inHistoryRoot) {
         onSubPageChange(!inHistoryRoot)
@@ -106,7 +111,11 @@ fun UndercoverRoute(
                 viewModel.leaveTable()
                 nav = UndercoverNav.History
             }
-            nav == UndercoverNav.Setup -> nav = UndercoverNav.History
+            nav == UndercoverNav.Setup -> {
+                viewModel.cancelStart()
+                pendingEnter = false
+                nav = UndercoverNav.History
+            }
             else -> onExit()
         }
     }
@@ -195,6 +204,7 @@ fun UndercoverRoute(
                 speechLengthOptions = lengths,
                 turnLimitOptions = limits,
                 probing = probing,
+                starting = starting,
                 error = setupError,
                 onClearError = viewModel::clearSetupError,
                 onProbeAll = { viewModel.probeAll(force = true) },
@@ -214,7 +224,11 @@ fun UndercoverRoute(
                         customPrompt = prompt,
                     )
                 },
-                onBack = { nav = UndercoverNav.History },
+                onBack = {
+                    viewModel.cancelStart()
+                    pendingEnter = false
+                    nav = UndercoverNav.History
+                },
             )
         }
 

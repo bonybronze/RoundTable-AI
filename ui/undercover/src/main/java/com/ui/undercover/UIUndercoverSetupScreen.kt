@@ -85,6 +85,7 @@ fun UIUndercoverSetupScreen(
     speechLengthOptions: List<UIUndercoverChoiceOption>,
     turnLimitOptions: List<UIUndercoverChoiceOption>,
     probing: Boolean,
+    starting: Boolean = false,
     error: String?,
     onClearError: () -> Unit,
     onProbeAll: () -> Unit,
@@ -427,15 +428,16 @@ fun UIUndercoverSetupScreen(
                             fontWeight = FontWeight.Bold,
                             color = UIFriendBarTitleColor,
                         )
+                        val busy = probing || starting
                         Box(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(50))
                                 .background(UIGlassSurfaceStrong)
                                 .border(1.dp, UIGlassStroke, RoundedCornerShape(50))
-                                .clickable(enabled = !probing, onClick = onProbeAll)
+                                .clickable(enabled = !busy, onClick = onProbeAll)
                                 .padding(horizontal = 10.dp, vertical = 5.dp)
                         ) {
-                            if (probing) {
+                            if (busy) {
                                 CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp)
                             } else {
                                 Text("检测连通性", fontSize = 12.sp, color = UIFriendBarTagTextBlue)
@@ -547,15 +549,17 @@ fun UIUndercoverSetupScreen(
                         modifier = Modifier.padding(bottom = 6.dp)
                     )
                 }
+                val busy = probing || starting
+                val canStart = validationMessage == null && !busy
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(14.dp))
                         .then(
-                            if (validationMessage == null) Modifier.background(UIActionBrush)
+                            if (canStart) Modifier.background(UIActionBrush)
                             else Modifier.background(UIFriendBarTabUnselectedBg)
                         )
-                        .clickable(enabled = validationMessage == null) {
+                        .clickable(enabled = canStart) {
                             onStart(
                                 selectedIds,
                                 humanPlays,
@@ -573,12 +577,32 @@ fun UIUndercoverSetupScreen(
                         .padding(vertical = 13.dp),
                     contentAlignment = Alignment.Center
                 ) {
-                    Text(
-                        text = "发牌开局（$totalPlayers 人局）",
-                        fontSize = 15.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = if (validationMessage == null) Color.White else UIFriendBarItemMetaColor,
-                    )
+                    if (busy) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.Center,
+                        ) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(16.dp),
+                                strokeWidth = 2.dp,
+                                color = UIFriendBarItemMetaColor,
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                text = if (starting) "正在检测连通性并开局…" else "正在检测连通性…",
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = UIFriendBarItemMetaColor,
+                            )
+                        }
+                    } else {
+                        Text(
+                            text = "发牌开局（$totalPlayers 人局）",
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = if (canStart) Color.White else UIFriendBarItemMetaColor,
+                        )
+                    }
                 }
             }
         }
