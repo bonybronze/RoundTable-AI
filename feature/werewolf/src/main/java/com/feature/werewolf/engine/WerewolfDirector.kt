@@ -2120,7 +2120,7 @@ class WerewolfDirector(
                 fallback = fallback,
                 systemPrompt = system,
                 enableThinking = false,
-                maxAttempts = 1,
+                maxAttempts = 2,
                 onReasoning = null,
                 webSearch = false,
             )
@@ -2176,15 +2176,11 @@ class WerewolfDirector(
     ): List<ChatMessage> = buildList {
         addAll(messages)
         val tail = accumulatedReasoning.trim().takeLast(CONCLUDE_REASONING_CHARS)
-        val prompt = buildString {
-            if (tail.isNotEmpty()) {
-                append("你刚才已经思考了以下内容（节选）：\n")
-                append(tail)
-                append("\n\n")
-            }
-            append(directive)
+        // 保持 user → assistant → user 角色交替，避免部分严格校验对话交替的网关直接拒答
+        if (tail.isNotEmpty() && messages.lastOrNull()?.role != ChatMessage.ASSISTANT) {
+            add(ChatMessage.assistant(tail))
         }
-        add(ChatMessage.user(prompt))
+        add(ChatMessage.user(directive))
     }
 
     // ---------------------------------------------------------------------

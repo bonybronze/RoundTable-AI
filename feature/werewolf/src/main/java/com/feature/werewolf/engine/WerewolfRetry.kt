@@ -155,14 +155,14 @@ class RetryableAI(
     ): Flow<ChatDelta> = flow {
         var attempt = 0
         while (true) {
-            var emitted = false
+            var emittedContent = false
             var failure: Throwable? = null
             try {
                 delegate.chatStream(
                     messages, model, systemPrompt, enableThinking, jsonMode, webSearch,
                 )
                     .collect { delta ->
-                        if (delta.content.isNotEmpty() || delta.reasoning.isNotEmpty()) emitted = true
+                        if (delta.content.isNotEmpty()) emittedContent = true
                         emit(delta)
                     }
                 return@flow
@@ -172,8 +172,8 @@ class RetryableAI(
             }
             val error = failure!!
             // 已经吐了字就不能从头再放一遍：前半句会重复出现在牌桌上。
-            // 但「只有思考、没有正文」导致的空回复除外——正文一个字都没上屏，可以安全重发。
-            if (emitted && !error.isEmptyReply()) throw error
+            // 但「只有思考、没有正文」导致的空回复或断流除外——正文一个字都没上屏，可以安全重发。
+            if (emittedContent && !error.isEmptyReply()) throw error
             if (!error.isRetryableTransport()) throw error
             attempt++
             when (park(error, model, attempt)) {

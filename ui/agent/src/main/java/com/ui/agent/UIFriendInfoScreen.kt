@@ -50,6 +50,8 @@ import com.ui.common.UIAvatar
 import com.ui.common.UIAvatarCropDialog
 import com.ui.common.pageInsets
 import com.ui.common.theme.UIActionBrush
+import com.ui.common.theme.UIAtelierBrass
+import com.ui.common.theme.UIAtelierJade
 import com.ui.common.theme.UIFieldFill
 import com.ui.common.theme.UIFriendBarCreateButtonText
 import com.ui.common.theme.UIFriendBarItemMetaColor
@@ -423,9 +425,9 @@ private fun BalanceBlock(state: UIBalanceState?, onRefresh: () -> Unit) {
 @Composable
 private fun balanceToneColor(tone: UIBalanceTone): Color = when (tone) {
     UIBalanceTone.Normal -> UIFriendBarTitleColor
-    UIBalanceTone.Low -> Color(0xFFB87A1F)
+    UIBalanceTone.Low -> UIAtelierBrass
     UIBalanceTone.Empty -> UIFriendBarRed
-    UIBalanceTone.Unlimited -> Color(0xFF1F7A5A)
+    UIBalanceTone.Unlimited -> UIAtelierJade
 }
 
 private fun formatBalanceTime(millis: Long): String =

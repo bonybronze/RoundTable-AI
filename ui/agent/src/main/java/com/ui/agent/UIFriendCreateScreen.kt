@@ -77,6 +77,7 @@ import com.ui.common.theme.UIChatSendDisabled
 import com.ui.common.theme.UIFriendBarCreateButtonText
 import com.ui.common.theme.UIFriendBarItemMetaColor
 import com.ui.common.theme.UIFriendBarRed
+import com.ui.common.theme.UIFriendBarSubtitleColor
 import com.ui.common.theme.UIFriendBarTagBgBlue
 import com.ui.common.theme.UIFriendBarTagTextBlue
 import com.ui.common.theme.UIFriendBarTitleColor
@@ -701,7 +702,7 @@ fun UIFriendCreateScreen(
                         text = submitLabel,
                         fontSize = 16.sp,
                         fontWeight = FontWeight.SemiBold,
-                        color = Color.White
+                        color = if (canSubmit) Color.White else UIFriendBarSubtitleColor
                     )
                 }
             }

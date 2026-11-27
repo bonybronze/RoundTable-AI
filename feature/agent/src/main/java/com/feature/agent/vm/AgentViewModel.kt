@@ -65,8 +65,11 @@ class AgentViewModel(application: Application) : BaseViewModel(application) {
 
     private val ais = mutableMapOf<String, IAI>()
 
-    /** 正在生成的那条回复。停止、重试都要能掐掉它。 */
-    private var replyJob: Job? = null
+    /** 按 friendId 隔离正在生成的回复任务，切换聊天不会互相顶掉或错清状态。 */
+    private val replyJobs = mutableMapOf<String, Job>()
+    private val sendingFriends = mutableSetOf<String>()
+    private val streamingByFriend = mutableMapOf<String, ChatMessage>()
+    private val errorsByFriend = mutableMapOf<String, String>()
 
     private val modelCache = mutableMapOf<String, List<String>>()
 
@@ -195,6 +198,11 @@ class AgentViewModel(application: Application) : BaseViewModel(application) {
      * 必须藏起来 —— 列出来用户选中之后既拉不到模型也聊不了，
      * 只会让人以为是 App 坏了。想用哪个就先去设置页配好。
      */
+    private fun usableProviderSignature(provider: com.core.repository.settings.AIProvider): String =
+        "${provider.id}|${provider.name}|${AICredentials.baseUrlOf(provider)}|" +
+            "${AICredentials.apiKeyOf(provider.id)}|${AICredentials.groupsOf(provider.id).size}|" +
+            provider.fallbackModels.joinToString(",")
+
     private fun refreshProviders() {
         val usable = AIProviderCatalog.all.filter { provider ->
             if (provider.requiresKey) {
@@ -204,7 +212,7 @@ class AgentViewModel(application: Application) : BaseViewModel(application) {
                 AICredentials.baseUrlOf(provider).isNotBlank()
             }
         }
-        configuredProviders = usable.map { it.id }
+        configuredProviders = usable.map(::usableProviderSignature)
 
         val available = DEFAULT_PROVIDERS.filter { provider ->
             usable.any { it.name == provider.brand }
@@ -275,9 +283,20 @@ class AgentViewModel(application: Application) : BaseViewModel(application) {
             runCatching { ttsSettings.load() }
             syncReadyTts()
             val now = AIProviderCatalog.all
-                .filter { it.requiresKey.not() || AICredentials.apiKeyOf(it.id).isNotBlank() }
-                .map { it.id }
-            if (now != configuredProviders) refreshProviders()
+                .filter { provider ->
+                    if (provider.requiresKey) {
+                        AICredentials.apiKeyOf(provider.id).isNotBlank()
+                    } else {
+                        AICredentials.baseUrlOf(provider).isNotBlank()
+                    }
+                }
+                .map(::usableProviderSignature)
+            if (now != configuredProviders) {
+                ais.clear()
+                modelCache.clear()
+                modelDetailCache.clear()
+                refreshProviders()
+            }
         }
     }
 
@@ -376,7 +395,24 @@ class AgentViewModel(application: Application) : BaseViewModel(application) {
     }
 
     fun openChat(friendId: String) {
-        _uiState.update { it.copy(activeFriendId = friendId, input = "", error = null) }
+        _uiState.update {
+            it.copy(
+                activeFriendId = friendId,
+                input = "",
+                isSending = friendId in sendingFriends,
+                streaming = streamingByFriend[friendId],
+                error = errorsByFriend[friendId],
+            )
+        }
+    }
+
+    fun stopVoicePreview() {
+        previewPlayer.stop()
+    }
+
+    override fun onCleared() {
+        previewPlayer.stop()
+        super.onCleared()
     }
 
     fun updateInput(text: String) {
@@ -647,10 +683,13 @@ class AgentViewModel(application: Application) : BaseViewModel(application) {
         val state = _uiState.value
         val friend = state.activeFriend ?: return
         val text = state.input.trim()
-        if (text.isEmpty() || state.isSending) return
+        if (text.isEmpty() || friend.id in sendingFriends) return
 
         val history = friend.messages + ChatMessage.user(text)
         appendMessage(friend.id, ChatMessage.user(text))
+        sendingFriends += friend.id
+        errorsByFriend.remove(friend.id)
+        streamingByFriend.remove(friend.id)
         _uiState.update { it.copy(input = "", isSending = true, error = null, streaming = null) }
         startReply(friend.id, friend, history)
     }
@@ -658,8 +697,11 @@ class AgentViewModel(application: Application) : BaseViewModel(application) {
     fun retry() {
         val state = _uiState.value
         val friend = state.activeFriend ?: return
-        if (state.isSending || friend.messages.isEmpty()) return
+        if (friend.id in sendingFriends || friend.messages.isEmpty()) return
 
+        sendingFriends += friend.id
+        errorsByFriend.remove(friend.id)
+        streamingByFriend.remove(friend.id)
         _uiState.update { it.copy(isSending = true, error = null, streaming = null) }
         startReply(friend.id, friend, friend.messages)
     }
@@ -672,7 +714,8 @@ class AgentViewModel(application: Application) : BaseViewModel(application) {
      * 不满意可以直接接着让他重说。
      */
     fun stopReply() {
-        replyJob?.cancel()
+        val activeId = _uiState.value.activeFriendId ?: return
+        replyJobs[activeId]?.cancel()
     }
 
     private fun loadModelsFor(brand: String) = viewModelScope.launch {
@@ -719,8 +762,9 @@ class AgentViewModel(application: Application) : BaseViewModel(application) {
 
     /** 起一轮回复。重试和首次发送走同一条路，避免两边对「取消旧请求」的处理不一致。 */
     private fun startReply(friendId: String, friend: Friend, history: List<ChatMessage>) {
-        replyJob?.cancel()
-        replyJob = viewModelScope.launch { requestReply(friendId, friend, history) }
+        replyJobs.remove(friendId)?.cancel()
+        val job = viewModelScope.launch { requestReply(friendId, friend, history) }
+        replyJobs[friendId] = job
     }
 
     private suspend fun requestReply(
@@ -728,6 +772,7 @@ class AgentViewModel(application: Application) : BaseViewModel(application) {
         friend: Friend,
         history: List<ChatMessage>
     ) {
+        val currentJob = kotlin.coroutines.coroutineContext[Job]
         // 累加器放在 try 外面：被取消时 catch 里还要用它们把半句话存下来
         val content = StringBuilder()
         val reasoning = StringBuilder()
@@ -779,22 +824,34 @@ class AgentViewModel(application: Application) : BaseViewModel(application) {
             commitReply(friendId, content.toString(), reasoning.toString(), currentUsage())
             throw cancelled
         } catch (t: MissingKeyException) {
-            _uiState.update {
-                it.copy(error = "还没有填 ${t.providerName} 的 API Key，去设置页填一把就能继续聊。")
+            val msg = "还没有填 ${t.providerName} 的 API Key，去设置页填一把就能继续聊。"
+            errorsByFriend[friendId] = msg
+            if (_uiState.value.activeFriendId == friendId) {
+                _uiState.update { it.copy(error = msg) }
             }
         } catch (t: Throwable) {
-            _uiState.update { it.copy(error = t.readableMessage(friend.brand, friend.model)) }
+            val msg = t.readableMessage(friend.brand, friend.model)
+            errorsByFriend[friendId] = msg
+            if (_uiState.value.activeFriendId == friendId) {
+                _uiState.update { it.copy(error = msg) }
+            }
         } finally {
-            _uiState.update { it.copy(isSending = false, streaming = null) }
-            replyJob = null
+            if (replyJobs[friendId] === currentJob) {
+                replyJobs.remove(friendId)
+                sendingFriends.remove(friendId)
+                streamingByFriend.remove(friendId)
+                if (_uiState.value.activeFriendId == friendId) {
+                    _uiState.update { it.copy(isSending = false, streaming = null) }
+                }
+            }
         }
     }
 
     /**
      * 把正在生成的内容推给界面。
      *
-     * 只推给当前正在看的那个好友：用户切到别人那儿以后，这里的重组没有意义，
-     * 但请求本身要继续跑完——切回来还能看到完整结果。
+     * 请求按 friendId 各自缓存；只有当前正在看的那个好友才刷新 uiState，
+     * 切回来时 `openChat` 会立刻把未落库的流式快照接回界面。
      */
     private fun pushStreaming(
         friendId: String,
@@ -802,16 +859,14 @@ class AgentViewModel(application: Application) : BaseViewModel(application) {
         reasoning: StringBuilder,
         usage: TokenUsage = TokenUsage.EMPTY,
     ) {
+        val snapshot = ChatMessage.assistant(
+            content.toString(),
+            reasoning.ifNotBlank(),
+            usage.takeIf { it.total > 0 },
+        )
+        streamingByFriend[friendId] = snapshot
         if (_uiState.value.activeFriendId != friendId) return
-        _uiState.update {
-            it.copy(
-                streaming = ChatMessage.assistant(
-                    content.toString(),
-                    reasoning.ifNotBlank(),
-                    usage.takeIf { it.total > 0 },
-                )
-            )
-        }
+        _uiState.update { it.copy(streaming = snapshot) }
     }
 
     /**
@@ -825,7 +880,10 @@ class AgentViewModel(application: Application) : BaseViewModel(application) {
         reasoning: String,
         usage: TokenUsage = TokenUsage.EMPTY,
     ) {
-        _uiState.update { it.copy(streaming = null) }
+        streamingByFriend.remove(friendId)
+        if (_uiState.value.activeFriendId == friendId) {
+            _uiState.update { it.copy(streaming = null) }
+        }
         if (content.isBlank()) return
         if (_uiState.value.friends.none { it.id == friendId }) return
         appendMessage(

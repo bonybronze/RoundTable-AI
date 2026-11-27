@@ -371,6 +371,8 @@ data class UIWerewolfTurn(
      * 警长选发言顺序时用来灰掉死左 / 死右：平安夜没有死者，这两个选项排不出来。
      */
     val hasDawnDeath: Boolean = false,
+    /** 这一步在规则上是不是夜间环节（例如狼人夜聊），与界面深色主题严格区分。 */
+    val isNight: Boolean = false,
 )
 
 /**

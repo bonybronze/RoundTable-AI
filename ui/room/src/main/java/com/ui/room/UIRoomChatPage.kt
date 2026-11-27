@@ -176,7 +176,8 @@ fun UIRoomChatPage(
     val streamingLength = streaming.sumOf { it.content.length }
     // 已经在流式吐字的人不再显示「正在输入」：两者同时出现像是两个人在答
     val typingIds = pendingIds - streaming.mapNotNull { it.senderId }.toSet()
-    val totalItems = messages.size + streaming.size + typingIds.size + errors.size
+    val emptyPlaceholderCount = if (messages.isEmpty() && !loadingMessages) 1 else 0
+    val totalItems = emptyPlaceholderCount + messages.size + streaming.size + typingIds.size + errors.size
     val topOffset = if (isLoadingMore) 1 else 0
     val lastItemIndex = topOffset + totalItems - 1
 
@@ -196,7 +197,7 @@ fun UIRoomChatPage(
                 onSearch = { showSearch = true },
                 onOpenSettings = onOpenSettings,
                 showStop = pendingIds.isNotEmpty() || autoChatActive,
-                onStopAll = if (autoChatActive) onStopAutoChat else onStopAll,
+                onStopAll = if (autoChatActive && pendingIds.isEmpty()) onStopAutoChat else onStopAll,
                 autoChatActive = autoChatActive,
                 autoChatCompleted = autoChatCompleted,
                 autoChatTotal = autoChatTotal
@@ -432,7 +433,7 @@ fun UIRoomChatPage(
             onConfirm = { ids ->
                 val insertAt = (mentionTriggerAt ?: input.length).coerceIn(0, input.length)
                 val mentionText = members
-                    .filter { it.id in ids }
+                    .filter { it.id in ids && !input.contains("@${it.name}") }
                     .joinToString(" ") { "@${it.name}" }
                     .let { if (it.isBlank()) "" else "$it " }
                 onInputChange(

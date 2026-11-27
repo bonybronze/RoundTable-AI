@@ -62,6 +62,7 @@ import com.ui.common.theme.UISeparator
 import com.ui.common.theme.UITopBar
 import com.ui.common.theme.uiCard
 import com.ui.common.theme.uiControl
+import com.ui.common.theme.UIFriendBarDividerColor
 import com.ui.common.theme.UIFriendBarItemMetaColor
 import com.ui.common.theme.UIFriendBarRed
 import com.ui.common.theme.UIFriendBarSubtitleColor
@@ -164,7 +165,7 @@ fun UIRoomSettingsScreen(
                         .padding(horizontal = 16.dp, vertical = 7.dp),
                     fontSize = 14.sp,
                     fontWeight = FontWeight.SemiBold,
-                    color = Color.White
+                    color = if (name.isNotBlank()) Color.White else UIFriendBarSubtitleColor
                 )
             }
 
@@ -731,11 +732,13 @@ private fun SettingSwitchRow(
             colors = SwitchDefaults.colors(
                 checkedThumbColor = Color.White,
                 checkedTrackColor = UIFriendBarTagTextBlue,
-                uncheckedThumbColor = Color.White,
-                uncheckedTrackColor = Color(0xFFD2C9BC),
+                uncheckedThumbColor = UIFriendBarTitleColor,
+                uncheckedTrackColor = UIFriendBarDividerColor,
                 uncheckedBorderColor = Color.Transparent,
-                disabledCheckedTrackColor = Color(0xFFE0B4A4),
-                disabledUncheckedTrackColor = Color(0xFFE5DFD5)
+                disabledCheckedThumbColor = UIFriendBarSubtitleColor,
+                disabledCheckedTrackColor = UIFriendBarTagTextBlue.copy(alpha = 0.35f),
+                disabledUncheckedThumbColor = UIFriendBarSubtitleColor,
+                disabledUncheckedTrackColor = UIFriendBarDividerColor.copy(alpha = 0.5f)
             )
         )
     }

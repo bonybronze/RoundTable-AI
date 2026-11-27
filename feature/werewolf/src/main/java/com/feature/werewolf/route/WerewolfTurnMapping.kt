@@ -53,7 +53,8 @@ internal fun buildTurn(
     // 白天串行流程里两者一致；HumanTurn 没带 phase 时（老代码路径）退回 game.phase。
     val phase = waiting.phase?.let { runCatching { com.feature.werewolf.game.Phase.valueOf(it) }.getOrNull() }
         ?: game.phase
-    return when (phase) {
+    val nightPhase = phase.isNightPhase()
+    val turn = when (phase) {
         // 上警报名是纯粹的二选一（上警 / 不上警），不能复用 VOTE：
         // VOTE 走的是「从牌桌选人 →」弹窗，让人在 12 人牌桌里只点自己来报名非常反直觉。
         // 提交值仍沿用 VoteChoice(humanSeat / null)，与引擎和存档协议完全一致。
@@ -279,4 +280,5 @@ internal fun buildTurn(
         Phase.NIGHT_PENDING -> null
         Phase.DAWN_SETTLE -> null // 结算阶段无人需要操作
     }
+    return turn?.copy(isNight = nightPhase)
 }

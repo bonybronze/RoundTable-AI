@@ -47,6 +47,9 @@ class SystemSpeechEngine(context: Context) : SpeechEngine {
     /** init 完成前积压的那一句。串行播放下最多只有一句，不需要队列。 */
     private var queuedSpeak: (() -> Unit)? = null
 
+    @Volatile
+    private var activeUtteranceId: String? = null
+    @Volatile
     private var done: (() -> Unit)? = null
 
     /**
@@ -58,12 +61,12 @@ class SystemSpeechEngine(context: Context) : SpeechEngine {
             Log.d(TAG, "onStart $utteranceId")
         }
 
-        override fun onDone(utteranceId: String?) = finish("onDone $utteranceId")
+        override fun onDone(utteranceId: String?) = finish(utteranceId, "onDone $utteranceId")
 
-        override fun onError(utteranceId: String?) = finish("onError $utteranceId")
+        override fun onError(utteranceId: String?) = finish(utteranceId, "onError $utteranceId")
 
         override fun onStop(utteranceId: String?, interrupted: Boolean) =
-            finish("onStop $utteranceId interrupted=$interrupted")
+            finish(utteranceId, "onStop $utteranceId interrupted=$interrupted")
     }
 
     private val initListener = TextToSpeech.OnInitListener { status ->
@@ -118,24 +121,30 @@ class SystemSpeechEngine(context: Context) : SpeechEngine {
             onDone()
             return
         }
+        activeUtteranceId = utteranceId
         done = onDone
         Log.d(TAG, "speak $utteranceId: ${text.take(30)}")
         @Suppress("DEPRECATION")
         engine.speak(text, TextToSpeech.QUEUE_FLUSH, null, utteranceId)
     }
 
-    private fun finish(why: String) {
+    private fun finish(utteranceId: String?, why: String) {
+        if (utteranceId != null && utteranceId != activeUtteranceId) {
+            Log.d(TAG, "忽略过期回调 $why (active=$activeUtteranceId)")
+            return
+        }
         Log.d(TAG, "$why, hadCallback=${done != null}")
         val callback = done
+        activeUtteranceId = null
         done = null
         callback?.invoke()
     }
 
     override fun stop() {
         queuedSpeak = null
+        activeUtteranceId = null
+        done = null
         tts?.stop()
-        // done 故意不清：stop 不触发 onDone，但驱动循环是被调用方 cancel 的，
-        // 清掉反而会让那个回调永远等不到。交给循环自己的 finally 兜底。
     }
 
     /**
@@ -144,20 +153,19 @@ class SystemSpeechEngine(context: Context) : SpeechEngine {
      */
     override fun retry() {
         Log.i(TAG, "retry: 重建 TextToSpeech")
-        // shutdown 可能同步触发旧引擎的 onStop → finish() → done 回调，让播放循环
-        // resume 并立刻 poll 下一句。此时把 ready 设成 false（不是 null），
-        // 让这段时间里的 speak() 直接短路回调，而不是塞进 queuedSpeak 后被下面清掉。
-        tts?.shutdown()
-        tts = null
-        ready = false
+        activeUtteranceId = null
         done = null
         queuedSpeak = null
+        tts?.shutdown()
+        tts = null
+        ready = null
         onReady?.invoke(false)
         createEngine()
     }
 
     override fun release() {
         queuedSpeak = null
+        activeUtteranceId = null
         done = null
         tts?.shutdown()
         tts = null

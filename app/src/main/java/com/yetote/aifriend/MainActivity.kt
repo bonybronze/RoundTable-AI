@@ -8,8 +8,8 @@ import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.core.common.theme.AIFriendTheme
@@ -44,7 +44,7 @@ class MainActivity : ComponentActivity() {
                 AppThemeMode.DARK -> true
             }
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                SideEffect {
+                DisposableEffect(darkTheme) {
                     val style = if (darkTheme) {
                         SystemBarStyle.dark(Color.TRANSPARENT)
                     } else {
@@ -54,6 +54,7 @@ class MainActivity : ComponentActivity() {
                         statusBarStyle = style,
                         navigationBarStyle = style
                     )
+                    onDispose {}
                 }
             }
             AIFriendTheme(darkTheme = darkTheme) {

@@ -88,6 +88,7 @@ internal object TTSProtocols {
             put("output_format", "hex")
         }
         val text = KtorClient.instance.client.post("${req.baseUrl.trimEnd('/')}/t2a_v2") {
+            expectSuccess = false
             header("Authorization", "Bearer ${req.apiKey}")
             contentType(io.ktor.http.ContentType.Application.Json)
             setBody(body.toString())
@@ -517,6 +518,7 @@ internal object TTSProtocols {
         val text = KtorClient.instance.client.post(
             "${req.baseUrl.trimEnd('/')}/api/v1/services/audio/tts/SpeechSynthesizer"
         ) {
+            expectSuccess = false
             header("Authorization", "Bearer ${req.apiKey}")
             contentType(io.ktor.http.ContentType.Application.Json)
             setBody(body.toString())
@@ -579,6 +581,7 @@ internal object TTSProtocols {
             "SignedHeaders=content-type;host, Signature=$signature"
 
         val textResponse = KtorClient.instance.client.post("https://$host") {
+            expectSuccess = false
             header("Authorization", authorization)
             header("Content-Type", ct)
             header("X-TC-Action", "TextToVoice")

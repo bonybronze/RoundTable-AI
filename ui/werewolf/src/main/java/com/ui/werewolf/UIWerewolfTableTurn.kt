@@ -74,6 +74,7 @@ internal fun TurnPanel(
     turn: UIWerewolfTurn,
     day: Int = 0,
     night: Boolean,
+    isGameNight: Boolean = turn.isNight,
     textColor: Color,
     dimColor: Color,
     surface: Color,
@@ -139,6 +140,7 @@ internal fun TurnPanel(
         when (turn.kind) {
             UIWerewolfTurnKind.SPEECH -> SpeechInput(
                 night = night,
+                isGameNight = isGameNight,
                 seats = seats,
                 selfSeat = turn.seat,
                 textColor = textColor,
@@ -372,6 +374,7 @@ private fun PickTarget(
 @Composable
 internal fun SpeechInput(
     night: Boolean,
+    isGameNight: Boolean = night,
     seats: List<UIWerewolfSeatLive> = emptyList(),
     selfSeat: Int? = null,
     textColor: Color,
@@ -390,7 +393,15 @@ internal fun SpeechInput(
     }
     LaunchedEffect(text) {
         if (text != field.text) {
-            field = TextFieldValue(text, TextRange(text.length))
+            val targetSel = if (field.text.isEmpty()) {
+                TextRange(text.length)
+            } else {
+                TextRange(
+                    field.selection.start.coerceIn(0, text.length),
+                    field.selection.end.coerceIn(0, text.length),
+                )
+            }
+            field = TextFieldValue(text, targetSel)
         }
     }
     var speechPrefix by remember { mutableStateOf("") }
@@ -412,7 +423,7 @@ internal fun SpeechInput(
     val fieldFill = if (night) NightControlFill else DayControlFill
     val fieldBorder = if (night) NightControlBorder else DayControlBorder
     val quickSeats = seats.filter { it.alive && it.seat != selfSeat }.sortedBy { it.seat }
-    val quickWords = if (night) {
+    val quickWords = if (isGameNight) {
         listOf("今晚刀", "我跳预言家", "我打冲锋", "我打倒钩", "别分票")
     } else {
         listOf("金水", "查杀", "银水", "警徽流", "站边", "归票", "今天出", "认民", "过")
@@ -523,7 +534,7 @@ internal fun SpeechInput(
                         else Modifier
                     )
                     .clickable(enabled = enabled) {
-                        stt.stop()
+                        stt.cancel()
                         val outgoing = field.text.trim()
                         field = TextFieldValue("")
                         setText("")
@@ -573,7 +584,15 @@ internal fun SpeechDraftDock(
     var draftField by remember { mutableStateOf(TextFieldValue(draft, TextRange(draft.length))) }
     LaunchedEffect(draft) {
         if (draft != draftField.text) {
-            draftField = TextFieldValue(draft, TextRange(draft.length))
+            val targetSel = if (draftField.text.isEmpty()) {
+                TextRange(draft.length)
+            } else {
+                TextRange(
+                    draftField.selection.start.coerceIn(0, draft.length),
+                    draftField.selection.end.coerceIn(0, draft.length),
+                )
+            }
+            draftField = TextFieldValue(draft, targetSel)
         }
     }
     var speechPrefix by remember { mutableStateOf("") }
@@ -592,7 +611,7 @@ internal fun SpeechDraftDock(
         },
     )
     LaunchedEffect(expanded) {
-        if (!expanded) stt.stop()
+        if (!expanded) stt.cancel()
     }
 
     Column(
@@ -741,7 +760,7 @@ internal fun SpeechDraftDock(
                             .background(fieldFill)
                             .border(0.8.dp, fieldBorder, RoundedCornerShape(UIRadiusControl))
                             .clickable {
-                                stt.stop()
+                                stt.cancel()
                                 draftField = TextFieldValue("")
                                 onDraftChange("")
                             }
