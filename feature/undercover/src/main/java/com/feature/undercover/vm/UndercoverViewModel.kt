@@ -77,6 +77,9 @@ class UndercoverViewModel(application: Application) : AndroidViewModel(applicati
     private val _probing = MutableStateFlow(false)
     val probing: StateFlow<Boolean> = _probing.asStateFlow()
 
+    private val _starting = MutableStateFlow(false)
+    val starting: StateFlow<Boolean> = _starting.asStateFlow()
+
     private val _historyError = MutableStateFlow<String?>(null)
     val historyError: StateFlow<String?> = _historyError.asStateFlow()
 
@@ -139,7 +142,7 @@ class UndercoverViewModel(application: Application) : AndroidViewModel(applicati
     }
 
     fun probeAll(force: Boolean = true) {
-        if (_probing.value) return
+        if (_probing.value || _starting.value) return
         viewModelScope.launch {
             _probing.value = true
             try {
@@ -168,6 +171,7 @@ class UndercoverViewModel(application: Application) : AndroidViewModel(applicati
         turnLimitKey: String,
         customPrompt: String,
     ) {
+        if (_starting.value || _probing.value) return
         _setupError.value = null
         val pickedFriends = selectedFriendIds.mapNotNull { friendById[it] }
         val roster = buildList {
@@ -209,13 +213,18 @@ class UndercoverViewModel(application: Application) : AndroidViewModel(applicati
         playJob?.cancel()
         playJob = viewModelScope.launch {
             _setupError.value = null
-            runCatching { providerSettings.load() }
-            val ready = FriendProbeStore.probe(
-                friends = pickedFriends,
-                force = false,
-                loadCredentials = { runCatching { providerSettings.load() } },
-                aiFor = ::aiFor,
-            )
+            _starting.value = true
+            val ready = try {
+                runCatching { providerSettings.load() }
+                FriendProbeStore.probe(
+                    friends = pickedFriends,
+                    force = false,
+                    loadCredentials = { runCatching { providerSettings.load() } },
+                    aiFor = ::aiFor,
+                )
+            } finally {
+                _starting.value = false
+            }
             if (!ready) {
                 _setupError.value = "部分选中好友的模型未通过连通性检测，请先检查 API Key 或更换成员"
                 return@launch
@@ -238,6 +247,13 @@ class UndercoverViewModel(application: Application) : AndroidViewModel(applicati
                 refreshSummaries()
             }
         }
+    }
+
+    fun cancelStart() {
+        if (!_starting.value) return
+        playJob?.cancel()
+        playJob = null
+        _starting.value = false
     }
 
     fun resumeGame(id: String) {
