@@ -39,6 +39,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.ui.common.pageInsetsBottom
 import com.ui.common.pageInsetsTop
 import com.ui.common.theme.UIActionBrush
 import com.ui.common.theme.UIDialogButtons
@@ -226,6 +227,42 @@ fun UIUndercoverHistoryScreen(
                                 onDelete = { pendingDelete = rec },
                             )
                         }
+                    }
+                }
+            }
+
+            if (!embeddedInHome) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(UIGlassSurfaceStrong)
+                        .border(0.5.dp, UIGlassStroke)
+                        .pageInsetsBottom()
+                        .padding(horizontal = 16.dp, vertical = 10.dp)
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(UIActionBrush)
+                            .clickable(onClick = onNewGame)
+                            .padding(vertical = 12.dp),
+                        horizontalArrangement = Arrangement.Center,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Add,
+                            contentDescription = null,
+                            tint = Color.White,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            text = "新开谁是卧底",
+                            fontSize = 14.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = Color.White,
+                        )
                     }
                 }
             }
