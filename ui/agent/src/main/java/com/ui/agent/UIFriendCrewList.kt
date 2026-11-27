@@ -48,7 +48,6 @@ import com.ui.common.UIAvatar
 import com.ui.common.theme.UIActionBrush
 import com.ui.common.theme.UIAtelierBrass
 import com.ui.common.theme.UIAtelierBrassBg
-import com.ui.common.theme.UIAtelierInk
 import com.ui.common.theme.UIAtelierJade
 import com.ui.common.theme.UIAtelierJadeBg
 import com.ui.common.theme.UIAtelierSand
@@ -57,17 +56,15 @@ import com.ui.common.theme.UIFriendBarItemSubtitleColor
 import com.ui.common.theme.UIFriendBarItemTitleColor
 import com.ui.common.theme.UIFriendBarOnlineGreen
 import com.ui.common.theme.UIFriendBarRed
-import com.ui.common.theme.UIFriendBarTabSelectedBg
-import com.ui.common.theme.UIFriendBarTabSelectedText
-import com.ui.common.theme.UIFriendBarTabUnselectedText
 import com.ui.common.theme.UIFriendBarTagBgBlue
 import com.ui.common.theme.UIFriendBarTagTextBlue
 import com.ui.common.theme.UIGlassStroke
 import com.ui.common.theme.UIGlassSurfaceStrong
 import com.ui.common.theme.UIRadiusCard
 import com.ui.common.theme.UIRadiusControl
-import com.ui.common.theme.UIRadiusTab
 import com.ui.common.theme.UISeparator
+import com.ui.common.theme.UIUnderlineTabItem
+import com.ui.common.theme.UIUnderlineTabs
 import com.ui.common.theme.uiCard
 
 /**
@@ -168,10 +165,10 @@ private fun EmptyFilteredFriends(
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         val message = when (selectedTabIndex) {
-            1 -> if (hasAnyProbed) "暂无探活可用的智能体" else "尚未进行探活检测，测完即可一眼看清谁在线"
-            2 -> if (hasAnyProbed) "太棒了，当前没有不可用的智能体" else "尚未进行探活检测"
-            3 -> "全部智能体都已完成探活"
-            else -> "当前筛选下暂无智能体"
+            1 -> if (hasAnyProbed) "暂无可用智能体" else "尚未探活"
+            2 -> if (hasAnyProbed) "暂无异常智能体" else "尚未探活"
+            3 -> "已全部探活"
+            else -> "暂无智能体"
         }
         Text(
             text = message,
@@ -180,7 +177,7 @@ private fun EmptyFilteredFriends(
         )
         if (!hasAnyProbed && (selectedTabIndex == 1 || selectedTabIndex == 2) && onProbeAll != null) {
             Text(
-                text = if (isProbing) "探活进行中…" else "立即一键探活",
+                text = if (isProbing) "探活中…" else "一键探活",
                 modifier = Modifier
                     .clip(RoundedCornerShape(UIRadiusControl))
                     .background(UIActionBrush)
@@ -194,7 +191,7 @@ private fun EmptyFilteredFriends(
     }
 }
 
-/** 浓墨高亮分段切换条：全部 / 可用 / 异常 / 未测。 */
+/** 极简下划线标签：全部 / 可用 / 异常 / 未测。 */
 @Composable
 private fun AgentTabRow(
     data: List<UIFriendListData>,
@@ -207,67 +204,20 @@ private fun AgentTabRow(
         it.probeState == UIFriendProbeState.IDLE || it.probeState == UIFriendProbeState.CHECKING
     }
 
-    data class TabSpec(val label: String, val dotColor: Color? = null)
-
     val tabs = listOf(
-        TabSpec("全部 ${data.size}"),
-        TabSpec("可用 $okCount", dotColor = if (okCount > 0) UIAtelierJade else null),
-        TabSpec("异常 $failedCount", dotColor = if (failedCount > 0) UIFriendBarRed else null),
-        TabSpec("未测 $untestedCount"),
+        UIUnderlineTabItem(key = "0", label = "全部", count = data.size),
+        UIUnderlineTabItem(key = "1", label = "可用", count = okCount),
+        UIUnderlineTabItem(key = "2", label = "异常", count = failedCount),
+        UIUnderlineTabItem(key = "3", label = "未测", count = untestedCount),
     )
 
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(UIRadiusTab))
-            .background(UIAtelierSand)
-            .border(1.dp, UIGlassStroke, RoundedCornerShape(UIRadiusTab))
-            .padding(3.dp),
-        horizontalArrangement = Arrangement.spacedBy(3.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        tabs.forEachIndexed { index, tab ->
-            val isSelected = selectedIndex == index
-            Row(
-                modifier = Modifier
-                    .weight(1f)
-                    .clip(RoundedCornerShape(UIRadiusTab - 3.dp))
-                    .then(
-                        if (isSelected) {
-                            Modifier.background(UIFriendBarTabSelectedBg)
-                        } else {
-                            Modifier
-                        }
-                    )
-                    .clickable { onTabSelected(index) }
-                    .padding(vertical = 8.dp, horizontal = 2.dp),
-                horizontalArrangement = Arrangement.Center,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                if (tab.dotColor != null && !isSelected) {
-                    Box(
-                        modifier = Modifier
-                            .size(5.dp)
-                            .clip(CircleShape)
-                            .background(tab.dotColor)
-                    )
-                    Spacer(Modifier.width(4.dp))
-                }
-                Text(
-                    text = tab.label,
-                    maxLines = 1,
-                    softWrap = false,
-                    overflow = TextOverflow.Ellipsis,
-                    style = TextStyle(
-                        fontSize = 11.5.sp,
-                        fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
-                        color = if (isSelected) UIFriendBarTabSelectedText else UIFriendBarTabUnselectedText,
-                        platformStyle = PlatformTextStyle(includeFontPadding = false)
-                    )
-                )
-            }
-        }
-    }
+    UIUnderlineTabs(
+        tabs = tabs,
+        selectedKey = selectedIndex.toString(),
+        onSelect = { key -> onTabSelected(key.toIntOrNull() ?: 0) },
+        modifier = Modifier.padding(horizontal = 2.dp),
+        horizontalSpacing = 18.dp,
+    )
 }
 
 /** 杂志微标签风格的厂商分组标题：已探活时顺手标出该厂商「X/Y 可用」。 */

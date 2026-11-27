@@ -36,6 +36,7 @@ import com.ui.common.pageInsetsTop
 import com.ui.common.theme.UIAtelierJade
 import com.ui.common.theme.UIAtelierJadeBg
 import com.ui.common.theme.UIAtelierSand
+import com.ui.common.theme.UIFloatingBottomBarHeight
 import com.ui.common.theme.UIFriendBarItemMetaColor
 import com.ui.common.theme.UIFriendBarItemSubtitleColor
 import com.ui.common.theme.UIFriendBarOnlineGreen
@@ -45,12 +46,13 @@ import com.ui.common.theme.UIFriendBarTitleColor
 import com.ui.common.theme.UIGlassStroke
 import com.ui.common.theme.UIGlassSurfaceStrong
 import com.ui.common.theme.UIGradientBackground
+import com.ui.common.theme.UIHomeHeaderBar
 import com.ui.common.theme.UIRadiusCard
 import com.ui.common.theme.UITopBar
 import com.ui.common.theme.uiCard
 
 /**
- * 设置首页：宣纸建筑风格分组入口。
+ * 设置首页：清晰分组入口，无冗长说明。
  */
 @Composable
 fun UISettingsHomePage(
@@ -59,14 +61,25 @@ fun UISettingsHomePage(
     onOpenModel: () -> Unit,
     onOpenTts: () -> Unit,
     onThemeModeSelect: (String) -> Unit = {},
+    embeddedInHome: Boolean = false,
+    userAvatarPath: String? = null,
+    onPickUserAvatar: () -> Unit = {},
 ) {
     UIGradientBackground(modifier = Modifier.pageInsetsTop()) {
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .pageInsetsBottom()
+                .then(if (embeddedInHome) Modifier else Modifier.pageInsetsBottom())
         ) {
-            UITopBar(title = "工坊设置", onBack = onBack)
+            if (embeddedInHome) {
+                UIHomeHeaderBar(
+                    title = "设置",
+                    userAvatarPath = userAvatarPath,
+                    onAvatarClick = onPickUserAvatar,
+                )
+            } else {
+                UITopBar(title = "设置", onBack = onBack)
+            }
 
             Column(
                 modifier = Modifier
@@ -88,7 +101,7 @@ fun UISettingsHomePage(
 
                 val model = state.selectedProvider
                 val modelSummary = when {
-                    model == null -> "选择服务商，填入 API Key 并挑默认模型"
+                    model == null -> "配置 API Key 与默认模型"
                     state.selectedModel.isBlank() -> model.name
                     else -> "${model.name} · ${state.selectedModel}"
                 }
@@ -109,9 +122,9 @@ fun UISettingsHomePage(
                     badgeTint = UIAtelierJade,
                     title = "语音朗读（TTS）",
                     subtitle = if (tts == null) {
-                        "配置云端朗读凭证并试听角色音色"
+                        "配置云端朗读凭证并测试连通"
                     } else {
-                        "${tts.name} · 狼人杀自动朗读"
+                        tts.name
                     },
                     configured = tts?.hasKey == true,
                     onClick = onOpenTts
@@ -131,31 +144,27 @@ fun UISettingsHomePage(
                     onSelect = onThemeModeSelect
                 )
 
-                Spacer(Modifier.height(4.dp))
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(UIAtelierSand.copy(alpha = 0.72f))
-                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                        .padding(horizontal = 4.dp, vertical = 4.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Box(
                         modifier = Modifier
-                            .size(6.dp)
+                            .size(5.dp)
                             .clip(CircleShape)
                             .background(UIAtelierJade)
                     )
-                    Spacer(Modifier.width(9.dp))
+                    Spacer(Modifier.width(8.dp))
                     Text(
-                        text = "所有 API Key 与语音凭证仅保存在本机，直接请求所选服务商，不经任何中转服务器。",
+                        text = "所有密钥仅保存于本机并直连所选服务商",
                         fontSize = 11.5.sp,
-                        lineHeight = 17.sp,
-                        color = UIFriendBarItemSubtitleColor
+                        color = UIFriendBarItemMetaColor
                     )
                 }
 
-                Spacer(Modifier.height(20.dp))
+                Spacer(Modifier.height(if (embeddedInHome) UIFloatingBottomBarHeight else 20.dp))
             }
         }
     }
@@ -273,20 +282,12 @@ private fun ThemeModeCard(
             .padding(horizontal = 15.dp, vertical = 14.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        Column {
-            Text(
-                text = "夜间模式",
-                fontSize = 15.5.sp,
-                fontWeight = FontWeight.Bold,
-                color = UIFriendBarTitleColor
-            )
-            Spacer(Modifier.height(3.dp))
-            Text(
-                text = "可跟随系统深浅切换，或手动锁定昼夜视觉风格",
-                fontSize = 12.sp,
-                color = UIFriendBarItemSubtitleColor
-            )
-        }
+        Text(
+            text = "夜间模式",
+            fontSize = 15.5.sp,
+            fontWeight = FontWeight.Bold,
+            color = UIFriendBarTitleColor
+        )
         Row(
             modifier = Modifier
                 .fillMaxWidth()

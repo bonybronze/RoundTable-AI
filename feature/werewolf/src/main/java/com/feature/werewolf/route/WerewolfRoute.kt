@@ -69,6 +69,11 @@ import com.ui.werewolf.data.formatSpent
 fun WerewolfRoute(
     onExit: () -> Unit,
     viewModel: WerewolfViewModel = viewModel(),
+    embeddedInHome: Boolean = false,
+    userAvatarPath: String? = null,
+    onPickUserAvatar: () -> Unit = {},
+    launchSetupSignal: Int = 0,
+    onSubPageChange: (Boolean) -> Unit = {},
 ) {
     val friends by viewModel.friends.collectAsState()
     val summaries by viewModel.summaries.collectAsState()
@@ -175,6 +180,21 @@ fun WerewolfRoute(
 
     LaunchedEffect(Unit) { viewModel.refresh() }
 
+    LaunchedEffect(launchSetupSignal) {
+        if (launchSetupSignal > 0) {
+            screen = WerewolfScreen.Setup
+        }
+    }
+
+    val inHistoryRoot = screen == WerewolfScreen.History &&
+        replayState == null &&
+        replaySetup == null &&
+        recordView == null
+
+    LaunchedEffect(inHistoryRoot) {
+        onSubPageChange(!inHistoryRoot)
+    }
+
     // 真正开始跑了才进对局页。
     //
     // 判断条件里带 running 而不是只看 table 非空：续档要先探活，这一步可能来回几秒，
@@ -211,8 +231,8 @@ fun WerewolfRoute(
         )
     }
 
-    // 返回键逐层退：演出 → 补替身页 → 列表翻开的复盘 → 牌桌上的复盘 → 牌桌 → 配置页 → 列表 → 退出
-    BackHandler {
+    // 返回键逐层退：演出 → 补替身页 → 列表翻开的复盘 → 牌桌上的复盘 → 牌桌 → 提示词 → 配置页 → 列表 → 退出
+    BackHandler(enabled = !embeddedInHome || !inHistoryRoot) {
         when {
             replayState != null -> viewModel.closeReplay()
             replaySetup != null -> viewModel.cancelReplaySetup()
@@ -225,6 +245,7 @@ fun WerewolfRoute(
                 viewModel.pause()
                 screen = WerewolfScreen.History
             }
+            screen == WerewolfScreen.PromptSettings -> screen = WerewolfScreen.Setup
             screen == WerewolfScreen.Setup -> screen = WerewolfScreen.History
             else -> onExit()
         }
@@ -456,6 +477,9 @@ fun WerewolfRoute(
                 recast?.gameId?.let { viewModel.swapSeatsAndResume(it, swaps) }
             },
             onDismissRecast = viewModel::clearRecast,
+            embeddedInHome = embeddedInHome,
+            userAvatarPath = userAvatarPath,
+            onPickUserAvatar = onPickUserAvatar,
         )
 
         WerewolfScreen.Setup -> UIWerewolfSetupScreen(

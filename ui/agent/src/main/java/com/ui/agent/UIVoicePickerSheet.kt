@@ -42,6 +42,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.core.ai.model.TTSServiceCatalog
 import com.core.ai.model.VoiceCatalog
 import com.core.ai.model.VoiceGroup
 import com.ui.common.theme.UIActionBrush
@@ -71,6 +72,7 @@ fun UIVoicePickerSheet(
     onDismiss: () -> Unit,
     onPick: (String?) -> Unit,
     onPreview: (String?) -> Unit,
+    onProviderChange: ((String?) -> Unit)? = null,
 ) {
     var query by rememberSaveable(providerId) { mutableStateOf("") }
     var groupName by rememberSaveable(providerId) { mutableStateOf<String?>(null) }
@@ -89,10 +91,23 @@ fun UIVoicePickerSheet(
 
     UISheetDialog(
         title = "选择音色",
-        subtitle = "点右侧试听，未开通的音色会当场报错",
         onDismiss = onDismiss,
         maxHeight = 590.dp
     ) {
+        if (onProviderChange != null) {
+            LazyRow(
+                contentPadding = PaddingValues(horizontal = 20.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                items(TTSServiceCatalog.all) { service ->
+                    GroupChip(
+                        label = service.label,
+                        selected = service.id == providerId,
+                        onClick = { onProviderChange(service.id) }
+                    )
+                }
+            }
+        }
         Box(
             modifier = Modifier
                 .fillMaxWidth()
@@ -188,10 +203,9 @@ fun UIVoicePickerSheet(
             if (options.isEmpty() && !showDefault) {
                 item(key = "empty") {
                     Text(
-                        text = "没有匹配的音色。官方音色表里有的都可以直接填 ID —— 点下面的「自定义音色 ID」",
+                        text = "未找到匹配音色",
                         modifier = Modifier.padding(horizontal = 8.dp, vertical = 20.dp),
                         fontSize = 13.sp,
-                        lineHeight = 19.sp,
                         color = UIFriendBarItemMetaColor
                     )
                 }
