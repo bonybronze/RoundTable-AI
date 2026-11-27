@@ -70,6 +70,7 @@ fun WerewolfRoute(
     onExit: () -> Unit,
     viewModel: WerewolfViewModel = viewModel(),
     embeddedInHome: Boolean = false,
+    hideTopBar: Boolean = false,
     userAvatarPath: String? = null,
     onPickUserAvatar: () -> Unit = {},
     launchSetupSignal: Int = 0,
@@ -478,6 +479,7 @@ fun WerewolfRoute(
             },
             onDismissRecast = viewModel::clearRecast,
             embeddedInHome = embeddedInHome,
+            hideTopBar = hideTopBar,
             userAvatarPath = userAvatarPath,
             onPickUserAvatar = onPickUserAvatar,
         )

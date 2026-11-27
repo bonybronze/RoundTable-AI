@@ -126,6 +126,7 @@ fun UIWerewolfHistoryScreen(
     onSwapSeats: (Map<Int, String>) -> Unit = {},
     onDismissRecast: () -> Unit = {},
     embeddedInHome: Boolean = false,
+    hideTopBar: Boolean = false,
     userAvatarPath: String? = null,
     onPickUserAvatar: () -> Unit = {},
 ) {
@@ -149,44 +150,46 @@ fun UIWerewolfHistoryScreen(
         recastOpen = true
     }
 
-    UIGradientBackground(modifier = Modifier.pageInsetsTop()) {
+    val historyContent: @Composable () -> Unit = {
         Column(modifier = Modifier.fillMaxSize()) {
-            if (embeddedInHome) {
-                UIHomeHeaderBar(
-                    title = "狼人杀",
-                    userAvatarPath = userAvatarPath,
-                    onAvatarClick = onPickUserAvatar,
-                    actions = {
+            if (!hideTopBar) {
+                if (embeddedInHome) {
+                    UIHomeHeaderBar(
+                        title = "狼人杀",
+                        userAvatarPath = userAvatarPath,
+                        onAvatarClick = onPickUserAvatar,
+                        actions = {
+                            if (onImport != null) {
+                                UICircleIconButton(
+                                    icon = Icons.Filled.FileDownload,
+                                    contentDescription = "导入对局",
+                                    onClick = onImport
+                                )
+                            }
+                        }
+                    )
+                } else {
+                    UITopBar(title = "狼人杀", onBack = onBack) {
                         if (onImport != null) {
-                            UICircleIconButton(
-                                icon = Icons.Filled.FileDownload,
-                                contentDescription = "导入对局",
-                                onClick = onImport
+                            Text(
+                                text = "导入",
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(UIRadiusControl))
+                                    .clickable { onImport() }
+                                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = UIFriendBarTagTextBlue
                             )
                         }
-                    }
-                )
-            } else {
-                UITopBar(title = "狼人杀", onBack = onBack) {
-                    if (onImport != null) {
-                        Text(
-                            text = "导入",
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(UIRadiusControl))
-                                .clickable { onImport() }
-                                .padding(horizontal = 10.dp, vertical = 6.dp),
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.Medium,
-                            color = UIFriendBarTagTextBlue
-                        )
-                    }
-                    if (records.isNotEmpty()) {
-                        Text(
-                            text = "${records.size} 局",
-                            modifier = Modifier.padding(end = 12.dp),
-                            fontSize = 13.sp,
-                            color = UIFriendBarItemSubtitleColor
-                        )
+                        if (records.isNotEmpty()) {
+                            Text(
+                                text = "${records.size} 局",
+                                modifier = Modifier.padding(end = 12.dp),
+                                fontSize = 13.sp,
+                                color = UIFriendBarItemSubtitleColor
+                            )
+                        }
                     }
                 }
             }
@@ -292,6 +295,14 @@ fun UIWerewolfHistoryScreen(
             if (!embeddedInHome) {
                 NewGameBar(onClick = onNewGame)
             }
+        }
+    }
+
+    if (hideTopBar) {
+        historyContent()
+    } else {
+        UIGradientBackground(modifier = Modifier.pageInsetsTop()) {
+            historyContent()
         }
     }
 

@@ -3,7 +3,7 @@ package com.ui.home
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ChatBubbleOutline
 import androidx.compose.material.icons.filled.Forum
-import androidx.compose.material.icons.filled.NightlightRound
+import androidx.compose.material.icons.filled.SportsEsports
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
@@ -25,7 +25,7 @@ fun UIHomeFloatingNavBar(
         listOf(
             UIBottomNavItem(key = "AGENTS", label = "智能体", icon = Icons.Filled.ChatBubbleOutline),
             UIBottomNavItem(key = "ROOMS", label = "聊天室", icon = Icons.Filled.Forum),
-            UIBottomNavItem(key = "WEREWOLF", label = "狼人杀", icon = Icons.Filled.NightlightRound),
+            UIBottomNavItem(key = "WEREWOLF", label = "桌游", icon = Icons.Filled.SportsEsports),
             UIBottomNavItem(key = "SETTINGS", label = "设置", icon = Icons.Filled.Tune),
         )
     }
