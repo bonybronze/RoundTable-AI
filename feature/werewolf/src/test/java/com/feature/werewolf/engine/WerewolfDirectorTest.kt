@@ -2872,4 +2872,100 @@ class WerewolfDirectorTest {
         assertEquals(0, pacing.timings.value.getValue(2).timeouts)
     }
 
+    @Test
+    fun `说完一句话后 GM 台账不等慢速插爆判断即刻推送`() = runBlocking {
+        val game = standard9().copy(phase = Phase.DAY_DISCUSSION)
+        val slowWolfSeat = game.aliveWolves().first().seat
+        val targetSpeaker = game.aliveSeats.first { it != slowWolfSeat }
+
+        val ledgerSnapshots = mutableListOf<String>()
+        val gmPushTimes = mutableListOf<Long>()
+        val watchReleaseTimes = mutableListOf<Long>()
+
+        val recordingWolfAI = object : IAI {
+            override suspend fun requestModel() = Unit
+            override var modelSet: MutableSet<String> = mutableSetOf()
+            override var brandName: String = "慢插爆狼"
+            override var company: String = "测试"
+
+            override fun chatStream(
+                messages: List<ChatMessage>,
+                model: String,
+                systemPrompt: String?,
+                enableThinking: Boolean,
+                jsonMode: Boolean,
+                webSearch: Boolean,
+            ): kotlinx.coroutines.flow.Flow<ChatDelta> = kotlinx.coroutines.flow.flow {
+                emit(ChatDelta(content = "过。"))
+            }
+
+            override suspend fun chat(
+                messages: List<ChatMessage>,
+                model: String,
+                systemPrompt: String?,
+                enableThinking: Boolean,
+                jsonMode: Boolean,
+                webSearch: Boolean,
+            ): String {
+                // 模拟插爆询问耗时 300ms
+                delay(300L)
+                watchReleaseTimes += System.currentTimeMillis()
+                return """{"explode":false,"gain":"","reason":""}"""
+            }
+
+            @Deprecated("测试用不到")
+            override suspend fun chat(message: String, model: String): String = "过。"
+        }
+
+        val fastGmAI = object : IAI {
+            override suspend fun requestModel() = Unit
+            override var modelSet: MutableSet<String> = mutableSetOf()
+            override var brandName: String = "快裁判"
+            override var company: String = "测试"
+
+            override suspend fun chat(
+                messages: List<ChatMessage>,
+                model: String,
+                systemPrompt: String?,
+                enableThinking: Boolean,
+                jsonMode: Boolean,
+                webSearch: Boolean,
+            ): String = """{"claimRole":null,"retractedSeer":false,"checks":[],"badgeFlow":[],"witchReports":[],"voteTarget":$slowWolfSeat,"conditionalVoteTargets":[]}"""
+
+            @Deprecated("测试用不到")
+            override suspend fun chat(message: String, model: String): String = "{}"
+        }
+
+        val agents = game.players.associate { p ->
+            val ai = when (p.seat) {
+                slowWolfSeat -> recordingWolfAI
+                // 点名那匹活狼触发 watchExplode，且给出投票意向
+                targetSpeaker -> ScriptedAI(listOf("${slowWolfSeat} 号发言很怪，我这一票投 ${slowWolfSeat} 号。"))
+                else -> ScriptedAI(listOf("过。"))
+            }
+            p.seat to SeatAgent(ai = ai, model = "test")
+        }
+
+        val director = WerewolfDirector(
+            agents = agents,
+            onTranscript = { table ->
+                val targetMsg = table.transcript.lastOrNull { it.seat == targetSpeaker && it.kind == MessageKind.SPEECH }
+                if (targetMsg?.facts?.voteTarget == slowWolfSeat) {
+                    gmPushTimes += System.currentTimeMillis()
+                }
+                ledgerSnapshots += PublicLedger.of(table)
+            },
+            gmAgent = GmAgent(ai = fastGmAI, model = "gm"),
+        )
+        director.discussion(WerewolfTable(game))
+
+        assertTrue("GM 台账应当第一时间推送", gmPushTimes.isNotEmpty())
+        assertTrue("插爆判断应当触发并记录完成时间", watchReleaseTimes.isNotEmpty())
+        assertTrue(
+            "GM 台账推送(${gmPushTimes.first()})不应等待慢速插爆判断(${watchReleaseTimes.first()})",
+            gmPushTimes.first() < watchReleaseTimes.first(),
+        )
+        assertTrue("公开台账应包含发言人的即时票向", ledgerSnapshots.any { it.contains("$targetSpeaker 号说投 $slowWolfSeat 号") })
+    }
+
 }
