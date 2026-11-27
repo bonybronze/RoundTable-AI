@@ -32,12 +32,17 @@ class UndercoverPromptTest {
         assertTrue(civPrompt.contains("你的词语是：「苹果手机」"))
         assertFalse("不能向平民透漏卧底词", civPrompt.contains("华为手机"))
         assertFalse("不能直接判定玩家属于平民阵营", civPrompt.contains("你是平民"))
+        assertTrue("提示词应强调卧底伪装找交集而非硬区分", civPrompt.contains("共同大类"))
 
         val uc = game.players.first { it.role == UndercoverRole.UNDERCOVER }
         val ucPrompt = UndercoverPrompt.systemPrompt(uc, game, "", SpeechLength.BRIEF)
         assertTrue(ucPrompt.contains("你的词语是：「华为手机」"))
         assertFalse("不能向卧底透漏平民词", ucPrompt.contains("苹果手机"))
         assertFalse("不能直接判定玩家属于卧底阵营", ucPrompt.contains("你是卧底"))
+
+        val task = UndercoverPrompt.describeTask(game.recordSpeech(game.speakingOrder.first()), game.speakingOrder[1])
+        assertFalse("发言任务不能诱导卧底主动与主流做区分：$task", task.contains("做出区分"))
+        assertTrue("应引导发现差异时找共同点隐藏：$task", task.contains("共同点"))
 
         val wb = game.players.first { it.role == UndercoverRole.WHITEBOARD }
         val wbPrompt = UndercoverPrompt.systemPrompt(wb, game, "", SpeechLength.STANDARD)
