@@ -271,9 +271,10 @@ private fun ThemeModeCard(
     onSelect: (String) -> Unit,
 ) {
     val options = listOf(
-        "system" to "跟随系统",
-        "light" to "浅色宣纸",
-        "dark" to "深色曜石",
+        Triple("system", "跟随系统", Color(0xFF8C8277)),
+        Triple("light", "浅色宣纸", Color(0xFFF4EFE6)),
+        Triple("dark", "深色曜石", Color(0xFF28221D)),
+        Triple("starry", "星辰科技", Color(0xFF22D3EE)),
     )
     Column(
         modifier = Modifier
@@ -283,45 +284,61 @@ private fun ThemeModeCard(
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         Text(
-            text = "夜间模式",
+            text = "主题风格",
             fontSize = 15.5.sp,
             fontWeight = FontWeight.Bold,
             color = UIFriendBarTitleColor
         )
-        Row(
+        Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(12.dp))
                 .background(UIAtelierSand)
-                .padding(3.dp),
-            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                .padding(4.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp)
         ) {
-            options.forEach { (id, label) ->
-                val selected = selectedId == id
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(if (selected) UIGlassSurfaceStrong else Color.Transparent)
-                        .then(
-                            if (selected) {
-                                Modifier.border(0.75.dp, UIGlassStroke, RoundedCornerShape(10.dp))
-                            } else {
-                                Modifier
-                            }
-                        )
-                        .clickable { onSelect(id) }
-                        .padding(vertical = 8.dp),
-                    contentAlignment = Alignment.Center
+            options.chunked(2).forEach { rowItems ->
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
-                    Text(
-                        text = label,
-                        fontSize = 12.5.sp,
-                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                        color = if (selected) UIFriendBarTagTextBlue else UIFriendBarItemSubtitleColor,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
+                    rowItems.forEach { (id, label, swatch) ->
+                        val selected = selectedId == id
+                        Row(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(if (selected) UIGlassSurfaceStrong else Color.Transparent)
+                                .then(
+                                    if (selected) {
+                                        Modifier.border(0.75.dp, UIGlassStroke, RoundedCornerShape(10.dp))
+                                    } else {
+                                        Modifier
+                                    }
+                                )
+                                .clickable { onSelect(id) }
+                                .padding(horizontal = 10.dp, vertical = 9.dp),
+                            horizontalArrangement = Arrangement.Center,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(8.dp)
+                                    .clip(CircleShape)
+                                    .background(swatch)
+                                    .border(0.6.dp, UIGlassStroke, CircleShape)
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                text = label,
+                                fontSize = 12.5.sp,
+                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                color = if (selected) UIFriendBarTagTextBlue else UIFriendBarItemSubtitleColor,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
                 }
             }
         }
