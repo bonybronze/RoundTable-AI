@@ -338,6 +338,6 @@ class WerewolfPacing(
     companion object {
         const val DEFAULT_DISABLE_AFTER_CONSECUTIVE_TIMEOUTS = 2
         const val DEFAULT_MID_STREAM_STALL_MS = 60_000L
-        const val DEFAULT_INITIAL_STALL_MS = 90_000L
+        const val DEFAULT_INITIAL_STALL_MS = 150_000L
     }
 }

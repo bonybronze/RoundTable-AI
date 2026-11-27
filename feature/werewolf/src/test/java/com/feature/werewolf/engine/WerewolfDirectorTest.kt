@@ -3036,4 +3036,59 @@ class WerewolfDirectorTest {
         assertTrue("夜间思考必须明确标出第 2 夜（昨夜）：$userText", userText.contains("第 2 夜（昨夜）"))
     }
 
+    @Test
+    fun `决策流只吐正文不吐reasoning时同样重置静默计时不误超时`() = runBlocking {
+        val pacing = WerewolfPacing(limit = WerewolfTurnLimit.UNLIMITED)
+        pacing.overrideStallMs = 120L
+
+        val contentOnlyStreamingAI = object : IAI {
+            override suspend fun requestModel() = Unit
+            override var modelSet: MutableSet<String> = mutableSetOf()
+            override var brandName: String = "仅正文流"
+            override var company: String = "测试"
+
+            override fun chatStream(
+                messages: List<ChatMessage>,
+                model: String,
+                systemPrompt: String?,
+                enableThinking: Boolean,
+                jsonMode: Boolean,
+                webSearch: Boolean,
+            ): kotlinx.coroutines.flow.Flow<ChatDelta> = kotlinx.coroutines.flow.flow {
+                val pieces = listOf("""{"target": 7, """, """"reason": "他话票", """, """"note": ""}""")
+                // 总耗时 240ms > overrideStallMs(120ms)，但只吐 delta.content（不吐 delta.reasoning）
+                for (piece in pieces) {
+                    delay(80L)
+                    emit(ChatDelta(content = piece))
+                }
+            }
+
+            override suspend fun chat(
+                messages: List<ChatMessage>,
+                model: String,
+                systemPrompt: String?,
+                enableThinking: Boolean,
+                jsonMode: Boolean,
+                webSearch: Boolean,
+            ): String = """{"target": 7, "reason": "过", "note": ""}"""
+
+            @Deprecated("测试用不到")
+            override suspend fun chat(message: String, model: String): String = "过。"
+        }
+
+        val game = standard9().beginWolfVote()
+        val director = WerewolfDirector(
+            agents = agentsOf(
+                1 to contentOnlyStreamingAI,
+                2 to ScriptedAI(listOf("""{"target": 7, "reason": "跟定"}""")),
+                3 to ScriptedAI(listOf("""{"target": 7, "reason": "跟定"}""")),
+            ),
+            pacing = pacing,
+        )
+
+        val result = director.nightWolf(WerewolfTable(game))
+        assertEquals("仅吐 content 流的决策应正常完成", 7, result.game.tonightVictim)
+        assertEquals("不应误判静默超时", 0, pacing.timings.value.getValue(1).timeouts)
+    }
+
 }
