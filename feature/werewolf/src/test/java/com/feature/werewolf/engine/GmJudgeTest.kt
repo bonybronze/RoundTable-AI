@@ -113,4 +113,22 @@ class GmJudgeTest {
         assertEquals(listOf(3), firstSpeech.facts?.conditionalVoteTargets)
         assertTrue("GM 估算或实测用量应记录在 gmUsage", firstSpeech.gmUsage.total > 0)
     }
+
+    @Test
+    fun `GM提示词明确排除后置假设条件句的验人误抽`() = runBlocking {
+        var capturedInstruction = ""
+        val gmAi = fakeAi { _, systemPrompt, _ ->
+            capturedInstruction = systemPrompt.orEmpty()
+            """{"claimRole": "预言家", "retractedSeer": false, "checks": [{"target": 3, "verdict": "好人"}], "badgeFlow": [8], "witchReports": [], "voteTarget": null, "conditionalVoteTargets": []}"""
+        }
+        val out = GmJudge.judgeSpeech(
+            gm = GmAgent(gmAi, "free-gm-flash"),
+            game = game6(),
+            speakerSeat = 5,
+            phase = Phase.DAY_DISCUSSION,
+            speechText = "8在我的警徽流里，我验他是好人的情况下，我出局，警徽给他。",
+        )
+        assertTrue("指令应包含后置假设条件禁例：$capturedInstruction", capturedInstruction.contains("的情况下"))
+        assertEquals(listOf(SpeechCheckFact(3, "好人")), out.facts?.checks)
+    }
 }

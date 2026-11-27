@@ -290,4 +290,27 @@ class PublicLedgerTest {
         assertTrue("投票完成后归入票型对账：$afterVote", afterVote.contains("第 1 天票型对账"))
         assertTrue("对账明细保留：$afterVote", afterVote.contains("1 号说投 4 号，实际投了 4 号"))
     }
+
+    @Test
+    fun `后置条件假设句不误抽成已验人结果，女巫报药附带发言当天提示`() {
+        val text = PublicLedger.of(
+            table(
+                speech(
+                    11,
+                    "我是预言家，我验了3号，金水。8在我的警徽流里，我验他是好人的情况下，我出局，警徽给他，他来带队。",
+                    day = 1,
+                    phase = Phase.DAY_DISCUSSION,
+                ),
+                speech(
+                    4,
+                    "我是4号女巫，首夜救8，次夜毒3。",
+                    day = 2,
+                    phase = Phase.DAY_DISCUSSION,
+                ),
+            )
+        )
+        assertTrue("3 号金水应正常记录：$text", text.contains("11 号称第 1 天验 3 号是好人"))
+        assertFalse("假设条件「我验他是好人的情况下」绝不能误记成已验 8 号：$text", text.contains("验 8 号"))
+        assertTrue("女巫用药应明确提示按发言当天记账：$text", text.contains("仅按发言当天记账，具体第几夜救/毒以原发言为准"))
+    }
 }

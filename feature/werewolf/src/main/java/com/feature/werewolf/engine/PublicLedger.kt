@@ -260,7 +260,7 @@ object PublicLedger {
     private val ROLE_WORDS = "(预言家|女巫|猎人|白痴|守卫|熊)"
 
     private val ROLE_CLAIM = Regex(
-        """(?:我是|我跳|我认|我就是|我这边是|我才是)\s*(?:那个|一名|一张|真|正牌)?\s*$ROLE_WORDS"""
+        """(?:我是|我跳|我认|我就是|我这边是|我才是)\s*(?:\d{1,2}\s*号\s*)?(?:那个|一名|一张|真|正牌)?\s*$ROLE_WORDS"""
     )
 
     private val ROLE_CLAIM_BARE = Regex("""我(?:真)?$ROLE_WORDS[，,。：:]""")
@@ -331,6 +331,7 @@ object PublicLedger {
     )
 
     private val QUESTION_AFTER_CHECK = Regex("""^\s*(?:还是|吗|呢|\?|？)""")
+    private val CONDITIONAL_AFTER_CHECK = Regex("""^\s*(?:的话|的时候|的情况下|的前提下)""")
 
     internal fun checkClaims(text: String, seat: Int): List<Pair<Int, String>> {
         val found = mutableListOf<Pair<Int, String>>()
@@ -397,6 +398,7 @@ object PublicLedger {
         if (hasUnresetThirdPersonBefore(sentence, start)) return true
         val after = sentence.substring(minOf(end, sentence.length))
         if (QUESTION_AFTER_CHECK.containsMatchIn(after)) return true
+        if (CONDITIONAL_AFTER_CHECK.containsMatchIn(after)) return true
         return false
     }
 
@@ -441,8 +443,8 @@ object PublicLedger {
     // 女巫银水 / 毒口摘取（仅声称女巫者本人第一人称报出）
     // ---------------------------------------------------------------------
 
-    private val WITCH_HEAL = Regex("""(?:救(?:了|下|的|过)?|捞(?:了|起|的)?|银水(?:是|为))\s*(\d{1,2})\s*号""")
-    private val WITCH_POISON = Regex("""(?:毒(?:了|死|的|走)?|泼(?:了|的)?)\s*(\d{1,2})\s*号""")
+    private val WITCH_HEAL = Regex("""(?:救(?:了|下|的|过)?|捞(?:了|起|的)?|银水(?:是|为))\s*(\d{1,2})(?!\d)\s*号?(?!\s*[天夜票轮次人个])""")
+    private val WITCH_POISON = Regex("""(?:毒(?:了|死|的|走)?|泼(?:了|的)?)\s*(\d{1,2})(?!\d)\s*号?(?!\s*[天夜票轮次人个])""")
     private val THIRD_PERSON_OR_PLAN_BEFORE_WITCH = Regex(
         """(?:他|她|对方|别人|\d{1,2}\s*号|如果|假如|假设|要是|准备|打算|计划|今晚|明晚|想|要|可以|别|没|不|会|可能|说|称)"""
     )
@@ -548,7 +550,7 @@ object PublicLedger {
                 append("\n")
             }
             if (ledger.witchReports.isNotEmpty()) {
-                append("· 女巫起跳者报出的用药：")
+                append("· 女巫起跳者报出的用药（仅按发言当天记账，具体第几夜救/毒以原发言为准）：")
                 append(
                     ledger.witchReports.joinToString("；") {
                         "${it.seat} 号称第 ${it.day} 天${it.action}了 ${it.target} 号"

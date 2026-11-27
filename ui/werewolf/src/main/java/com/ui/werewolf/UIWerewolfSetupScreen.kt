@@ -190,6 +190,16 @@ fun UIWerewolfSetupScreen(
     var setupTab by rememberSaveable { mutableStateOf(0) }
     // 牌手风格的手动指定列表默认收起。
     var styleListExpanded by rememberSaveable { mutableStateOf(false) }
+    var gmPickerOpen by remember { mutableStateOf(false) }
+    var pendingStartWithoutGm by remember { mutableStateOf<(() -> Unit)?>(null) }
+    val gmConfigured = gmBrand.isNotBlank() && gmModel.isNotBlank()
+    val launchWithGmCheck: (() -> Unit) -> Unit = { action ->
+        if (gmConfigured) {
+            action()
+        } else {
+            pendingStartWithoutGm = action
+        }
+    }
     val visibleFriends = if (search.isBlank()) {
         friends
     } else {
@@ -458,17 +468,16 @@ fun UIWerewolfSetupScreen(
                     }
                     SectionTitle(
                         title = "裁判 / GM",
-                        subtitle = "可选小模型旁听并整理公开台账"
+                        subtitle = "默认需添加一个小模型整理公开台账；未添加时退回本地正则"
                     )
                     GmSettingCard(
                         gmBrand = gmBrand,
                         gmModel = gmModel,
                         gmCheck = gmCheck,
-                        gmFriendOptions = gmFriendOptions,
-                        gmProviders = gmProviders,
-                        onOpenPicker = onOpenGmPicker,
-                        onSelect = onGmModelChange,
-                        onLoadProviderModels = onLoadGmProviderModels,
+                        onOpenPicker = {
+                            onOpenGmPicker()
+                            gmPickerOpen = true
+                        },
                         onCheck = onCheckGm,
                     )
                     SectionTitle(
@@ -578,10 +587,45 @@ fun UIWerewolfSetupScreen(
                 unsupportedCount = unsupportedCount,
                 nextStep = false,
                 onNext = { setupTab = 1 },
-                onStart = onStart,
-                onStartAnyway = onStartAnyway
+                onStart = { launchWithGmCheck(onStart) },
+                onStartAnyway = { launchWithGmCheck(onStartAnyway) }
             )
         }
+    }
+
+    pendingStartWithoutGm?.let { startAction ->
+        com.ui.common.theme.UIIosDialog(
+            title = "还未添加裁判 / GM 小模型",
+            subtitle = "默认需要添加一个轻量小模型旁听并整理公开台账，可减少假设句和跨天时间误判。若不添加，将退回纯本地正则匹配。",
+            onDismiss = { pendingStartWithoutGm = null },
+            actions = {
+                com.ui.common.theme.UIDialogButtons(
+                    confirmText = "去添加小模型",
+                    cancelText = "不添加，用正则",
+                    onCancel = {
+                        pendingStartWithoutGm = null
+                        startAction()
+                    },
+                    onConfirm = {
+                        pendingStartWithoutGm = null
+                        onOpenGmPicker()
+                        gmPickerOpen = true
+                    }
+                )
+            }
+        )
+    }
+
+    if (gmPickerOpen) {
+        GmPickerDialog(
+            gmBrand = gmBrand,
+            gmModel = gmModel,
+            gmFriendOptions = gmFriendOptions,
+            gmProviders = gmProviders,
+            onSelect = onGmModelChange,
+            onLoadProviderModels = onLoadGmProviderModels,
+            onDismiss = { gmPickerOpen = false },
+        )
     }
 }
 
@@ -2032,40 +2076,31 @@ private fun GmSettingCard(
     gmBrand: String,
     gmModel: String,
     gmCheck: UIWerewolfApiCheck?,
-    gmFriendOptions: List<UIWerewolfGmFriendOption>,
-    gmProviders: List<UIWerewolfGmProvider>,
     onOpenPicker: () -> Unit,
-    onSelect: (brand: String, model: String) -> Unit,
-    onLoadProviderModels: (String) -> Unit,
     onCheck: () -> Unit,
 ) {
-    var pickerOpen by remember { mutableStateOf(false) }
-    var expandedBrand by remember { mutableStateOf<String?>(null) }
     val enabled = gmBrand.isNotBlank() && gmModel.isNotBlank()
 
     Column(
         modifier = Modifier
             .fillMaxWidth()
             .uiCard(shape = RoundedCornerShape(UIRadiusCard))
-            .clickable {
-                onOpenPicker()
-                pickerOpen = true
-            }
+            .clickable { onOpenPicker() }
             .padding(horizontal = 14.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp)
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(
-                    text = if (enabled) gmModel else "不使用（纯本地规则）",
+                    text = if (enabled) gmModel else "尚未添加小模型（点击选择）",
                     fontSize = 14.sp,
                     fontWeight = FontWeight.Medium,
-                    color = UIFriendBarTitleColor,
+                    color = if (enabled) UIFriendBarTitleColor else UIFriendBarCreateButtonText,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
                 Text(
-                    text = if (enabled) "$gmBrand · 仅旁听提取台账，不带好友性格" else "零额外消耗；复杂条件句或口语可能漏抓",
+                    text = if (enabled) "$gmBrand · 仅旁听提取台账，不带好友性格" else "默认需要小模型当裁判；未添加时退回纯本地正则",
                     fontSize = 11.sp,
                     color = UIFriendBarItemSubtitleColor,
                     maxLines = 1,
@@ -2091,11 +2126,15 @@ private fun GmSettingCard(
                         .padding(horizontal = 10.dp, vertical = 4.dp)
                 )
             } else {
-                Icon(
-                    imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                    contentDescription = "选择裁判模型",
-                    tint = UIFriendBarTagTextBlue,
-                    modifier = Modifier.size(18.dp)
+                Text(
+                    text = "去添加",
+                    fontSize = 11.5.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = UIFriendBarCreateButtonText,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(50))
+                        .border(1.dp, UIFriendBarCreateButtonText.copy(alpha = 0.35f), RoundedCornerShape(50))
+                        .padding(horizontal = 10.dp, vertical = 4.dp)
                 )
             }
         }
@@ -2108,118 +2147,130 @@ private fun GmSettingCard(
             )
         }
     }
+}
 
-    if (pickerOpen) {
-        com.ui.common.theme.UIIosDialog(
-            title = "选择裁判 / GM 模型",
-            subtitle = "推荐选免费、本地 Ollama 或低延迟轻量模型",
-            onDismiss = { pickerOpen = false },
-            actions = {
-                com.ui.common.theme.UIDialogDismissButton(
-                    text = "关闭",
-                    onClick = { pickerOpen = false }
-                )
-            }
+@Composable
+private fun GmPickerDialog(
+    gmBrand: String,
+    gmModel: String,
+    gmFriendOptions: List<UIWerewolfGmFriendOption>,
+    gmProviders: List<UIWerewolfGmProvider>,
+    onSelect: (brand: String, model: String) -> Unit,
+    onLoadProviderModels: (String) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    var expandedBrand by remember { mutableStateOf<String?>(null) }
+    val enabled = gmBrand.isNotBlank() && gmModel.isNotBlank()
+
+    com.ui.common.theme.UIIosDialog(
+        title = "选择裁判 / GM 小模型",
+        subtitle = "推荐选免费、本地 Ollama 或低延迟轻量模型；不添加将退回本地正则",
+        onDismiss = onDismiss,
+        actions = {
+            com.ui.common.theme.UIDialogDismissButton(
+                text = "关闭",
+                onClick = onDismiss
+            )
+        }
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(max = 400.dp)
+                .verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(max = 400.dp)
-                    .verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                SetupPickerOptionRow(
-                    title = "不使用（纯本地规则）",
-                    subtitle = "完全离线确定性正则，零 Token 与耗时开销",
-                    selected = !enabled,
-                    enabled = true,
-                    onClick = {
-                        pickerOpen = false
-                        onSelect("", "")
-                    }
+            if (gmFriendOptions.isNotEmpty()) {
+                Text(
+                    text = "从已建好友模型快速选用（只借用模型，不带性格）",
+                    fontSize = 11.5.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = UIFriendBarItemSubtitleColor,
+                    modifier = Modifier.padding(start = 2.dp, end = 2.dp, top = 2.dp)
                 )
-                if (gmFriendOptions.isNotEmpty()) {
-                    Text(
-                        text = "从已建好友模型快速选用（只借用模型，不带性格）",
-                        fontSize = 11.5.sp,
-                        fontWeight = FontWeight.Medium,
-                        color = UIFriendBarItemSubtitleColor,
-                        modifier = Modifier.padding(start = 2.dp, end = 2.dp, top = 4.dp)
+                gmFriendOptions.forEach { opt ->
+                    val selected = gmBrand == opt.brand && gmModel == opt.model
+                    SetupPickerOptionRow(
+                        title = opt.model,
+                        subtitle = "${opt.brand} · 好友「${opt.friendNames}」在用",
+                        selected = selected,
+                        enabled = true,
+                        onClick = {
+                            onDismiss()
+                            onSelect(opt.brand, opt.model)
+                        }
                     )
-                    gmFriendOptions.forEach { opt ->
-                        val selected = gmBrand == opt.brand && gmModel == opt.model
-                        SetupPickerOptionRow(
-                            title = opt.model,
-                            subtitle = "${opt.brand} · 好友「${opt.friendNames}」在用",
-                            selected = selected,
-                            enabled = true,
-                            onClick = {
-                                pickerOpen = false
-                                onSelect(opt.brand, opt.model)
-                            }
-                        )
-                    }
                 }
-                if (gmProviders.isNotEmpty()) {
-                    Text(
-                        text = "从已配厂商 / 本地服务选用",
-                        fontSize = 11.5.sp,
-                        fontWeight = FontWeight.Medium,
-                        color = UIFriendBarItemSubtitleColor,
-                        modifier = Modifier.padding(start = 2.dp, end = 2.dp, top = 6.dp)
-                    )
-                    gmProviders.forEach { provider ->
-                        val isExpanded = expandedBrand == provider.brand
-                        SetupFoldRow(
-                            title = provider.brand,
-                            subtitle = if (provider.loading) {
-                                "正在拉取可用模型…"
+            }
+            if (gmProviders.isNotEmpty()) {
+                Text(
+                    text = "从已配厂商 / 本地服务选用",
+                    fontSize = 11.5.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = UIFriendBarItemSubtitleColor,
+                    modifier = Modifier.padding(start = 2.dp, end = 2.dp, top = 6.dp)
+                )
+                gmProviders.forEach { provider ->
+                    val isExpanded = expandedBrand == provider.brand
+                    SetupFoldRow(
+                        title = provider.brand,
+                        subtitle = if (provider.loading) {
+                            "正在拉取可用模型…"
+                        } else {
+                            provider.description.ifBlank { "${provider.models.size} 个可用模型" }
+                        },
+                        expanded = isExpanded,
+                        onToggle = {
+                            if (isExpanded) {
+                                expandedBrand = null
                             } else {
-                                provider.description.ifBlank { "${provider.models.size} 个可用模型" }
-                            },
-                            expanded = isExpanded,
-                            onToggle = {
-                                if (isExpanded) {
-                                    expandedBrand = null
-                                } else {
-                                    expandedBrand = provider.brand
-                                    onLoadProviderModels(provider.brand)
-                                }
-                            },
-                        )
-                        if (isExpanded) {
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(start = 10.dp),
-                                verticalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                if (provider.models.isEmpty()) {
-                                    Text(
-                                        text = if (provider.loading) "加载中…" else "暂未拉到模型列表，请先在设置页测试连接或用好友模型",
-                                        fontSize = 11.sp,
-                                        color = UIFriendBarItemSubtitleColor,
-                                        modifier = Modifier.padding(horizontal = 4.dp, vertical = 4.dp)
+                                expandedBrand = provider.brand
+                                onLoadProviderModels(provider.brand)
+                            }
+                        },
+                    )
+                    if (isExpanded) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(start = 10.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            if (provider.models.isEmpty()) {
+                                Text(
+                                    text = if (provider.loading) "加载中…" else "暂未拉到模型列表，请先在设置页测试连接或用好友模型",
+                                    fontSize = 11.sp,
+                                    color = UIFriendBarItemSubtitleColor,
+                                    modifier = Modifier.padding(horizontal = 4.dp, vertical = 4.dp)
+                                )
+                            } else {
+                                provider.models.forEach { modelName ->
+                                    SetupPickerOptionRow(
+                                        title = modelName,
+                                        subtitle = provider.brand,
+                                        selected = gmBrand == provider.brand && gmModel == modelName,
+                                        enabled = true,
+                                        onClick = {
+                                            onDismiss()
+                                            onSelect(provider.brand, modelName)
+                                        }
                                     )
-                                } else {
-                                    provider.models.forEach { modelName ->
-                                        SetupPickerOptionRow(
-                                            title = modelName,
-                                            subtitle = provider.brand,
-                                            selected = gmBrand == provider.brand && gmModel == modelName,
-                                            enabled = true,
-                                            onClick = {
-                                                pickerOpen = false
-                                                onSelect(provider.brand, modelName)
-                                            }
-                                        )
-                                    }
                                 }
                             }
                         }
                     }
                 }
             }
+            SetupPickerOptionRow(
+                title = "不添加裁判模型（退回本地正则）",
+                subtitle = "零额外 Token 与耗时开销；复杂条件句或口语可能漏抓/误判",
+                selected = !enabled,
+                enabled = true,
+                onClick = {
+                    onDismiss()
+                    onSelect("", "")
+                }
+            )
         }
     }
 }
