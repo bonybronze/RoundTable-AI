@@ -6,16 +6,21 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.core.ai.model.Friend
@@ -29,14 +34,20 @@ import com.feature.home.contract.HomeTab
 import com.feature.home.vm.HomeViewModel
 import com.feature.room.contract.RoomScreen
 import com.feature.room.route.RoomRoute
+import com.feature.undercover.route.UndercoverRoute
 import com.feature.werewolf.route.WerewolfRoute
 import com.ui.agent.data.UIFriendListData
 import com.ui.agent.data.UIFriendProbeState
 import com.ui.common.UIAvatarCropDialog
 import com.ui.common.UIGroupMember
 import com.ui.common.data.getRandomColor
+import com.ui.common.pageInsetsTop
 import com.ui.common.theme.UIActionSheet
 import com.ui.common.theme.UIActionSheetItem
+import com.ui.common.theme.UIGradientBackground
+import com.ui.common.theme.UIHomeHeaderBar
+import com.ui.common.theme.UIUnderlineTabItem
+import com.ui.common.theme.UIUnderlineTabs
 import com.ui.home.UIFriendPage
 import com.ui.home.UIHomeFloatingNavBar
 import com.ui.home.UIRoomsPage
@@ -59,8 +70,11 @@ fun HomeRoute(viewModel: HomeViewModel = viewModel()) {
     }
 
     var werewolfInSubPage by remember { mutableStateOf(false) }
+    var undercoverInSubPage by remember { mutableStateOf(false) }
     var settingsInSubPage by remember { mutableStateOf(false) }
+    var activeGameTab by rememberSaveable { mutableStateOf("WEREWOLF") }
     var werewolfLaunchSetupSignal by remember { mutableIntStateOf(0) }
+    var undercoverLaunchSetupSignal by remember { mutableIntStateOf(0) }
     var showQuickCreateSheet by remember { mutableStateOf(false) }
 
     val pendingUserCrop = userCropUri
@@ -98,25 +112,36 @@ fun HomeRoute(viewModel: HomeViewModel = viewModel()) {
                     label = "新开狼人杀对局",
                     onClick = {
                         showQuickCreateSheet = false
+                        activeGameTab = "WEREWOLF"
                         viewModel.selectTab(HomeTab.WEREWOLF)
                         werewolfLaunchSetupSignal++
+                    }
+                ),
+                UIActionSheetItem(
+                    label = "新开谁是卧底",
+                    onClick = {
+                        showQuickCreateSheet = false
+                        activeGameTab = "UNDERCOVER"
+                        viewModel.selectTab(HomeTab.WEREWOLF)
+                        undercoverLaunchSetupSignal++
                     }
                 ),
             )
         )
     }
 
+    val gamesInSubPage = werewolfInSubPage || undercoverInSubPage
     val isEmbeddedTopTab = state.screen == HomeScreen.List
     val showBottomBar = isEmbeddedTopTab && when (state.tab) {
         HomeTab.AGENTS, HomeTab.ROOMS -> true
-        HomeTab.WEREWOLF -> !werewolfInSubPage
+        HomeTab.WEREWOLF -> !gamesInSubPage
         HomeTab.SETTINGS -> !settingsInSubPage
     }
 
     // 非首页 Tab 时按返回先回到第一个 Tab；子路由内让子路由自己接管返回键
     BackHandler(
         enabled = when {
-            state.screen == HomeScreen.List -> state.tab != HomeTab.AGENTS && !werewolfInSubPage && !settingsInSubPage
+            state.screen == HomeScreen.List -> state.tab != HomeTab.AGENTS && !gamesInSubPage && !settingsInSubPage
             state.screen == HomeScreen.Settings || state.screen == HomeScreen.Werewolf -> false
             else -> true
         }
@@ -184,14 +209,59 @@ fun HomeRoute(viewModel: HomeViewModel = viewModel()) {
                     onPickUserAvatar = pickUserAvatar,
                 )
 
-                HomeTab.WEREWOLF -> WerewolfRoute(
-                    onExit = { viewModel.selectTab(HomeTab.AGENTS) },
-                    embeddedInHome = true,
-                    userAvatarPath = state.userAvatarPath,
-                    onPickUserAvatar = pickUserAvatar,
-                    launchSetupSignal = werewolfLaunchSetupSignal,
-                    onSubPageChange = { inSub -> werewolfInSubPage = inSub },
-                )
+                HomeTab.WEREWOLF -> {
+                    val gamesTabs = remember {
+                        listOf(
+                            UIUnderlineTabItem(key = "WEREWOLF", label = "狼人杀"),
+                            UIUnderlineTabItem(key = "UNDERCOVER", label = "谁是卧底"),
+                        )
+                    }
+                    val activeSubPage = if (activeGameTab == "WEREWOLF") werewolfInSubPage else undercoverInSubPage
+                    UIGradientBackground(modifier = Modifier.fillMaxSize()) {
+                        Column(modifier = Modifier.fillMaxSize()) {
+                            if (!activeSubPage) {
+                                Column(modifier = Modifier.pageInsetsTop()) {
+                                    UIHomeHeaderBar(
+                                        title = "桌游",
+                                        userAvatarPath = state.userAvatarPath,
+                                        onAvatarClick = pickUserAvatar,
+                                    )
+                                    UIUnderlineTabs(
+                                        tabs = gamesTabs,
+                                        selectedKey = activeGameTab,
+                                        onSelect = { activeGameTab = it },
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 16.dp, vertical = 2.dp),
+                                    )
+                                }
+                            }
+                            Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                                if (activeGameTab == "WEREWOLF") {
+                                    WerewolfRoute(
+                                        onExit = { viewModel.selectTab(HomeTab.AGENTS) },
+                                        embeddedInHome = true,
+                                        hideTopBar = true,
+                                        userAvatarPath = state.userAvatarPath,
+                                        onPickUserAvatar = pickUserAvatar,
+                                        launchSetupSignal = werewolfLaunchSetupSignal,
+                                        onSubPageChange = { inSub -> werewolfInSubPage = inSub },
+                                    )
+                                } else {
+                                    UndercoverRoute(
+                                        onExit = { viewModel.selectTab(HomeTab.AGENTS) },
+                                        embeddedInHome = true,
+                                        hideTopBar = true,
+                                        userAvatarPath = state.userAvatarPath,
+                                        onPickUserAvatar = pickUserAvatar,
+                                        launchSetupSignal = undercoverLaunchSetupSignal,
+                                        onSubPageChange = { inSub -> undercoverInSubPage = inSub },
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
 
                 HomeTab.SETTINGS -> SettingsRoute(
                     onExit = { viewModel.selectTab(HomeTab.AGENTS) },
@@ -261,6 +331,7 @@ fun HomeRoute(viewModel: HomeViewModel = viewModel()) {
                 onSelect = { key ->
                     val nextTab = HomeTab.entries.firstOrNull { it.name == key } ?: HomeTab.AGENTS
                     werewolfInSubPage = false
+                    undercoverInSubPage = false
                     settingsInSubPage = false
                     viewModel.selectTab(nextTab)
                 },
@@ -268,7 +339,11 @@ fun HomeRoute(viewModel: HomeViewModel = viewModel()) {
                     when (state.tab) {
                         HomeTab.AGENTS -> viewModel.openCreate()
                         HomeTab.ROOMS -> viewModel.openRoomCreate()
-                        HomeTab.WEREWOLF -> werewolfLaunchSetupSignal++
+                        HomeTab.WEREWOLF -> if (activeGameTab == "WEREWOLF") {
+                            werewolfLaunchSetupSignal++
+                        } else {
+                            undercoverLaunchSetupSignal++
+                        }
                         HomeTab.SETTINGS -> showQuickCreateSheet = true
                     }
                 },
