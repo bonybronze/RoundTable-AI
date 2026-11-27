@@ -91,12 +91,11 @@ fun UIWerewolfTableScreen(
     /** 错误条上「换人」：直接在局中替换卡住的那个 AI 座位。传 null 不显示。 */
     onSwapRetrySeat: ((Int) -> Unit)? = null,
     /**
-     * 自爆。传 null 就不画那个按钮。
-     *
-     * 能不能点由 [UIWerewolfLive.canExplode] 决定（白天发言环节 + 活着 + 是狼），
-     * 这里再弹一次确认：它是唯一不可撤销的操作。
+     * 自爆（普通狼传 null；白狼王传被带走目标座位或 null 表示纯自爆）。
      */
-    onExplode: (() -> Unit)? = null,
+    onExplode: ((Int?) -> Unit)? = null,
+    /** 骑士在白天讨论期间发起决斗（传入目标座位号）。 */
+    onKnightDuel: ((Int) -> Unit)? = null,
     /** 长按思考气泡：本局隐藏这个座位的思考气泡。不传就不响应长按。 */
     onHideThinkingBubble: ((seat: Int) -> Unit)? = null,
     /** 催一下：向全体正在思考的 AI 广播收尾指令。传 null 不显示入口。 */
@@ -172,9 +171,12 @@ fun UIWerewolfTableScreen(
     // 顶栏「台账」一键速查弹窗
     var showLedger by remember { mutableStateOf(false) }
 
-    // 自爆确认。不可撤销，点一下不直接执行。
+    // 自爆与骑士决斗确认。不可撤销，点一下不直接执行。
     val explodeAction = onExplode?.takeIf { live.canExplode }
+    val duelAction = onKnightDuel?.takeIf { live.canKnightDuel }
     var confirmExplode by remember { mutableStateOf(false) }
+    var pickWhiteWolfTarget by remember { mutableStateOf(false) }
+    var pickKnightTarget by remember { mutableStateOf(false) }
 
     Box(modifier = Modifier.fillMaxSize()) {
         // 背景铺满整屏（含状态栏后面），内容再按安全区往里缩
@@ -221,8 +223,8 @@ fun UIWerewolfTableScreen(
                 // 观战也允许调时限：等多久是所有人的事，和看不看思考无关。
                 // 但演出和已结束的局不给：改一个不会再跑的档位只会让人以为能重打
                 onOpenSettings = onOpenSettings?.takeIf { replay == null && !live.finished },
-                // 自爆：只在能爆的白天发言环节出现，演出和观战一律没有
                 onExplode = explodeAction?.let { { confirmExplode = true } },
+                onDuel = duelAction?.let { { pickKnightTarget = true } },
                 onToggleSpeak = onToggleSpeak,
                 onBack = onExit
             )
@@ -257,6 +259,12 @@ fun UIWerewolfTableScreen(
                 night = night,
                 textColor = textColor,
                 dimColor = dimColor
+            )
+            PrivateNoteBar(
+                live = live,
+                night = night,
+                textColor = textColor,
+                dimColor = dimColor,
             )
 
             // 开着思考就是作弊：这一条必须一直挂在桌上，不能只在点开那一下闪一句。
@@ -473,24 +481,90 @@ fun UIWerewolfTableScreen(
         // 自爆确认画在过场之上：万一正好在天黑转场那 1.4 秒里点了，也不能被盖掉
         if (confirmExplode) {
             UIIosDialog(
-                title = "现在就自爆？",
-                // 先写收益再写代价：点这个按钮的人多半是「今天顶不住了」，
-                // 让他看清这一下到底换到了什么，别把自爆当成认输。
-                subtitle = "收益：今天立刻结束，没有人被投出去，队友保住了。\n" +
-                    "代价：你当场出局，这一局少一个狼、夜里少一票。\n" +
-                    "今晚的商议和定刀你还能开口，明天起不再说话——这一下不能撤销。",
+                title = if (live.canWhiteWolfTake) "白狼王自爆" else "现在就自爆？",
+                subtitle = if (live.canWhiteWolfTake) {
+                    "你可在自爆时选择带走一名在场玩家（竞选期爆带人将直接吞掉警徽并入夜），或仅自爆不带人。"
+                } else {
+                    "收益：今天立刻结束，没有人被投出去，队友保住了。\n" +
+                        "代价：你当场出局，这一局少一个狼、夜里少一票。\n" +
+                        "今晚的商议和定刀你还能开口，明天起不再说话——这一下不能撤销。"
+                },
                 onDismiss = { confirmExplode = false },
                 actions = {
-                    UIDialogButtons(
-                        confirmText = "自爆",
-                        confirmColor = UIFriendBarRed,
-                        onConfirm = {
-                            confirmExplode = false
-                            explodeAction?.invoke()
-                        },
-                        onCancel = { confirmExplode = false },
-                    )
+                    if (live.canWhiteWolfTake) {
+                        UIDialogButtons(
+                            confirmText = "自爆带人",
+                            confirmColor = UIFriendBarRed,
+                            onConfirm = {
+                                confirmExplode = false
+                                pickWhiteWolfTarget = true
+                            },
+                            onCancel = {
+                                confirmExplode = false
+                                explodeAction?.invoke(null)
+                            },
+                            cancelText = "仅自爆",
+                        )
+                    } else {
+                        UIDialogButtons(
+                            confirmText = "自爆",
+                            confirmColor = UIFriendBarRed,
+                            onConfirm = {
+                                confirmExplode = false
+                                explodeAction?.invoke(null)
+                            },
+                            onCancel = { confirmExplode = false },
+                        )
+                    }
                 },
+            )
+        }
+
+        if (pickWhiteWolfTarget) {
+            val pickable = live.seats
+                .filter { (it.alive || it.sheriffCandidate) && !it.isSelf }
+                .map { it.seat }
+                .toSet()
+            TargetPickDialog(
+                title = "白狼王自爆带走谁",
+                hint = "选定后你与目标一同出局，立刻进入黑夜（被带者无遗言且不能开枪）",
+                seats = live.seats,
+                pickable = pickable,
+                textColor = textColor,
+                dimColor = dimColor,
+                night = night,
+                manualMarks = manualMarks,
+                onPick = { target ->
+                    pickWhiteWolfTarget = false
+                    explodeAction?.invoke(target)
+                },
+                abstainLabel = null,
+                onAbstain = null,
+                onDismiss = { pickWhiteWolfTarget = false },
+            )
+        }
+
+        if (pickKnightTarget) {
+            val pickable = live.seats
+                .filter { it.alive && !it.isSelf }
+                .map { it.seat }
+                .toSet()
+            TargetPickDialog(
+                title = "骑士翻牌决斗",
+                hint = "命中狼人则对方出局并直接入夜；命中好人则你以死谢罪，白天继续",
+                seats = live.seats,
+                pickable = pickable,
+                textColor = textColor,
+                dimColor = dimColor,
+                night = night,
+                manualMarks = manualMarks,
+                onPick = { target ->
+                    pickKnightTarget = false
+                    duelAction?.invoke(target)
+                },
+                abstainLabel = null,
+                onAbstain = null,
+                onDismiss = { pickKnightTarget = false },
             )
         }
     }

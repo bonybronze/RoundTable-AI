@@ -728,9 +728,8 @@ fun WerewolfRoute(
                     onRetry = viewModel::retryFailedStep,
                     onGiveUpStep = viewModel::giveUpFailedStep,
                     onSwapRetrySeat = { seat -> swappingSeat = seat },
-                    // 自爆：能不能点由 live.canExplode 决定（牌桌内部再 gate 一次），
-                    // 这里只负责把动作交下去
-                    onExplode = viewModel::explodeNow,
+                    onExplode = { target -> viewModel.explodeNow(target) },
+                    onKnightDuel = { target -> viewModel.knightDuelNow(target) },
                     dayDraft = dayDraft,
                     nightDraft = nightDraft,
                     onDayDraftChange = { viewModel.updateDraft(night = false, text = it) },

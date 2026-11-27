@@ -62,6 +62,8 @@ data class ExplodeChoice(
     val explode: Boolean = false,
     /** 爆了能换到什么。一句话；explode=false 时留空。 */
     val gain: String = "",
+    /** 仅白狼王自爆时有效：顺带带走的存活座位号（null 表示纯自爆不带人）。 */
+    val takeTarget: Int? = null,
     val reason: String = "",
 )
 
@@ -206,6 +208,46 @@ object WerewolfDecisions {
             instruction = "输出 {\"target\": 座位号或 null, \"reason\": \"一句话理由\", \"note\": \"可选心证笔记\"}。" +
                 "target 是你要守护的人，只能从 ${list(valid)} 中选（可以选你自己）；不想守任何人就填 null。" +
                 (game.lastGuardedSeat?.let { "你昨夜守的是 $it 号，不能连续两夜守同一个人。" } ?: "") +
+                INNER_REASON_HINT + BELIEF_NOTE_HINT,
+            serializer = VoteChoice.serializer(),
+            validate = { it.target == null || it.target in valid },
+        )
+    }
+
+    /** 摄梦人入梦。候选不包含自己；连续两夜梦同一人将致死。 */
+    fun dreamWeaverDream(game: WerewolfGame, seat: Int): StructuredSpec<VoteChoice> {
+        val valid = game.dreamTargets
+        return StructuredSpec(
+            instruction = "输出 {\"target\": 座位号或 null, \"reason\": \"一句话理由\", \"note\": \"可选心证笔记\"}。" +
+                "target 是你今晚梦游的人，只能从 ${list(valid)} 中选（不能选你自己）；今夜不梦填 null。" +
+                "注意：当晚被梦游者免疫狼刀与毒药，但若你连续两夜梦游同一人，该玩家会直接梦死；若你出局，当晚梦游者也会随同出局。" +
+                (game.lastDreamedSeat?.let { "你昨夜梦游的是 $it 号（今晚再选 $it 号将直接梦死他）。" } ?: "") +
+                INNER_REASON_HINT + BELIEF_NOTE_HINT,
+            serializer = VoteChoice.serializer(),
+            validate = { it.target == null || it.target in valid },
+        )
+    }
+
+    /** 石像鬼独狼查验具体底牌。候选为除自己外的存活玩家。 */
+    fun gargoyleInspect(game: WerewolfGame, seat: Int): StructuredSpec<SeatChoice> {
+        val candidates = game.aliveSeats.filter { it != seat }
+        return StructuredSpec(
+            instruction = "输出 {\"target\": 座位号, \"reason\": \"一句话理由\", \"note\": \"可选心证笔记\"}。" +
+                "target 是你今晚要探查具体底牌的人，只能从 ${list(candidates)} 中选，不能选自己。" +
+                INNER_REASON_HINT + BELIEF_NOTE_HINT,
+            serializer = SeatChoice.serializer(),
+            validate = { it.target in candidates },
+        )
+    }
+
+    /** 狼美人魅惑。不能自魅、不能连续两夜魅惑同一人。 */
+    fun beautyCharm(game: WerewolfGame, seat: Int): StructuredSpec<VoteChoice> {
+        val valid = game.charmTargets
+        return StructuredSpec(
+            instruction = "输出 {\"target\": 座位号或 null, \"reason\": \"一句话理由\", \"note\": \"可选心证笔记\"}。" +
+                "target 是你今晚要魅惑的人，只能从 ${list(valid)} 中选（不能自魅，也不能连夜魅同一人）；不想魅惑填 null。" +
+                "提示：除被女巫毒死或主动自爆外，你出局时被魅惑者将一同殉情；尽量挑存活关键好人并避开今晚狼刀已被刀且可能直接倒牌的人。" +
+                (game.lastCharmedSeat?.let { "你昨夜魅惑的是 $it 号，今晚不能再选他。" } ?: "") +
                 INNER_REASON_HINT + BELIEF_NOTE_HINT,
             serializer = VoteChoice.serializer(),
             validate = { it.target == null || it.target in valid },
@@ -401,15 +443,26 @@ object WerewolfDecisions {
      * **先要收益，再要结论**：字段顺序本身就是提示——`gain` 写在 `explode` 前面，
      * 模型得先把「换到什么」想出来，才轮到决定值不值。
      */
-    fun explodeWatch(): StructuredSpec<ExplodeChoice> = StructuredSpec(
-        instruction = "输出 {\"gain\": \"爆了能换到什么，一句话\", \"explode\": true 或 false, " +
-            "\"reason\": \"一句话理由\"}。" +
-            "gain 先算账：爆掉这一天能保住谁、断掉什么信息；换不到东西就写「换不到什么」。" +
-            "代价固定是一条命（这一局少一个狼，夜里少一票）——只有收益明显大于代价才填 explode=true。" +
-            "没有明确把握时填 false，gain 和 reason 照实写。" +
-            "gain 和 reason 都是你心里的判断（没人听见，也不会朗读）。",
+    fun explodeWatch(
+        isWhiteWolfKing: Boolean = false,
+        takeTargets: List<Int> = emptyList(),
+    ): StructuredSpec<ExplodeChoice> = StructuredSpec(
+        instruction = if (isWhiteWolfKing) {
+            "输出 {\"gain\": \"爆了能换到什么，一句话\", \"explode\": true 或 false, \"takeTarget\": 座位号或 null, \"reason\": \"一句话理由\"}。" +
+                "gain 先算账：你是白狼王，explode=true 时可填 takeTarget 从 ${list(takeTargets)} 选一人同归于尽（不带人填 null；竞选期爆带人直接作废警徽且被带者不能开枪）。" +
+                "没有明确收益时填 explode=false 且 takeTarget=null。"
+        } else {
+            "输出 {\"gain\": \"爆了能换到什么，一句话\", \"explode\": true 或 false, " +
+                "\"reason\": \"一句话理由\"}。" +
+                "gain 先算账：爆掉这一天能保住谁、断掉什么信息；换不到东西就写「换不到什么」。" +
+                "代价固定是一条命（这一局少一个狼，夜里少一票）——只有收益明显大于代价才填 explode=true。" +
+                "没有明确把握时填 false，gain 和 reason 照实写。" +
+                "gain 和 reason 都是你心里的判断（没人听见，也不会朗读）。"
+        },
         serializer = ExplodeChoice.serializer(),
-        validate = { true },
+        validate = { choice ->
+            !isWhiteWolfKing || choice.takeTarget == null || choice.takeTarget in takeTargets
+        },
     )
 
     // ---------------------------------------------------------------------
@@ -447,6 +500,30 @@ object WerewolfDecisions {
     fun fallbackGuard(game: WerewolfGame, random: Random): VoteChoice {
         val target = pick(game.guardTargets, random)
         return VoteChoice(target, "先守住场上最像会被刀的人。")
+    }
+
+    /** 摄梦人兜底：尽量避开昨夜梦过的人（以免误触发连梦致死）。 */
+    fun fallbackDream(game: WerewolfGame, random: Random): VoteChoice {
+        val safe = game.dreamTargets.filter { it != game.lastDreamedSeat }
+        val target = pick(safe, random)
+        return VoteChoice(target, if (target == null) "这一夜先不梦，保留变化空间。" else "梦住局面上最可能吃刀的好人。")
+    }
+
+    /** 石像鬼兜底：优先验没查过的人。 */
+    fun fallbackGargoyleInspect(game: WerewolfGame, seat: Int, random: Random): SeatChoice {
+        val checked = game.gargoyleChecks.map { it.targetSeat }.toSet()
+        val unchecked = game.aliveSeats.filter { it != seat && it !in checked }
+        val candidates = unchecked.ifEmpty { game.aliveSeats.filter { it != seat } }
+        return SeatChoice(pick(candidates, random) ?: seat, "先查一张外置位确认他的底牌。")
+    }
+
+    /** 狼美人兜底：优先魅惑非狼玩家，并避开今晚狼队刀口。 */
+    fun fallbackCharm(game: WerewolfGame, random: Random): VoteChoice {
+        val prefer = game.charmTargets.filter { !game.isWerewolf(it) && it != game.tonightVictim }
+            .ifEmpty { game.charmTargets.filter { !game.isWerewolf(it) } }
+            .ifEmpty { game.charmTargets }
+        val target = pick(prefer, random)
+        return VoteChoice(target, if (target == null) "今晚没有合适的魅惑目标。" else "连一个可能坐实的好人位置。")
     }
 
     /**

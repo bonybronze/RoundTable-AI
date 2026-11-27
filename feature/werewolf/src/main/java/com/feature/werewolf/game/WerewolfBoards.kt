@@ -25,6 +25,11 @@ object WerewolfBoards {
     const val KING_12 = "king12"
     const val FOOL_12 = "fool12"
     const val BEAR_12 = "bear12"
+    const val KNIGHT_10 = "knight10"
+    const val KNIGHT_GUARD_12 = "knight_guard12"
+    const val WHITE_KING_KNIGHT_12 = "white_king_knight12"
+    const val GARGOYLE_GRAVE_12 = "gargoyle_grave12"
+    const val DREAM_CHARM_12 = "dream_charm12"
 
     /** 一张板子：稳定标识 + 名字 + 规则配置。 */
     data class Board(
@@ -48,10 +53,15 @@ object WerewolfBoards {
         Board(STANDARD_9, "9 人标准局", WerewolfConfig(composition = WerewolfConfig.Standard9)),
         Board(GUARD_10, "10 人守卫局", WerewolfConfig(composition = WerewolfConfig.Guard10)),
         Board(KING_10, "10 人狼王局", WerewolfConfig(composition = WerewolfConfig.King10)),
+        Board(KNIGHT_10, "10 人骑士局", WerewolfConfig(composition = WerewolfConfig.Knight10)),
         Board(GUARD_12, "12 人守卫局", sheriffBoard(WerewolfConfig.Guard12)),
         Board(KING_12, "12 人狼王守卫局", sheriffBoard(WerewolfConfig.King12)),
         Board(FOOL_12, "12 人白痴局", sheriffBoard(WerewolfConfig.Fool12)),
         Board(BEAR_12, "12 人熊局", sheriffBoard(WerewolfConfig.Bear12)),
+        Board(KNIGHT_GUARD_12, "12 人守卫骑士局", sheriffBoard(WerewolfConfig.KnightGuard12)),
+        Board(WHITE_KING_KNIGHT_12, "12 人白狼王骑士局", sheriffBoard(WerewolfConfig.WhiteKingKnight12)),
+        Board(GARGOYLE_GRAVE_12, "12 人石像鬼守墓局", sheriffBoard(WerewolfConfig.GargoyleGrave12)),
+        Board(DREAM_CHARM_12, "12 人摄梦狼美局", sheriffBoard(WerewolfConfig.DreamCharm12)),
     )
 
     /** 按 key 取配置。认不出来就回落到标准 8 人局。 */

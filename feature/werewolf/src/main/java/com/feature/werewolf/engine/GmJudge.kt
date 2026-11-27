@@ -66,7 +66,7 @@ internal object GmJudge {
 
     private const val GM_TIMEOUT_MS = 8_000L
     private const val MAX_SPEECH_CHARS = 1_200
-    private val ALLOWED_ROLES = setOf("预言家", "女巫", "猎人", "白痴", "守卫", "熊")
+    private val ALLOWED_ROLES = setOf("预言家", "女巫", "猎人", "白痴", "守卫", "熊", "骑士", "守墓人", "摄梦人")
 
     @Serializable
     internal data class GmExtractDto(

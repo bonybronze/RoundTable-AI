@@ -160,86 +160,86 @@ class WerewolfDirector(
     }
 
     /**
-     * 夜间汇聚节点：守卫 / 狼人 / 预言家三路并发，都完成后交给女巫 / 天亮结算。
-     *
-     * R2 已把结算收敛到 DAWN_SETTLE，夜间行动只写状态——所以三路可以各拿一份
-     * 基于同一快照的 game 副本独立跑，完成后由这里显式合并字段与消息。
-     * 续档时 transcript 里已有某路当夜发言就跳过它，没完成的才重跑。
+     * 夜间波次 1 汇聚节点：守卫 / 摄梦人 / 狼人 / 预言家 / 石像鬼五路完全信息隔离、并发执行；
+     * 若守墓人昨晚已有放逐验尸结果，入夜即落私密记录（零模型延迟）。
+     * 波次 1 全部完成后推进至波次 2（狼美人魅惑 + 女巫用药并发）或天亮结算。
      */
     internal suspend fun nightPending(table: WerewolfTable): WerewolfTable {
-        val base = table.game
-        val guardDone = nightActorDone(table, Phase.NIGHT_GUARD)
-        val seerDone = nightActorDone(table, Phase.NIGHT_SEER) ||
+        val ensuredTable = ensureGravekeeperNightRecord(table)
+        if (ensuredTable !== table) onTranscript(ensuredTable)
+        val base = ensuredTable.game
+        val guardDone = nightActorDone(ensuredTable, Phase.NIGHT_GUARD)
+        val dreamDone = nightActorDone(ensuredTable, Phase.NIGHT_DREAM)
+        val seerDone = nightActorDone(ensuredTable, Phase.NIGHT_SEER) ||
             base.seerChecks.any { it.day == base.day }
-        // 狼人「完成」不能只看有没有商议发言：商议说一半、或平票定刀中落档时，
-        // 商议消息已经出现但刀口还没定，续档若跳过狼人就会按空刀结算。
-        // 狼人路跑完必然把 phase 推过 NIGHT_WOLF（有预言家→NIGHT_SEER，没有→DAWN_SETTLE）；
-        // 平票加商时 phase 会退回 NIGHT_WOLF_CHAT，仍判未完成，正好重跑。
-        // 所以「phase 已越过狼人阶段」是唯一可靠的完成判据。
+        val gargoyleNeeded = base.alivePlayers.any { it.role == WerewolfRole.GARGOYLE } && !base.gargoyleJoinedPack()
+        val gargoyleDone = nightActorDone(ensuredTable, Phase.NIGHT_GARGOYLE) ||
+            base.gargoyleChecks.any { it.day == base.day }
         val wolvesDone = when (base.phase) {
-            Phase.NIGHT_SEER, Phase.NIGHT_WITCH, Phase.DAWN_SETTLE -> true
+            Phase.NIGHT_SEER,
+            Phase.NIGHT_GARGOYLE,
+            Phase.NIGHT_CHARM,
+            Phase.NIGHT_WITCH,
+            Phase.NIGHT_POST_WOLF,
+            Phase.DAWN_SETTLE -> true
             else -> false
         }
         fun alive(role: WerewolfRole) = base.alivePlayers.any { it.role == role }
 
-        // 三路并发增量合并：任意一路有进展（预言家查完、守卫守完、狼人说完一句或定完刀）
-        // 立刻合并到同一份快照推给 onTranscript。
-        // 否则：1) 人类预言家查完在狼聊期间退出再进，查验结果会彻底丢失并重新弹窗查验；
-        //      2) 狼人 talkRound 直接推自己的孤立副本，会把已完成的那两路覆盖抹掉。
         val mergeLock = Mutex()
         var guardTable: WerewolfTable? = null
+        var dreamTable: WerewolfTable? = null
         var wolfTable: WerewolfTable? = null
         var seerTable: WerewolfTable? = null
+        var gargoyleTable: WerewolfTable? = null
         var wolvesFinished = wolvesDone
 
         fun buildMerged(final: Boolean): WerewolfTable {
-            var merged = table
+            var merged = ensuredTable
             val guardGame = guardTable?.game
+            val dreamGame = dreamTable?.game
             val wolfGame = wolfTable?.game
             val seerGame = seerTable?.game
-            // 并发三路各自可能更新自己座位的私密狼坑本，按「相对 base 变动过的键」合并，互不覆盖。
+            val gargoyleGame = gargoyleTable?.game
             val mergedNotes = LinkedHashMap(base.beliefNotes)
-            listOfNotNull(guardGame, wolfGame, seerGame).forEach { part ->
+            listOfNotNull(guardGame, dreamGame, wolfGame, seerGame, gargoyleGame).forEach { part ->
                 part.beliefNotes.forEach { (seat, note) ->
                     if (base.beliefNotes[seat] != note) mergedNotes[seat] = note
                 }
             }
+            val charmAlive = alive(WerewolfRole.BEAUTY_WOLF)
+            val witchAlive = alive(WerewolfRole.WITCH)
             val nextPhase = when {
-                final -> if (base.alivePlayers.any { it.role == WerewolfRole.WITCH }) {
-                    Phase.NIGHT_WITCH
-                } else {
-                    Phase.DAWN_SETTLE
+                final -> when {
+                    charmAlive && witchAlive -> Phase.NIGHT_POST_WOLF
+                    charmAlive -> Phase.NIGHT_CHARM
+                    witchAlive -> Phase.NIGHT_WITCH
+                    else -> Phase.DAWN_SETTLE
                 }
-                // 狼人路已定刀完成但守卫/预言家还在想：把中间快照的 phase 推进到 NIGHT_SEER
-                // （仍路由到 nightPending），续档时 wolvesDone 为 true，不重跑狼队。
                 wolvesFinished -> Phase.NIGHT_SEER
                 else -> wolfGame?.phase ?: base.phase
             }
             val finalGame = base.copy(
                 phase = nextPhase,
-                // 守卫写入
-                tonightGuardedSeat = if (guardGame != null) guardGame.tonightGuardedSeat else base.tonightGuardedSeat,
+                tonightGuardedSeat = guardGame?.tonightGuardedSeat ?: base.tonightGuardedSeat,
                 lastGuardedSeat = base.lastGuardedSeat,
-                // 狼人写入
-                wolfVotes = if (wolfGame != null) wolfGame.wolfVotes else base.wolfVotes,
-                wolfVoteRound = if (wolfGame != null) wolfGame.wolfVoteRound else base.wolfVoteRound,
-                tonightVictim = if (wolfGame != null) wolfGame.tonightVictim else base.tonightVictim,
-                ghostWolves = if (wolfGame != null) wolfGame.ghostWolves else base.ghostWolves,
-                nightHead = if (wolfGame != null) wolfGame.nightHead else base.nightHead,
-                wolfPlan = if (wolfGame != null) wolfGame.wolfPlan else base.wolfPlan,
-                wolfStyleSeed = if (wolfGame != null) wolfGame.wolfStyleSeed else base.wolfStyleSeed,
-                // 预言家写入
-                seerChecks = if (seerGame != null) seerGame.seerChecks else base.seerChecks,
+                tonightDreamedSeat = dreamGame?.tonightDreamedSeat ?: base.tonightDreamedSeat,
+                lastDreamedSeat = base.lastDreamedSeat,
+                wolfVotes = wolfGame?.wolfVotes ?: base.wolfVotes,
+                wolfVoteRound = wolfGame?.wolfVoteRound ?: base.wolfVoteRound,
+                tonightVictim = wolfGame?.tonightVictim ?: base.tonightVictim,
+                ghostWolves = wolfGame?.ghostWolves ?: base.ghostWolves,
+                nightHead = wolfGame?.nightHead ?: base.nightHead,
+                wolfPlan = wolfGame?.wolfPlan ?: base.wolfPlan,
+                wolfStyleSeed = wolfGame?.wolfStyleSeed ?: base.wolfStyleSeed,
+                seerChecks = seerGame?.seerChecks ?: base.seerChecks,
+                gargoyleChecks = gargoyleGame?.gargoyleChecks ?: base.gargoyleChecks,
                 beliefNotes = mergedNotes,
-                // 发言进度：狼人路 talkRound 的 markSpoken 要保留——续档靠它跳过已发言的狼。
-                // 守卫 / 预言家是单次决策不走 markSpoken，所以取狼人路的值即可。
-                spokenPhaseKey = if (wolfGame != null) wolfGame.spokenPhaseKey else base.spokenPhaseKey,
-                spokenSeats = if (wolfGame != null) wolfGame.spokenSeats else base.spokenSeats,
+                spokenPhaseKey = wolfGame?.spokenPhaseKey ?: base.spokenPhaseKey,
+                spokenSeats = wolfGame?.spokenSeats ?: base.spokenSeats,
             )
-            // 消息按固定顺序 append（并发完成顺序不定，但落库顺序固定）
-            for (part in listOfNotNull(guardTable, wolfTable, seerTable)) {
-                // 只取这一路新产生的消息（相对 base 的 transcript）
-                part.transcript.drop(table.transcript.size).forEach { merged = merged.append(it) }
+            for (part in listOfNotNull(guardTable, dreamTable, wolfTable, seerTable, gargoyleTable)) {
+                part.transcript.drop(ensuredTable.transcript.size).forEach { merged = merged.append(it) }
             }
             return merged.copy(game = finalGame)
         }
@@ -257,7 +257,7 @@ class WerewolfDirector(
         coroutineScope {
             val g = if (alive(WerewolfRole.GUARD) && !guardDone) {
                 async {
-                    val gt = nightGuard(table.copy(game = base.copy(phase = Phase.NIGHT_GUARD)))
+                    val gt = nightGuard(ensuredTable.copy(game = base.copy(phase = Phase.NIGHT_GUARD)))
                     withContext(NonCancellable) {
                         mergeLock.withLock {
                             guardTable = gt
@@ -267,13 +267,25 @@ class WerewolfDirector(
                     gt
                 }
             } else null
+            val d = if (alive(WerewolfRole.DREAM_WEAVER) && !dreamDone) {
+                async {
+                    val dt = nightDream(ensuredTable.copy(game = base.copy(phase = Phase.NIGHT_DREAM)))
+                    withContext(NonCancellable) {
+                        mergeLock.withLock {
+                            dreamTable = dt
+                            onTranscript(buildMerged(final = false))
+                        }
+                    }
+                    dt
+                }
+            } else null
             val w = if (!wolvesDone) {
                 async {
                     var wt = if (base.phase == Phase.NIGHT_WOLF) {
-                        table.copy(game = base.copy(phase = Phase.NIGHT_WOLF))
+                        ensuredTable.copy(game = base.copy(phase = Phase.NIGHT_WOLF))
                     } else {
                         nightWolfChat(
-                            table.copy(game = base.copy(phase = Phase.NIGHT_WOLF_CHAT)),
+                            ensuredTable.copy(game = base.copy(phase = Phase.NIGHT_WOLF_CHAT)),
                             onUpdate = publishWolf,
                         )
                     }
@@ -284,7 +296,7 @@ class WerewolfDirector(
             } else null
             val s = if (alive(WerewolfRole.SEER) && !seerDone) {
                 async {
-                    val st = nightSeer(table.copy(game = base.copy(phase = Phase.NIGHT_SEER)))
+                    val st = nightSeer(ensuredTable.copy(game = base.copy(phase = Phase.NIGHT_SEER)))
                     withContext(NonCancellable) {
                         mergeLock.withLock {
                             seerTable = st
@@ -294,9 +306,120 @@ class WerewolfDirector(
                     st
                 }
             } else null
+            val gg = if (gargoyleNeeded && !gargoyleDone) {
+                async {
+                    val ggt = nightGargoyle(ensuredTable.copy(game = base.copy(phase = Phase.NIGHT_GARGOYLE)))
+                    withContext(NonCancellable) {
+                        mergeLock.withLock {
+                            gargoyleTable = ggt
+                            onTranscript(buildMerged(final = false))
+                        }
+                    }
+                    ggt
+                }
+            } else null
             g?.await()
+            d?.await()
             w?.await()
             s?.await()
+            gg?.await()
+        }
+
+        return buildMerged(final = true)
+    }
+
+    /** 守墓人第 2 夜起自动记录前一天放逐结果（纯本地事实写入，无需请求模型）。 */
+    private fun ensureGravekeeperNightRecord(table: WerewolfTable): WerewolfTable {
+        val game = table.game
+        val gk = game.alivePlayers.firstOrNull { it.role == WerewolfRole.GRAVEKEEPER } ?: return table
+        val check = game.gravekeeperChecks.lastOrNull { it.day == game.day } ?: return table
+        val alreadyRecorded = table.transcript.any {
+            it.day == game.day && it.seat == gk.seat && it.kind == MessageKind.NIGHT_ACT &&
+                it.text.startsWith("守墓验尸")
+        }
+        if (alreadyRecorded) return table
+        val camp = if (check.isWerewolf) "狼人" else "好人"
+        return table.append(
+            WerewolfMessage(
+                day = game.day,
+                phase = Phase.NIGHT_PENDING,
+                seat = gk.seat,
+                kind = MessageKind.NIGHT_ACT,
+                text = "守墓验尸：第 ${check.day - 1} 天被放逐的 ${check.exiledSeat} 号是$camp。",
+                audience = setOf(gk.seat),
+            )
+        )
+    }
+
+    /**
+     * 夜间波次 2 汇聚节点：狼人定刀完成后，狼美人魅惑与女巫用药互不依赖且信息隔离，并发执行，
+     * 全部完成后推进至 [Phase.DAWN_SETTLE] 天亮结算。
+     */
+    internal suspend fun nightPostWolf(table: WerewolfTable): WerewolfTable {
+        val base = table.game
+        fun alive(role: WerewolfRole) = base.alivePlayers.any { it.role == role }
+        val charmNeeded = alive(WerewolfRole.BEAUTY_WOLF)
+        val witchNeeded = alive(WerewolfRole.WITCH)
+        val charmDone = !charmNeeded || nightActorDone(table, Phase.NIGHT_CHARM)
+        val witchDone = !witchNeeded || nightActorDone(table, Phase.NIGHT_WITCH)
+
+        if (charmDone && witchDone) {
+            return table.copy(game = base.copy(phase = Phase.DAWN_SETTLE))
+        }
+
+        val mergeLock = Mutex()
+        var charmTable: WerewolfTable? = null
+        var witchTable: WerewolfTable? = null
+
+        fun buildMerged(final: Boolean): WerewolfTable {
+            var merged = table
+            val cg = charmTable?.game
+            val wg = witchTable?.game
+            val mergedNotes = LinkedHashMap(base.beliefNotes)
+            listOfNotNull(cg, wg).forEach { part ->
+                part.beliefNotes.forEach { (seat, note) ->
+                    if (base.beliefNotes[seat] != note) mergedNotes[seat] = note
+                }
+            }
+            val finalGame = base.copy(
+                phase = if (final) Phase.DAWN_SETTLE else Phase.NIGHT_POST_WOLF,
+                tonightCharmedSeat = cg?.tonightCharmedSeat ?: base.tonightCharmedSeat,
+                witch = wg?.witch ?: base.witch,
+                beliefNotes = mergedNotes,
+            )
+            for (part in listOfNotNull(charmTable, witchTable)) {
+                part.transcript.drop(table.transcript.size).forEach { merged = merged.append(it) }
+            }
+            return merged.copy(game = finalGame)
+        }
+
+        coroutineScope {
+            val c = if (!charmDone) {
+                async {
+                    val ct = nightCharm(table.copy(game = base.copy(phase = Phase.NIGHT_CHARM)))
+                    withContext(NonCancellable) {
+                        mergeLock.withLock {
+                            charmTable = ct
+                            onTranscript(buildMerged(final = false))
+                        }
+                    }
+                    ct
+                }
+            } else null
+            val wi = if (!witchDone) {
+                async {
+                    val wt = nightWitch(table.copy(game = base.copy(phase = Phase.NIGHT_WITCH)))
+                    withContext(NonCancellable) {
+                        mergeLock.withLock {
+                            witchTable = wt
+                            onTranscript(buildMerged(final = false))
+                        }
+                    }
+                    wt
+                }
+            } else null
+            c?.await()
+            wi?.await()
         }
 
         return buildMerged(final = true)
@@ -333,6 +456,91 @@ class WerewolfDirector(
                     reasoning = combineReasoningWithNote(outcome.reasoning, outcome.value.note),
                     usage = outcome.usage,
                     audience = setOf(guard.seat),
+                )
+            )
+            .let { it.copy(game = next).syncPublicEvents(game) }
+    }
+
+    /** 摄梦人入梦：与守卫、狼队、预言家并发运行（完全盲选，不知刀口）。 */
+    suspend fun nightDream(table: WerewolfTable): WerewolfTable {
+        val game = table.game
+        if (game.phase != Phase.NIGHT_DREAM) return table
+        val weaver = game.alivePlayers.firstOrNull { it.role == WerewolfRole.DREAM_WEAVER } ?: return table
+
+        onProgress(WerewolfProgress(game.day, Phase.NIGHT_DREAM, 1, 1, seat = weaver.seat))
+        val outcome = askDream(table, weaver.seat)
+        val target = outcome.value.target
+        val next = game.dreamWeaverDream(target).withBeliefNote(weaver.seat, outcome.value.note)
+        return table
+            .append(
+                WerewolfMessage(
+                    day = game.day,
+                    phase = Phase.NIGHT_DREAM,
+                    seat = weaver.seat,
+                    kind = MessageKind.NIGHT_ACT,
+                    text = if (target == null) "今晚我先不入梦。" + outcome.value.reason
+                    else "今晚我梦游 $target 号。" + outcome.value.reason,
+                    reasoning = combineReasoningWithNote(outcome.reasoning, outcome.value.note),
+                    usage = outcome.usage,
+                    audience = setOf(weaver.seat),
+                )
+            )
+            .let { it.copy(game = next).syncPublicEvents(game) }
+    }
+
+    /** 石像鬼独狼查验（未接刀前与狼队互不可见，在波次 1 与狼队/神职并发）。 */
+    suspend fun nightGargoyle(table: WerewolfTable): WerewolfTable {
+        val game = table.game
+        if (game.phase != Phase.NIGHT_GARGOYLE) return table
+        val gargoyle = game.alivePlayers.firstOrNull { it.role == WerewolfRole.GARGOYLE } ?: return table
+        if (game.gargoyleJoinedPack()) return table
+
+        onProgress(WerewolfProgress(game.day, Phase.NIGHT_GARGOYLE, 1, 1, seat = gargoyle.seat))
+        val outcome = askGargoyle(table, gargoyle.seat)
+        val next = game.gargoyleInspect(outcome.value.target).withBeliefNote(gargoyle.seat, outcome.value.note)
+        val check = next.gargoyleChecks.last()
+        return table
+            .append(
+                WerewolfMessage(
+                    day = game.day,
+                    phase = Phase.NIGHT_GARGOYLE,
+                    seat = gargoyle.seat,
+                    kind = MessageKind.NIGHT_ACT,
+                    text = "石像鬼查验 ${check.targetSeat} 号：${check.role.displayName}。" + outcome.value.reason,
+                    reasoning = combineReasoningWithNote(outcome.reasoning, outcome.value.note),
+                    usage = outcome.usage,
+                    audience = setOf(gargoyle.seat),
+                )
+            )
+            .let { it.copy(game = next).syncPublicEvents(game) }
+    }
+
+    /** 狼美人魅惑（波次 2，知晓今晚狼刀结果，与女巫并发且互相隔离）。 */
+    suspend fun nightCharm(table: WerewolfTable): WerewolfTable {
+        val game = table.game
+        if (game.phase != Phase.NIGHT_CHARM) return table
+        val bw = game.alivePlayers.firstOrNull { it.role == WerewolfRole.BEAUTY_WOLF } ?: return table
+        if (game.charmTargets.isEmpty()) {
+            val next = game.beautyCharm(null)
+            return table.copy(game = next).syncPublicEvents(game)
+        }
+
+        onProgress(WerewolfProgress(game.day, Phase.NIGHT_CHARM, 1, 1, seat = bw.seat))
+        val outcome = askCharm(table, bw.seat)
+        val target = outcome.value.target
+        val next = game.beautyCharm(target).withBeliefNote(bw.seat, outcome.value.note)
+        return table
+            .append(
+                WerewolfMessage(
+                    day = game.day,
+                    phase = Phase.NIGHT_CHARM,
+                    seat = bw.seat,
+                    kind = MessageKind.NIGHT_ACT,
+                    text = if (target == null) "今晚我不魅惑任何人。" + outcome.value.reason
+                    else "今晚我魅惑 $target 号。" + outcome.value.reason,
+                    reasoning = combineReasoningWithNote(outcome.reasoning, outcome.value.note),
+                    usage = outcome.usage,
+                    audience = setOf(bw.seat),
                 )
             )
             .let { it.copy(game = next).syncPublicEvents(game) }
@@ -650,10 +858,16 @@ class WerewolfDirector(
         }
 
         val speakers = current.game.discussionOrder
-        // 续档：本阶段已经说过的不再问一遍。见 WerewolfGame.spokenPhaseKey。
-        val pending = speakers.filterNot { current.game.hasSpoken(it) }
+        // 续档 & 骑士决斗交徽返回讨论：同一天白天讨论已经发过言的座位不再重复叫起来说话。
+        val spokenInDiscussion = current.transcript
+            .asSequence()
+            .filter { it.day == current.game.day && it.phase == Phase.DAY_DISCUSSION && it.kind == MessageKind.SPEECH }
+            .mapNotNull { it.seat }
+            .toSet()
+        val pending = speakers.filterNot { current.game.hasSpoken(it) || it in spokenInDiscussion }
         pending.forEachIndexed { index, seat ->
             if (current.game.phase != Phase.DAY_DISCUSSION) return current
+            if (!current.game.playerAt(seat).alive) return@forEachIndexed
             onProgress(
                 WerewolfProgress(
                     day = current.game.day,
@@ -1299,10 +1513,14 @@ class WerewolfDirector(
             // 责任链之外，规则函数（nightGuard/nightWolf/...）仍可被单测直接调用，行为不变。
             Phase.NIGHT_PENDING to ::nightPending,
             Phase.NIGHT_GUARD to ::nightPending,
+            Phase.NIGHT_DREAM to ::nightPending,
             Phase.NIGHT_WOLF_CHAT to ::nightPending,
             Phase.NIGHT_WOLF to ::nightPending,
             Phase.NIGHT_SEER to ::nightPending,
-            Phase.NIGHT_WITCH to ::nightWitch,
+            Phase.NIGHT_GARGOYLE to ::nightPending,
+            Phase.NIGHT_POST_WOLF to ::nightPostWolf,
+            Phase.NIGHT_CHARM to ::nightPostWolf,
+            Phase.NIGHT_WITCH to ::nightPostWolf,
             Phase.DAWN_SETTLE to ::dawnSettle,
             Phase.DAY_SHERIFF_SIGNUP to ::sheriffSignup,
             Phase.DAY_SHERIFF_SPEECH to ::sheriffSpeech,
@@ -1359,6 +1577,39 @@ class WerewolfDirector(
             spec = WerewolfDecisions.guardProtect(game, seat),
             fallback = { WerewolfDecisions.fallbackGuard(game, random) },
             task = "请给出你今晚要守护的人，不想守就填 null。",
+        )
+    }
+
+    private suspend fun askDream(table: WerewolfTable, seat: Int): StructuredOutcome<VoteChoice> {
+        val game = table.game
+        return ask(
+            table = table,
+            seat = seat,
+            spec = WerewolfDecisions.dreamWeaverDream(game, seat),
+            fallback = { WerewolfDecisions.fallbackDream(game, random) },
+            task = "请给出你今晚要梦游的人，不想梦就填 null（连续两夜梦同一人将致死）。",
+        )
+    }
+
+    private suspend fun askGargoyle(table: WerewolfTable, seat: Int): StructuredOutcome<SeatChoice> {
+        val game = table.game
+        return ask(
+            table = table,
+            seat = seat,
+            spec = WerewolfDecisions.gargoyleInspect(game, seat),
+            fallback = { WerewolfDecisions.fallbackGargoyleInspect(game, seat, random) },
+            task = "请给出你今晚要探查具体底牌的座位号。",
+        )
+    }
+
+    private suspend fun askCharm(table: WerewolfTable, seat: Int): StructuredOutcome<VoteChoice> {
+        val game = table.game
+        return ask(
+            table = table,
+            seat = seat,
+            spec = WerewolfDecisions.beautyCharm(game, seat),
+            fallback = { WerewolfDecisions.fallbackCharm(game, random) },
+            task = "请给出你今晚要魅惑的人，不能连魅或自魅，不魅填 null。",
         )
     }
 
@@ -2399,11 +2650,21 @@ class WerewolfDirector(
         val player = game.playerAt(seat)
         when {
             player.role.isWerewolf -> {
-                val mates = game.wolves().filter { it.seat != seat }
-                append("【别忘了你是谁】你是 ").append(seat).append(" 号")
-                append(if (player.role == WerewolfRole.WEREWOLF_KING) "狼王" else "狼人").append("。")
+                val mates = game.visiblePackMates(seat)
+                append("【别忘了你是谁】你是 ").append(seat).append(" 号").append(player.role.displayName).append("。")
+                if (player.role == WerewolfRole.GARGOYLE && !game.gargoyleJoinedPack()) {
+                    append("你是独狼石像鬼：其余狼队友尚未出局前你不进狼群、互相不知道谁是队友。")
+                    if (game.gargoyleChecks.isNotEmpty()) {
+                        val checked = game.gargoyleChecks.joinToString("、") {
+                            "第 ${it.day} 夜 ${it.targetSeat} 号=${it.role.displayName}"
+                        }
+                        append("已探查底牌：").append(checked).append("。")
+                    }
+                    append("\n\n")
+                    return
+                }
                 if (mates.isEmpty()) {
-                    append("这一局只有你一只狼，场上再没有你的同伙。\n\n")
+                    append("这一局当前没有与你同队的其他狼同伴。\n\n")
                     return
                 }
                 append("你的狼队友是 ")
@@ -2417,8 +2678,37 @@ class WerewolfDirector(
                     }
                 )
                 append("。\n")
+                if (player.role == WerewolfRole.BEAUTY_WOLF && game.lastCharmedSeat != null) {
+                    append("昨夜你魅惑了 ${game.lastCharmedSeat} 号（今晚不能连魅）。")
+                }
                 append("白天**一个字都不能提他们**，但你自己心里必须清楚：除非明确在演倒钩战术，")
                 append("永远不要把他们写进怀疑名单，更不要把票投给他们。\n\n")
+            }
+
+            player.role == WerewolfRole.DREAM_WEAVER && game.nights.isNotEmpty() -> {
+                val summary = game.nights.joinToString("、") { night ->
+                    val act = night.dreamed?.let { "梦 $it 号" } ?: "未梦"
+                    "第 ${night.day} 夜$act"
+                }
+                append("【你的底牌与梦游】你是 ").append(seat).append(" 号摄梦人。梦游记录：")
+                    .append(summary).append("。")
+                game.lastDreamedSeat?.let {
+                    append("昨夜梦了 $it 号（今晚再梦将梦死他）。")
+                }
+                append("\n\n")
+            }
+
+            player.role == WerewolfRole.GRAVEKEEPER && game.gravekeeperChecks.isNotEmpty() -> {
+                val checks = game.gravekeeperChecks.joinToString("、") {
+                    "第 ${it.day - 1} 天放逐 ${it.exiledSeat} 号=${if (it.isWerewolf) "狼人" else "好人"}"
+                }
+                append("【你的底牌与守墓验尸】你是 ").append(seat).append(" 号守墓人。已知放逐结果：")
+                    .append(checks).append("。\n\n")
+            }
+
+            player.role == WerewolfRole.KNIGHT -> {
+                val status = if (game.knightUsed) "本局决斗已用过" else "尚未发动决斗（可在白天讨论轮到你发言时开头写【决斗 X 号】发起决斗）"
+                append("【你的底牌与技能】你是 ").append(seat).append(" 号骑士（").append(status).append("）。\n\n")
             }
 
             player.role == WerewolfRole.SEER && game.seerChecks.isNotEmpty() -> {
@@ -2472,11 +2762,15 @@ class WerewolfDirector(
 
     private fun phaseBucket(phase: Phase): Pair<String, String> = when (phase) {
         Phase.NIGHT_GUARD,
+        Phase.NIGHT_DREAM,
         Phase.NIGHT_WOLF_CHAT,
         Phase.NIGHT_WOLF,
         Phase.NIGHT_SEER,
+        Phase.NIGHT_GARGOYLE,
+        Phase.NIGHT_CHARM,
         Phase.NIGHT_WITCH,
         Phase.NIGHT_PENDING,
+        Phase.NIGHT_POST_WOLF,
         -> "NIGHT" to "夜间"
 
         Phase.DAWN_SETTLE -> "DAWN" to "天亮播报"
@@ -2648,18 +2942,40 @@ class WerewolfDirector(
         usage: TokenUsage = TokenUsage.EMPTY,
     ): WerewolfTable {
         val trimmed = raw.trimStart()
+        val duelMatch = KNIGHT_DUEL_TAG.find(trimmed)
+        if (duelMatch != null && phase == Phase.DAY_DISCUSSION && game.canKnightDuel(seat)) {
+            val target = duelMatch.groupValues[1].toIntOrNull()
+            val clean = trimmed.removeRange(duelMatch.range).trim()
+                .ifEmpty { "我亮明骑士身份，决斗 ${target ?: ""} 号！" }
+            if (target != null && target in game.knightDuelTargets(seat)) {
+                return recordKnightDuel(seat, target, text = clean, reasoning = reasoning, usage = usage)
+            }
+        }
+        val wwkTakeMatch = WWK_EXPLODE_TAKE_TAG.find(trimmed)
+        if (wwkTakeMatch != null &&
+            game.playerAt(seat).role == WerewolfRole.WHITE_WOLF_KING &&
+            game.canExplode(seat)
+        ) {
+            val target = wwkTakeMatch.groupValues[1].toIntOrNull()
+            val legalTargets = if (phase == Phase.DAY_SHERIFF_SPEECH) {
+                game.sheriffEligibleSeats
+            } else {
+                game.aliveSeats
+            }
+            val validTarget = target?.takeIf { it != seat && it in legalTargets }
+            val clean = trimmed.removeRange(wwkTakeMatch.range).trim()
+            return if (validTarget != null) {
+                recordWhiteWolfExplode(seat, validTarget, text = clean, reasoning = reasoning, usage = usage)
+            } else {
+                recordExplode(seat, text = clean, reasoning = reasoning, usage = usage)
+            }
+        }
         val marker = EXPLODE_MARKERS.firstOrNull { trimmed.startsWith(it) }
         var text = if (marker != null) trimmed.removePrefix(marker).trim() else raw
-        // 受理条件只有一条：是能自爆的狼、在白天（含竞选发言）写了标记。
-        // 什么时候值得爆不由系统替狼判断——救队友、自己被点破后断掉讨论的信息流、
-        // 搅乱讨论节奏，都是合法动机，判据卡死「点名队友」反而封掉了自保型自爆。
         val exploding = marker != null && game.canExplode(seat)
         if (marker != null && !exploding && text.isBlank()) {
-            // 标记被拒、正文又是空的：留一句占位，否则牌桌上会出现一条空白发言
             text = EMPTY_SPEECH_FALLBACK
         }
-        // 自爆的记账走 recordExplode——和人类点「自爆」按钮是同一条路。
-        // 正文为空（人类按的是按钮，不出字）时它会补一句「我自爆。」。
         if (exploding) {
             return recordExplode(seat, text = text, reasoning = reasoning, usage = usage)
         }
@@ -2762,13 +3078,26 @@ class WerewolfDirector(
         }
         if (aiHit != null) {
             val (seat, decision) = aiHit
-            // 这笔账要跟着自爆那条记录走：插爆判断关着深度思考，没有思维链可留，
-            // 复盘里那格「思考」正好摊开它当时算的收益。
-            return recordExplode(
-                seat,
-                reasoning = explodeNote(decision.value),
-                usage = decision.usage,
-            )
+            val player = now.playerAt(seat)
+            val target = decision.value.takeTarget?.takeIf {
+                player.role == WerewolfRole.WHITE_WOLF_KING &&
+                    it != seat &&
+                    it in (if (now.phase == Phase.DAY_SHERIFF_SPEECH) now.sheriffEligibleSeats else now.aliveSeats)
+            }
+            return if (player.role == WerewolfRole.WHITE_WOLF_KING && target != null) {
+                recordWhiteWolfExplode(
+                    seat,
+                    target,
+                    reasoning = explodeNote(decision.value),
+                    usage = decision.usage,
+                )
+            } else {
+                recordExplode(
+                    seat,
+                    reasoning = explodeNote(decision.value),
+                    usage = decision.usage,
+                )
+            }
         }
         for (seat in humanCandidates) {
             val decision = askExplodeNow(this, seat, speaker, speech)
@@ -2816,11 +3145,22 @@ class WerewolfDirector(
             agent.ai.currentPhase = table.game.phase.name
             agent.ai.currentExplodeWatch = true
         }
+        val isWhiteWolfKing = table.game.playerAt(seat).role == WerewolfRole.WHITE_WOLF_KING
+        val takeTargets = if (isWhiteWolfKing) {
+            val pool = if (table.game.phase == Phase.DAY_SHERIFF_SPEECH) {
+                table.game.sheriffEligibleSeats
+            } else {
+                table.game.aliveSeats
+            }
+            pool.filter { it != seat }
+        } else {
+            emptyList()
+        }
         val runDecision: suspend () -> StructuredOutcome<ExplodeChoice> = {
             agent.ai.decide(
                 messages = listOf(ChatMessage.user("他刚说完，你来得及开口。")),
                 model = agent.model,
-                spec = WerewolfDecisions.explodeWatch(),
+                spec = WerewolfDecisions.explodeWatch(isWhiteWolfKing, takeTargets),
                 fallback = { fallback },
                 systemPrompt = WerewolfPrompt.explodeWatchBrief(
                     game = table.game,
@@ -3075,6 +3415,10 @@ class WerewolfDirector(
          * 这几个写法都是它自己会写出来的，多认一种就少一次「明明爆了却没算」。
          */
         val EXPLODE_MARKERS = listOf(EXPLODE_MARKER, "[自爆]", "（自爆）", "(自爆)")
+
+        val WWK_EXPLODE_TAKE_TAG = Regex("""^(?:【|\[|（|\()自爆(?:带走?|带|拉)\s*(\d{1,2})\s*号?(?:】|\]|）|\))""")
+
+        val KNIGHT_DUEL_TAG = Regex("""^(?:【|\[|（|\()决斗\s*(\d{1,2})\s*号?(?:】|\]|）|\))""")
 
         /** 整局的调度步数上限，防止某处状态不推进导致死循环。 */
         const val MAX_STEPS = 500

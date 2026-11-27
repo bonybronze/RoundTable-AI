@@ -10,6 +10,8 @@ import com.feature.werewolf.game.Ballot
 import com.feature.werewolf.game.DeathCause
 import com.feature.werewolf.game.Faction
 import com.feature.werewolf.game.GameEvent
+import com.feature.werewolf.game.GargoyleCheck
+import com.feature.werewolf.game.GravekeeperCheck
 import com.feature.werewolf.game.NightRecord
 import com.feature.werewolf.game.PendingDawn
 import com.feature.werewolf.game.Phase
@@ -97,8 +99,12 @@ object WerewolfSnapshot {
      *
      * v26：消息多出 `facts`（裁判/GM 抽取的台账事实）与 `gmUsage`（裁判消耗的 token）。
      * 均为带默认值 null 的新增字段，旧档兼容读出为 null / EMPTY，回退本地正则抽取。
+     *
+     * v27：扩充白狼王、狼美人、石像鬼、骑士、守墓人、摄梦人六个新角色及其版型、事件与夜间状态
+     * （`tonightDreamedSeat`/`lastDreamedSeat`/`tonightCharmedSeat`/`lastCharmedSeat`/`knightUsed`
+     * /`gargoyleChecks`/`gravekeeperChecks`）。新增字段均带默认值，v1..v26 旧档兼容可读。
      */
-    const val VERSION = 26
+    const val VERSION = 27
 
     private val json = Json {
         ignoreUnknownKeys = true   // 旧档多出来的字段不该让新版本读不出来
@@ -239,6 +245,12 @@ internal data class TableSnapshot(
     /** v3 起：本夜守卫守的人，以及上一夜守的人（用于「不能连守」）。 */
     val tonightGuardedSeat: Int? = null,
     val lastGuardedSeat: Int? = null,
+    /** v27 起：摄梦人梦游 / 狼美人魅惑 / 骑士决斗状态。 */
+    val tonightDreamedSeat: Int? = null,
+    val lastDreamedSeat: Int? = null,
+    val tonightCharmedSeat: Int? = null,
+    val lastCharmedSeat: Int? = null,
+    val knightUsed: Boolean = false,
     /** v8 起：本夜的头狼（狼队指挥）。旧档没有这一项。 */
     val nightHead: Int? = null,
     /** v8 起：头狼定的战术原文。旧档没有这一项。 */
@@ -250,6 +262,9 @@ internal data class TableSnapshot(
     /** v10 起：还没公布的天亮播报（第一天先竞选、后公布死讯）。旧档没有这一项。 */
     val pendingDawn: PendingDawnSnapshot? = null,
     val seerChecks: List<CheckSnapshot> = emptyList(),
+    /** v27 起：石像鬼与守墓人的私有查验记录。 */
+    val gargoyleChecks: List<GargoyleCheckSnapshot> = emptyList(),
+    val gravekeeperChecks: List<GravekeeperCheckSnapshot> = emptyList(),
     val voteRound: Int = 1,
     val voteCandidates: List<Int>? = null,
     val ballots: List<BallotSnapshot> = emptyList(),
@@ -322,6 +337,20 @@ internal data class CheckSnapshot(
 )
 
 @Serializable
+internal data class GargoyleCheckSnapshot(
+    val day: Int,
+    val targetSeat: Int,
+    val role: String,
+)
+
+@Serializable
+internal data class GravekeeperCheckSnapshot(
+    val day: Int,
+    val exiledSeat: Int,
+    val isWerewolf: Boolean,
+)
+
+@Serializable
 internal data class BallotSnapshot(
     val voterSeat: Int,
     val targetSeat: Int? = null,
@@ -345,6 +374,10 @@ internal data class NightSnapshot(
     val deaths: List<Int> = emptyList(),
     /** v9 起：守救同归（守卫守了刀口，女巫也救了，按规则同归于尽）。旧档没有。 */
     val mutualProtection: Boolean = false,
+    /** v27 起：摄梦人与狼美人夜间记录。 */
+    val dreamed: Int? = null,
+    val dreamKilled: Boolean = false,
+    val charmed: Int? = null,
 )
 
 @Serializable
@@ -386,6 +419,8 @@ internal data class EventSnapshot(
     val shooterLabel: String? = null,
     /** v18 起：警长选的发言方向（SpeechDirection 的名字，只有 SPEECH_DIRECTION 用到）。 */
     val direction: String? = null,
+    /** v27 起：骑士决斗是否命中狼人。 */
+    val hitWolf: Boolean? = null,
 )
 
 @Serializable
@@ -477,6 +512,11 @@ internal fun WerewolfTable.toSnapshot(
         ghostWolves = game.ghostWolves.sorted(),
         tonightGuardedSeat = game.tonightGuardedSeat,
         lastGuardedSeat = game.lastGuardedSeat,
+        tonightDreamedSeat = game.tonightDreamedSeat,
+        lastDreamedSeat = game.lastDreamedSeat,
+        tonightCharmedSeat = game.tonightCharmedSeat,
+        lastCharmedSeat = game.lastCharmedSeat,
+        knightUsed = game.knightUsed,
         nightHead = game.nightHead,
         wolfPlan = game.wolfPlan,
         alphaWolfSeat = game.alphaWolfSeat,
@@ -489,6 +529,10 @@ internal fun WerewolfTable.toSnapshot(
             )
         },
         seerChecks = game.seerChecks.map { CheckSnapshot(it.day, it.targetSeat, it.isWerewolf) },
+        gargoyleChecks = game.gargoyleChecks.map { GargoyleCheckSnapshot(it.day, it.targetSeat, it.role.name) },
+        gravekeeperChecks = game.gravekeeperChecks.map {
+            GravekeeperCheckSnapshot(it.day, it.exiledSeat, it.isWerewolf)
+        },
         voteRound = game.voteRound,
         voteCandidates = game.voteCandidates,
         ballots = game.ballots.map { BallotSnapshot(it.voterSeat, it.targetSeat) },
@@ -517,6 +561,9 @@ internal fun WerewolfTable.toSnapshot(
                 poisonTarget = it.poisonTarget,
                 deaths = it.deaths,
                 mutualProtection = it.mutualProtection,
+                dreamed = it.dreamed,
+                dreamKilled = it.dreamKilled,
+                charmed = it.charmed,
             )
         },
         voteRounds = game.voteRounds.map { it.toSnapshot() },
@@ -568,6 +615,24 @@ private fun GameEvent.toSnapshot(): EventSnapshot = when (this) {
     )
     is GameEvent.BearRoar -> EventSnapshot(type = "BEAR_ROAR", day = day, seat = seat)
     is GameEvent.WolfExploded -> EventSnapshot(type = "WOLF_EXPLODED", day = day, seat = seat)
+    is GameEvent.WhiteWolfExploded -> EventSnapshot(
+        type = "WHITE_WOLF_EXPLODED",
+        day = day,
+        seat = seat,
+        targetSeat = targetSeat,
+    )
+    is GameEvent.KnightDuel -> EventSnapshot(
+        type = "KNIGHT_DUEL",
+        day = day,
+        seat = knightSeat,
+        targetSeat = targetSeat,
+        hitWolf = hitWolf,
+    )
+    is GameEvent.LinkedDeath -> EventSnapshot(
+        type = "LINKED_DEATH",
+        day = day,
+        deadSeats = deadSeats,
+    )
     is GameEvent.SheriffSignup ->
         EventSnapshot(type = "SHERIFF_SIGNUP", day = day, seats = runners)
     is GameEvent.SheriffElected ->
@@ -629,6 +694,11 @@ internal fun TableSnapshot.toTable(): WerewolfTable = WerewolfTable(
         ghostWolves = ghostWolves.toSet(),
         tonightGuardedSeat = tonightGuardedSeat,
         lastGuardedSeat = lastGuardedSeat,
+        tonightDreamedSeat = tonightDreamedSeat,
+        lastDreamedSeat = lastDreamedSeat,
+        tonightCharmedSeat = tonightCharmedSeat,
+        lastCharmedSeat = lastCharmedSeat,
+        knightUsed = knightUsed,
         nightHead = nightHead,
         wolfPlan = wolfPlan,
         alphaWolfSeat = alphaWolfSeat,
@@ -641,6 +711,10 @@ internal fun TableSnapshot.toTable(): WerewolfTable = WerewolfTable(
             )
         },
         seerChecks = seerChecks.map { SeerCheck(it.day, it.targetSeat, it.isWerewolf) },
+        gargoyleChecks = gargoyleChecks.map { GargoyleCheck(it.day, it.targetSeat, roleOf(it.role)) },
+        gravekeeperChecks = gravekeeperChecks.map {
+            GravekeeperCheck(it.day, it.exiledSeat, it.isWerewolf)
+        },
         voteRound = voteRound,
         voteCandidates = voteCandidates,
         ballots = ballots.map { Ballot(it.voterSeat, it.targetSeat) },
@@ -669,6 +743,9 @@ internal fun TableSnapshot.toTable(): WerewolfTable = WerewolfTable(
                 poisonTarget = it.poisonTarget,
                 deaths = it.deaths,
                 mutualProtection = it.mutualProtection,
+                dreamed = it.dreamed,
+                dreamKilled = it.dreamKilled,
+                charmed = it.charmed,
             )
         },
         voteRounds = voteRounds.map { it.toRound() },
@@ -732,6 +809,21 @@ private fun EventSnapshot.toEvent(): GameEvent = when (type) {
     "WOLF_EXPLODED" -> GameEvent.WolfExploded(
         day = day,
         seat = requireNotNull(seat) { "WOLF_EXPLODED 缺少 seat" },
+    )
+    "WHITE_WOLF_EXPLODED" -> GameEvent.WhiteWolfExploded(
+        day = day,
+        seat = requireNotNull(seat) { "WHITE_WOLF_EXPLODED 缺少 seat" },
+        targetSeat = targetSeat,
+    )
+    "KNIGHT_DUEL" -> GameEvent.KnightDuel(
+        day = day,
+        knightSeat = requireNotNull(seat) { "KNIGHT_DUEL 缺少 seat" },
+        targetSeat = requireNotNull(targetSeat) { "KNIGHT_DUEL 缺少 targetSeat" },
+        hitWolf = hitWolf ?: false,
+    )
+    "LINKED_DEATH" -> GameEvent.LinkedDeath(
+        day = day,
+        deadSeats = deadSeats.orEmpty(),
     )
     "SHERIFF_SIGNUP" -> GameEvent.SheriffSignup(day = day, runners = seats.orEmpty())
     "SHERIFF_ELECTED" -> GameEvent.SheriffElected(

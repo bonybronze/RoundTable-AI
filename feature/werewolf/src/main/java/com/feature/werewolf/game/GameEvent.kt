@@ -92,6 +92,33 @@ sealed interface GameEvent {
     ) : GameEvent
 
     /**
+     * 白狼王自爆并带走一人（[targetSeat] 为 null 时按纯自爆处理）。
+     */
+    data class WhiteWolfExploded(
+        override val day: Int,
+        val seat: Int,
+        val targetSeat: Int?,
+    ) : GameEvent
+
+    /**
+     * 骑士白天翻牌决斗：命中狼人则目标直接出局并入夜；决斗好人则骑士以死谢罪，白天继续。
+     */
+    data class KnightDuel(
+        override val day: Int,
+        val knightSeat: Int,
+        val targetSeat: Int,
+        val hitWolf: Boolean,
+    ) : GameEvent
+
+    /**
+     * 技能连带出局（如狼美人殉情、摄梦人梦游同死）。暗牌局中只播报连带出局座位，不泄露触发技能类型。
+     */
+    data class LinkedDeath(
+        override val day: Int,
+        val deadSeats: List<Int>,
+    ) : GameEvent
+
+    /**
      * 上警报名结果：这些人举手竞选警长。
      *
      * 报名**不是发言**。线下就是举手，谁上谁不上一次报完，理由留到竞选发言环节。

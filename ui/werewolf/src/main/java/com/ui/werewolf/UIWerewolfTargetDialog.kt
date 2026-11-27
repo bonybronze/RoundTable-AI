@@ -108,7 +108,7 @@ internal fun resolveTargetActionTheme(title: String, night: Boolean): TargetActi
         onAccent = if (night) Color(0xFF241806) else Color.White,
     )
     title.contains("刀") || title.contains("袭") || title.contains("杀") ||
-        title.contains("枪") || title.contains("带走") -> TargetActionTheme(
+        title.contains("枪") || title.contains("带走") || title.contains("决斗") -> TargetActionTheme(
         badge = "目标",
         accent = if (night) Color(0xFFFF7D75) else FateRed,
         accentEnd = if (night) Color(0xFFD64B43) else Color(0xFF9F2622),

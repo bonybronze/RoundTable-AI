@@ -139,14 +139,22 @@ internal fun WerewolfUiState.toLive(
 
     // 你是狼时，队友名单本来就是你的已知信息（线下睁眼就认识）。
     // 观战 / 已结束时 roleLabel 已经把身份写在脸上，不需要再标一遍。
-    val wolfMateSeats = if (!reveal && me?.role?.isWerewolf == true && game != null) {
-        game.players.asSequence()
-            .filter { it.role.isWerewolf && it.seat != humanSeat }
-            .map { it.seat }
-            .toSet()
+    val wolfMateSeats = if (humanSeat != null && !reveal && me?.role?.isWerewolf == true) {
+        game.visiblePackMates(humanSeat).map { it.seat }.toSet()
     } else {
         emptySet()
     }
+
+    val gargoyleRoleBySeat = if (me?.role == WerewolfRole.GARGOYLE && !reveal) {
+        game?.gargoyleChecks.orEmpty().associate { it.targetSeat to it.role }
+    } else {
+        emptyMap()
+    }
+    val dawnDeadAll = game?.history
+        ?.filterIsInstance<com.feature.werewolf.game.GameEvent.Dawn>()
+        ?.flatMap { it.deadSeats }
+        ?.toSet()
+        .orEmpty()
 
     // 预言家的查验结论长在**被验的那个座位**上：牌桌里「3 号是狼」这件事直接
     // 长在 3 号头像下面，白天报验人、对账全靠这一眼，不用回头翻记录流。
@@ -170,6 +178,7 @@ internal fun WerewolfUiState.toLive(
         // 翻过牌的白痴身份是公开的：牌桌上必须给所有人看见，
         // 否则会留下一个「没有身份标记却还活着」的座位，读起来自相矛盾
         val known = reveal || (player.role == WerewolfRole.IDIOT && game.idiotRevealed)
+        val gargoyleChecked = gargoyleRoleBySeat[player.seat]
         val hideDeath = player.seat in hiddenDawnDead
         UIWerewolfSeatLive(
             seat = player.seat,
@@ -179,31 +188,33 @@ internal fun WerewolfUiState.toLive(
             model = player.model.takeIf { it != "human" }.orEmpty(),
             isSelf = player.seat == humanSeat,
             alive = player.alive || hideDeath,
-            // 参与中的局不暴露刀/毒：那是 AI 玩家拿不到的私有信息。
-            // 只给一个中性的「夜」，让「他死了」这件事照常可见。
-            // 观战和已结束才显示真实死因——那时复盘本来就该看清。
+            // 参与中的局不暴露夜死原因，白天连带亦收窄为中性的「连」；观战与结束显示真实死因。
             fate = if (hideDeath) {
                 null
             } else {
                 player.deathCause?.toFate()?.let { fate ->
-                    if (!reveal && (fate == UIWerewolfFate.WOLF_KILL || fate == UIWerewolfFate.WITCH_POISON)) {
-                        UIWerewolfFate.NIGHT
-                    } else {
-                        fate
+                    when {
+                        reveal -> fate
+                        fate == UIWerewolfFate.WOLF_KILL ||
+                            fate == UIWerewolfFate.WITCH_POISON ||
+                            fate == UIWerewolfFate.DREAM_KILL -> UIWerewolfFate.NIGHT
+                        fate == UIWerewolfFate.DREAM_LINK || fate == UIWerewolfFate.CHARM_LINK ->
+                            if (player.seat in dawnDeadAll) UIWerewolfFate.NIGHT else UIWerewolfFate.LINKED
+                        else -> fate
                     }
                 }
             },
-            roleLabel = if (known) player.role.displayName else null,
+            roleLabel = when {
+                known -> player.role.displayName
+                gargoyleChecked != null -> gargoyleChecked.displayName
+                else -> null
+            },
             // 查验结论挂在这个被验的座位上。只有参与局里的预言家拿得到（口径见上），
             // 别的视角这一项恒为 null——私有情报不在客户端留路径。
             seerVerdict = verdictBySeat[player.seat]?.let { isWolf ->
                 if (isWolf) UIWerewolfVerdict.WOLF else UIWerewolfVerdict.GOOD
             },
-            // 阵营同样要等身份公开才有资格报。参与中的局里把真实的 isWerewolf
-            // 原样交给界面，等于把「谁是狼」发到了客户端——今天界面上还没用它画什么，
-            // 但只要有人加一个狼人徽标，身份就当场翻了。
-            // 「公开」的口径跟 roleLabel 保持一致：观战/结束，或者翻过牌的白痴。
-            wolf = known && player.role.isWerewolf,
+            wolf = (known && player.role.isWerewolf) || (gargoyleChecked?.isWerewolf == true),
             active = player.seat in litSeats,
             votes = voteCounts[player.seat],
             // 警长是公开身份，牌桌上必须一直挂着——它是「谁的一票值 1.5」的唯一提示
@@ -267,9 +278,16 @@ internal fun WerewolfUiState.toLive(
     } else {
         null
     }
+    val selfPrivateNotes = if (!reveal && game != null && me != null) {
+        buildRolePrivateNotes(game, me)
+    } else {
+        emptyList()
+    }
 
-    // 狼队开局风向卡：仅上帝观战/终局、或参与局本人是狼人时可见；好人游玩模式严格为 null。
-    val wolfStyleCard = if (reveal || me?.role?.isWerewolf == true) {
+    // 狼队开局风向卡：仅上帝观战/终局、或可见队友狼人时显示（独狼未入群时亦不可见）
+    val wolfStyleCard = if (
+        reveal || (me?.role?.isWerewolf == true && (me.role != WerewolfRole.GARGOYLE || game?.gargoyleJoinedPack() == true))
+    ) {
         game?.wolfStyleSeed?.takeIf { it.isNotBlank() }
     } else {
         null
@@ -349,25 +367,17 @@ internal fun WerewolfUiState.toLive(
         // 「狼人商议 1/3」还顺带把**狼的数量**报给了全场——平民看一眼就知道这局有几匹狼。
         // 详见 nightStageLabel。
         phaseLabel = moment.phase?.let { phase ->
-            if (reveal || !phase.isNightPhase()) phase.displayName else nightStageLabel(phase, me)
+            if (reveal || !phase.isNightPhase()) phase.displayName else nightStageLabel(phase, me, gargoyleJoined = game?.gargoyleJoinedPack() == true)
         } ?: "准备中",
         night = moment.phase?.let { it.isNightPhase() } ?: false,
         running = running,
         finished = finished,
         winnerLabel = game?.winner?.let { "${it.displayName}胜" },
-        // 舞台还停在过去时，「轮到谁、走到第几个」属于未来的阶段，一律不显示。
-        // 「谁在忙」并进这一行（「发言 3/8 · 5 号」），天数不重复：顶栏标题已经在报。
-        //
-        // 夜里分三档：
-        // - 观战：上帝视角，阶段和进度照给，但仍然不带座位；
-        // - 本人正处在这一阶段：给阶段名和进度（他本来就知道自己是什么角色，
-        //   而且需要知道自己正卡在「下刀」「用药」这样的环节里）；
-        // - 别人：一句中性的「夜间进行中」，阶段名和人数一个字都不给。
         stageLabel = progress?.takeIf { onStage }?.let { p ->
             when {
                 !p.phase.isNightPhase() -> p.stageLabel
                 reveal -> p.stageText
-                else -> nightStageLabel(p.phase, me, p)
+                else -> nightStageLabel(p.phase, me, p, gargoyleJoined = game?.gargoyleJoinedPack() == true)
             }
         },
         seats = seats,
@@ -387,14 +397,17 @@ internal fun WerewolfUiState.toLive(
         },
         selfWitch = selfWitch,
         selfGuard = selfGuard,
+        selfPrivateNotes = selfPrivateNotes,
         publicLedger = publicLedger,
         wolfStyleCard = wolfStyleCard,
         spectating = humanSeat == null,
         turn = if (game != null) buildTurn(game, humanSeat, me, turn) else null,
-        // 自爆按钮比 turn 宽一档：别人说话时就能点。状态机是唯一判据
-        // （白天发言环节 + 活着 + 是狼），阶段性关掉的局、已结束的局都不会亮
         canExplode = game != null && humanSeat != null && running && !finished &&
             game.canExplode(humanSeat),
+        canWhiteWolfTake = game != null && humanSeat != null && running && !finished &&
+            me?.role == WerewolfRole.WHITE_WOLF_KING && game.canExplode(humanSeat),
+        canKnightDuel = game != null && humanSeat != null && running && !finished &&
+            game.canKnightDuel(humanSeat),
         error = error,
         // 局已经结束/回列表时，把迟到的重试提示丢掉——那一步的协程早被取消了
         retry = retry?.takeIf { running && !finished },
@@ -627,7 +640,12 @@ internal fun lineKindOf(kind: MessageKind): UIWerewolfLineKind = when (kind) {
  * 这个身份就废了。所以单独给一档。
  */
 internal fun lineKindOf(message: com.feature.werewolf.engine.WerewolfMessage): UIWerewolfLineKind =
-    if (message.kind == MessageKind.NIGHT_ACT && message.phase == Phase.NIGHT_SEER) {
+    if (
+        message.kind == MessageKind.NIGHT_ACT &&
+        (message.phase == Phase.NIGHT_SEER ||
+            message.phase == Phase.NIGHT_GARGOYLE ||
+            message.phase == Phase.NIGHT_PENDING)
+    ) {
         UIWerewolfLineKind.SEER_RESULT
     } else {
         lineKindOf(message.kind)
@@ -644,7 +662,10 @@ internal fun innerLabelOf(message: com.feature.werewolf.engine.WerewolfMessage):
         MessageKind.VOTE -> "投票"
         MessageKind.NIGHT_ACT -> when (message.phase) {
             Phase.NIGHT_GUARD -> "守人"
-            Phase.NIGHT_SEER -> "查验"
+            Phase.NIGHT_DREAM -> "入梦"
+            Phase.NIGHT_SEER, Phase.NIGHT_GARGOYLE -> "查验"
+            Phase.NIGHT_PENDING -> "验尸"
+            Phase.NIGHT_CHARM -> "魅惑"
             Phase.NIGHT_WITCH -> "用药"
             // 开枪是白天的事，但「为什么打这一枪」跟夜里那些念头同类：
             // 枪响公开、理由不公开
@@ -724,51 +745,75 @@ internal val Phase.hidesActor: Boolean
     get() = isNightPhase()
 
 internal fun Phase.isNightPhase(): Boolean =
-    this == Phase.NIGHT_GUARD || this == Phase.NIGHT_WOLF_CHAT ||
-        this == Phase.NIGHT_WOLF || this == Phase.NIGHT_SEER || this == Phase.NIGHT_WITCH ||
-        // 与 WerewolfProgress.isNight 保持一致：汇聚 / 结算阶段也是夜间，
-        // 参与局走 nightStageLabel，不给阶段名和座位（DAWN_SETTLE 显示「夜间进行中」而非
-        // 「天亮结算」，免得在死讯播报前先暗示「要死人了」）。
-        this == Phase.NIGHT_PENDING || this == Phase.DAWN_SETTLE
+    this == Phase.NIGHT_GUARD || this == Phase.NIGHT_DREAM ||
+        this == Phase.NIGHT_WOLF_CHAT || this == Phase.NIGHT_WOLF ||
+        this == Phase.NIGHT_SEER || this == Phase.NIGHT_GARGOYLE ||
+        this == Phase.NIGHT_CHARM || this == Phase.NIGHT_WITCH ||
+        this == Phase.NIGHT_PENDING || this == Phase.NIGHT_POST_WOLF ||
+        this == Phase.DAWN_SETTLE
 
-/**
- * 这个阶段里，**本人**是不是正在行动的那一方。
- *
- * 夜里一个阶段至多一个对应角色在动（守卫 / 预言家 / 女巫），狼人则是整队。
- * 用身份判断就够：阶段会走到，就说明那个角色还在场上。
- */
-internal fun nightActorIsSelf(phase: Phase, me: WerewolfPlayer?): Boolean = when (phase) {
+internal fun nightActorIsSelf(
+    phase: Phase,
+    me: WerewolfPlayer?,
+    gargoyleJoined: Boolean = false,
+): Boolean = when (phase) {
     Phase.NIGHT_GUARD -> me?.role == WerewolfRole.GUARD
-    Phase.NIGHT_WOLF_CHAT, Phase.NIGHT_WOLF -> me?.role?.isWerewolf == true
+    Phase.NIGHT_DREAM -> me?.role == WerewolfRole.DREAM_WEAVER
+    Phase.NIGHT_WOLF_CHAT, Phase.NIGHT_WOLF ->
+        me?.role?.isWerewolf == true && (me.role != WerewolfRole.GARGOYLE || gargoyleJoined)
     Phase.NIGHT_SEER -> me?.role == WerewolfRole.SEER
+    Phase.NIGHT_GARGOYLE -> me?.role == WerewolfRole.GARGOYLE && !gargoyleJoined
+    Phase.NIGHT_CHARM -> me?.role == WerewolfRole.BEAUTY_WOLF
     Phase.NIGHT_WITCH -> me?.role == WerewolfRole.WITCH
     else -> false
 }
 
-/**
- * 参与局的夜里，顶栏那一行（副标题）该写什么。
- *
- * 夜里的「谁在做什么」是秘密，而且泄得比想象中狠：
- * - 「守卫守护」「女巫用药」＝把这个角色在场报给全场；
- * - 「狼人商议 1/3」＝把**狼的数量**直接报给全场——平民扫一眼就知道这局有几匹狼，
- *   等于开局就把最关键的一条信息白送出去。
- *
- * 所以参与局的夜里只给两种文案：
- * - 本人正处在这一阶段 → 阶段名（[progress] 在手就连进度一起给）。
- *   他本来就知道自己是什么角色，这句不泄露新信息；而且他需要知道自己正卡在
- *   「下刀」「用药」这样的环节里，不然不知道该做什么。
- * - 别人 → 一句中性的「夜间进行中」，阶段名和人数一个字都不给。
- *
- * 观战和已结束是上帝视角，阶段名照给（调用处直接走原路径，不进这里）。
- */
 internal fun nightStageLabel(
     phase: Phase,
     me: WerewolfPlayer?,
     /** 引擎此刻的进度。给了就连「第几个 / 共几个」一起报。 */
     progress: WerewolfProgress? = null,
+    gargoyleJoined: Boolean = false,
 ): String = when {
-    nightActorIsSelf(phase, me) -> progress?.stageText ?: phase.displayName
+    nightActorIsSelf(phase, me, gargoyleJoined) -> progress?.stageText ?: phase.displayName
     else -> NIGHT_FILLER
+}
+
+private fun buildRolePrivateNotes(game: WerewolfGame, me: WerewolfPlayer): List<String> = when (me.role) {
+    WerewolfRole.GARGOYLE -> buildList {
+        add(
+            if (game.gargoyleJoinedPack()) "独狼接刀中（可进狼群）"
+            else "独狼侦察（其余狼全灭前不入群）"
+        )
+        game.gargoyleChecks.forEach {
+            add("第${it.day}夜 ${it.targetSeat}号·${it.role.displayName}")
+        }
+    }
+
+    WerewolfRole.GRAVEKEEPER -> buildList {
+        game.gravekeeperChecks.forEach {
+            add("第${it.day - 1}天放逐 ${it.exiledSeat}号·${if (it.isWerewolf) "狼人" else "好人"}")
+        }
+        if (game.gravekeeperChecks.isEmpty()) add("第2夜起自动获知前日放逐底牌")
+    }
+
+    WerewolfRole.DREAM_WEAVER -> buildList {
+        game.lastDreamedSeat?.let { add("昨夜梦${it}号（今晚再梦将梦死）") }
+        game.tonightDreamedSeat?.let { add("当晚梦游中：${it}号") }
+        game.nights.forEach { n ->
+            add("第${n.day}夜 ${n.dreamed?.let { "梦${it}号" } ?: "未梦"}")
+        }
+    }
+
+    WerewolfRole.BEAUTY_WOLF -> buildList {
+        game.lastCharmedSeat?.let { add("昨夜魅${it}号（今晚禁连魅）") }
+        game.tonightCharmedSeat?.let { add("当晚已魅惑：${it}号") }
+        if (game.lastCharmedSeat == null && game.tonightCharmedSeat == null) {
+            add("自爆与被毒不触发魅惑殉情")
+        }
+    }
+
+    else -> emptyList()
 }
 
 /**
@@ -815,6 +860,11 @@ internal fun DeathCause.toFate(): UIWerewolfFate = when (this) {
     DeathCause.EXILE -> UIWerewolfFate.EXILE
     DeathCause.HUNTER_SHOOT -> UIWerewolfFate.HUNTER_SHOOT
     DeathCause.SELF_EXPLODE -> UIWerewolfFate.SELF_EXPLODE
+    DeathCause.WHITE_WOLF_TAKE -> UIWerewolfFate.WHITE_WOLF_TAKE
+    DeathCause.KNIGHT_DUEL -> UIWerewolfFate.KNIGHT_DUEL
+    DeathCause.DREAM_KILL -> UIWerewolfFate.DREAM_KILL
+    DeathCause.DREAM_LINK -> UIWerewolfFate.DREAM_LINK
+    DeathCause.CHARM_LINK -> UIWerewolfFate.CHARM_LINK
 }
 
 private val SHERIFF_SEAT_NUMBER = Regex("""\d+""")
