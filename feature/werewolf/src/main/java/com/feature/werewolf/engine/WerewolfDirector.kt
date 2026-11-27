@@ -1058,6 +1058,7 @@ class WerewolfDirector(
             }
             current = current.copy(game = current.game.markSpoken(seat))
             val lastIdx = current.transcript.lastIndex
+            onTranscript(current)
             current = afterPublicSpeech(
                 table = current,
                 speechIdx = lastIdx,
@@ -1066,7 +1067,6 @@ class WerewolfDirector(
                 allowWatchExplode = false,
                 allowGm = gmAgent != null && (!current.game.canTransferBadge(seat) || !current.game.isSilentBadgeTransfer(seat)),
             )
-            onTranscript(current)
         }
         val beforeFinish = current.game
         val afterFinish = beforeFinish.finishLastWords()
@@ -2603,28 +2603,39 @@ class WerewolfDirector(
         val gm = gmAgent?.takeIf { allowGm && speechIdx in table.transcript.indices && speech.isNotBlank() }
         if (!allowWatchExplode && gm == null) return table
         val msgPhase = table.transcript.getOrNull(speechIdx)?.phase ?: table.game.phase
-        val outcomeAndWatch = coroutineScope {
-            val gmJob = gm?.let {
-                async { GmJudge.judgeSpeech(it, table.game, speaker, msgPhase, speech) }
+        val mutex = Mutex()
+        var latest = table
+        coroutineScope {
+            if (gm != null) {
+                launch {
+                    val gmOutcome = GmJudge.judgeSpeech(gm, table.game, speaker, msgPhase, speech)
+                    if (gmOutcome.facts != null || gmOutcome.usage.total > 0) {
+                        val snapshot = mutex.withLock {
+                            latest = latest.withSpeechGm(speechIdx, gmOutcome.facts, gmOutcome.usage)
+                            latest
+                        }
+                        onTranscript(snapshot)
+                    }
+                }
             }
-            val afterWatch = if (allowWatchExplode) {
-                table.watchExplode(speaker, speech)
-            } else {
-                table
+            if (allowWatchExplode) {
+                launch {
+                    val afterWatch = table.watchExplode(speaker, speech)
+                    if (afterWatch !== table) {
+                        val snapshot = mutex.withLock {
+                            val extraMessages = afterWatch.transcript.drop(table.transcript.size)
+                            latest = latest.copy(
+                                game = afterWatch.game,
+                                transcript = latest.transcript + extraMessages,
+                            )
+                            latest
+                        }
+                        onTranscript(snapshot)
+                    }
+                }
             }
-            val gmOutcome = gmJob?.await()
-            afterWatch to gmOutcome
         }
-        val (afterWatch, gmOutcome) = outcomeAndWatch
-        val enriched = if (gmOutcome != null) {
-            afterWatch.withSpeechGm(speechIdx, gmOutcome.facts, gmOutcome.usage)
-        } else {
-            afterWatch
-        }
-        if (enriched !== table) {
-            onTranscript(enriched)
-        }
-        return enriched
+        return latest
     }
 
     /**

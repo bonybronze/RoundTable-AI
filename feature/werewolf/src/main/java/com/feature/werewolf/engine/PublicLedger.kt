@@ -39,6 +39,13 @@ object PublicLedger {
         val conditionalAlts: List<Int> = emptyList(),
     )
 
+    internal data class PendingVoteIntention(
+        val day: Int,
+        val seat: Int,
+        val said: Int?,
+        val conditionalAlts: List<Int> = emptyList(),
+    )
+
     internal data class SheriffVoteRound(val day: Int, val ballots: List<Ballot>)
 
     internal data class Ledger(
@@ -48,10 +55,12 @@ object PublicLedger {
         val witchReports: List<WitchReport> = emptyList(),
         val sheriffVotes: List<SheriffVoteRound> = emptyList(),
         val votes: List<VoteLine> = emptyList(),
+        val pendingVoteIntentions: List<PendingVoteIntention> = emptyList(),
     ) {
         val isEmpty: Boolean
             get() = claims.isEmpty() && checks.isEmpty() && badgeFlows.isEmpty() &&
-                witchReports.isEmpty() && sheriffVotes.isEmpty() && votes.isEmpty()
+                witchReports.isEmpty() && sheriffVotes.isEmpty() && votes.isEmpty() &&
+                pendingVoteIntentions.isEmpty()
     }
 
     fun of(table: WerewolfTable): String = render(collect(table))
@@ -69,6 +78,7 @@ object PublicLedger {
         val votes = mutableListOf<VoteLine>()
         val promised = HashMap<Pair<Int, Int>, Int>()
         val conditionalPromised = HashMap<Pair<Int, Int>, List<Int>>()
+        val intentionOrder = LinkedHashSet<Pair<Int, Int>>()
         val validSeats = table.game.players.map { it.seat }.toSet()
 
         val withdrawnSeats = table.game.history
@@ -129,12 +139,16 @@ object PublicLedger {
                         if (message.phase == Phase.DAY_DISCUSSION) {
                             gmFacts.voteTarget
                                 ?.takeIf { it in validSeats && it != seat }
-                                ?.let { promised[message.day to seat] = it }
+                                ?.let {
+                                    promised[message.day to seat] = it
+                                    intentionOrder += message.day to seat
+                                }
                             val alts = gmFacts.conditionalVoteTargets
                                 .filter { it in validSeats && it != seat }
                                 .distinct()
                             if (alts.isNotEmpty()) {
                                 conditionalPromised[message.day to seat] = alts
+                                intentionOrder += message.day to seat
                             }
                         }
                         return@forEach
@@ -172,7 +186,10 @@ object PublicLedger {
                     }
 
                     if (message.phase == Phase.DAY_DISCUSSION) {
-                        lastPromise(text, seat)?.let { promised[message.day to seat] = it }
+                        lastPromise(text, seat)?.let {
+                            promised[message.day to seat] = it
+                            intentionOrder += message.day to seat
+                        }
                     }
                 }
 
@@ -215,6 +232,17 @@ object PublicLedger {
                 claim
             }
         }
+        val votedDays = votes.map { it.day }.toSet()
+        val pendingVoteIntentions = intentionOrder
+            .filter { (day, _) -> day !in votedDays }
+            .map { (day, seat) ->
+                PendingVoteIntention(
+                    day = day,
+                    seat = seat,
+                    said = promised[day to seat],
+                    conditionalAlts = conditionalPromised[day to seat].orEmpty(),
+                )
+            }
         return Ledger(
             claims = finalizedClaims,
             checks = checks.values.toList(),
@@ -222,6 +250,7 @@ object PublicLedger {
             witchReports = witchReports.values.toList(),
             sheriffVotes = sheriffVotes,
             votes = votes,
+            pendingVoteIntentions = pendingVoteIntentions,
         )
     }
 
@@ -576,6 +605,23 @@ object PublicLedger {
                         }
                         append("\n")
                     }
+                }
+            }
+            if (ledger.pendingVoteIntentions.isNotEmpty()) {
+                ledger.pendingVoteIntentions.groupBy { it.day }.toSortedMap().forEach { (day, items) ->
+                    append("· 第 $day 天已表态票向（待投票）：")
+                    append(
+                        items.joinToString("；") { item ->
+                            val alts = item.conditionalAlts.joinToString("/") { "${it}号" }
+                            when {
+                                item.said != null && item.conditionalAlts.isNotEmpty() ->
+                                    "${item.seat} 号说投 ${item.said} 号（条件改投 $alts）"
+                                item.said != null -> "${item.seat} 号说投 ${item.said} 号"
+                                else -> "${item.seat} 号条件表态（$alts）"
+                            }
+                        }
+                    )
+                    append("\n")
                 }
             }
         }
