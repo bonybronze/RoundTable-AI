@@ -8,7 +8,7 @@ plugins {
 val localProps = Properties().apply {
     val file = rootProject.file("local.properties")
     if (file.isFile) {
-        file.inputStream().use(::load)
+        file.bufferedReader(Charsets.UTF_8).use(::load)
     }
 }
 
