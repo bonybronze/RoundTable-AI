@@ -92,6 +92,33 @@ sealed interface GameEvent {
     ) : GameEvent
 
     /**
+     * 白狼王自爆并带走一人（[targetSeat] 为 null 时按纯自爆处理）。
+     */
+    data class WhiteWolfExploded(
+        override val day: Int,
+        val seat: Int,
+        val targetSeat: Int?,
+    ) : GameEvent
+
+    /**
+     * 骑士白天翻牌决斗：命中狼人则目标直接出局并入夜；决斗好人则骑士以死谢罪，白天继续。
+     */
+    data class KnightDuel(
+        override val day: Int,
+        val knightSeat: Int,
+        val targetSeat: Int,
+        val hitWolf: Boolean,
+    ) : GameEvent
+
+    /**
+     * 技能连带出局（如狼美人殉情、摄梦人梦游同死）。暗牌局中只播报连带出局座位，不泄露触发技能类型。
+     */
+    data class LinkedDeath(
+        override val day: Int,
+        val deadSeats: List<Int>,
+    ) : GameEvent
+
+    /**
      * 上警报名结果：这些人举手竞选警长。
      *
      * 报名**不是发言**。线下就是举手，谁上谁不上一次报完，理由留到竞选发言环节。
@@ -141,10 +168,11 @@ sealed interface GameEvent {
     ) : GameEvent
 
     /**
-     * 竞选被自爆打断，警徽**没选出来、也没作废**，顺延到下一个白天重新竞选。
+     * 竞选被自爆打断，警徽**没选出来、也没作废**，顺延到下一个白天继续完成选举。
      *
-     * 和「双爆吞警徽」是同一条规则的两半：单爆只吞掉一个白天，警徽还挂着，
-     * 下一次天亮的开场第一件事还是上警；第二天再被自爆打断一次（双爆），
+     * 和「双爆吞警徽」是同一条规则的两半：单爆只吞掉当前白天，警徽还挂着，
+     * 下一次天亮不再重新上警与首轮发言，而是保留未爆的警上候选人直接进入**退水**，
+     * 再进**警下投票**；若第二天在 PK 发言等警上流程中再被自爆打断一次（双爆），
      * 才补 [SheriffVacant] 把警徽彻底作废。
      */
     data class SheriffPostponed(

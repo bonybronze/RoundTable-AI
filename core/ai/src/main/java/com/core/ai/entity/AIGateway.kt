@@ -143,7 +143,7 @@ class AIGateway(
         val combined = coroutineScope {
             groups.map { group ->
                 async {
-                    val fetched = if (group.apiKey.isBlank() && baseUrl.isBlank()) {
+                    val fetched = if (baseUrl.isBlank()) {
                         null
                     } else {
                         WebRepository.instance

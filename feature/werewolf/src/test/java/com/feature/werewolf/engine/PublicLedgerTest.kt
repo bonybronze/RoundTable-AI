@@ -265,4 +265,52 @@ class PublicLedgerTest {
         assertFalse("条件改投不应贴「话和票对不上」：$text", text.contains("话和票对不上"))
         assertTrue("投主选 11 号照常核对一致：$text", text.contains("6 号说投 11 号，实际投了 11 号"))
     }
+
+    @Test
+    fun `讨论尚未投票时每说完一句就先呈现已表态票向，投票后自动切为票型对账`() {
+        val m1 = speech(1, "我这一票投 4 号。")
+        val m2 = WerewolfMessage(
+            day = 1,
+            phase = Phase.DAY_DISCUSSION,
+            seat = 2,
+            kind = MessageKind.SPEECH,
+            text = "若 4 号继续打 1 号我就改投 4 号，否则先出 6 号。",
+            facts = SpeechLedgerFacts(
+                voteTarget = 6,
+                conditionalVoteTargets = listOf(4),
+            ),
+        )
+        val beforeVote = PublicLedger.of(table(m1, m2))
+        assertTrue("第 1 位刚说完就要能看见已表态票向：$beforeVote", beforeVote.contains("1 号说投 4 号"))
+        assertTrue("条件表态也要在未投票时立即可见：$beforeVote", beforeVote.contains("2 号说投 6 号（条件改投 4号）"))
+        assertTrue("应标明待投票阶段：$beforeVote", beforeVote.contains("第 1 天已表态票向（待投票）"))
+
+        val afterVote = PublicLedger.of(table(m1, m2, ballot(1, 1 to 4, 2 to 6)))
+        assertFalse("投票完成后不再重复挂待投票区：$afterVote", afterVote.contains("待投票"))
+        assertTrue("投票完成后归入票型对账：$afterVote", afterVote.contains("第 1 天票型对账"))
+        assertTrue("对账明细保留：$afterVote", afterVote.contains("1 号说投 4 号，实际投了 4 号"))
+    }
+
+    @Test
+    fun `后置条件假设句不误抽成已验人结果，女巫报药附带发言当天提示`() {
+        val text = PublicLedger.of(
+            table(
+                speech(
+                    11,
+                    "我是预言家，我验了3号，金水。8在我的警徽流里，我验他是好人的情况下，我出局，警徽给他，他来带队。",
+                    day = 1,
+                    phase = Phase.DAY_DISCUSSION,
+                ),
+                speech(
+                    4,
+                    "我是4号女巫，首夜救8，次夜毒3。",
+                    day = 2,
+                    phase = Phase.DAY_DISCUSSION,
+                ),
+            )
+        )
+        assertTrue("3 号金水应正常记录：$text", text.contains("11 号称第 1 天验 3 号是好人"))
+        assertFalse("假设条件「我验他是好人的情况下」绝不能误记成已验 8 号：$text", text.contains("验 8 号"))
+        assertTrue("女巫用药应明确提示按发言当天记账：$text", text.contains("仅按发言当天记账，具体第几夜救/毒以原发言为准"))
+    }
 }

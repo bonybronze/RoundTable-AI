@@ -6,6 +6,12 @@
   内网自建网关如果需要 http，请让用户走 https 反代。
 -->
 <network-security-config>
+    <!-- 仅对本地回环放行 HTTP（供本地 Ollama / 模拟器调试），其余地址仍禁明文防泄漏 Key -->
+    <domain-config cleartextTrafficPermitted="true">
+        <domain includeSubdomains="false">localhost</domain>
+        <domain includeSubdomains="false">127.0.0.1</domain>
+        <domain includeSubdomains="false">10.0.2.2</domain>
+    </domain-config>
     <base-config cleartextTrafficPermitted="false">
         <trust-anchors>
             <certificates src="system" />

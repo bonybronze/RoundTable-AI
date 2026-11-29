@@ -43,6 +43,16 @@ data class WerewolfGame(
     val ghostWolves: Set<Int> = emptySet(),
     /** 本夜守卫守了谁。null 表示空守。 */
     val tonightGuardedSeat: Int? = null,
+    /** 本夜摄梦人梦游谁。null 表示今夜未梦。 */
+    val tonightDreamedSeat: Int? = null,
+    /** 上一夜摄梦人梦游谁。连续两夜梦同一人直接致死。 */
+    val lastDreamedSeat: Int? = null,
+    /** 本夜狼美人魅惑谁。null 表示未魅惑。 */
+    val tonightCharmedSeat: Int? = null,
+    /** 上一夜狼美人魅惑谁。不能连续两夜魅惑同一人。 */
+    val lastCharmedSeat: Int? = null,
+    /** 骑士是否已经使用过决斗技能（每局仅限一次）。 */
+    val knightUsed: Boolean = false,
     /**
      * 头狼昨晚定的战术原文（刀口、白天谁跳预言家、谁冲锋）。
      *
@@ -87,6 +97,10 @@ data class WerewolfGame(
     val pendingDawn: PendingDawn? = null,
     /** 预言家历史查验，私有信息。 */
     val seerChecks: List<SeerCheck> = emptyList(),
+    /** 石像鬼历史查验，私有信息。 */
+    val gargoyleChecks: List<GargoyleCheck> = emptyList(),
+    /** 守墓人历史验尸记录，私有信息。 */
+    val gravekeeperChecks: List<GravekeeperCheck> = emptyList(),
     val voteRound: Int = 1,
     /** 平票加投时只允许投给平票的这几个人。null 表示全员可投。 */
     val voteCandidates: List<Int>? = null,
@@ -238,14 +252,37 @@ data class WerewolfGame(
     fun aliveWolves(): List<WerewolfPlayer> = alivePlayers.filter { it.role.isWerewolf }
 
     /**
-     * 今晚狼队环节的参与座位：活着的狼 + 自爆后还没走的狼（见 [ghostWolves]）。
-     *
-     * 夜间商议、定刀、狼队播报的观众全都走这个名单，而不是 [aliveWolves]：
-     * 自爆狼已经算死，但这一夜还在桌上，不把他算进来就会出现「他说了话却看不见」
-     * 或者「他的票不算数」这种规则和实现打架的情况。
+     * 石像鬼是否已经接管主狼队夜刀。
+     * 场上只要还存在存活（或当夜自爆尚在桌上）的非石像鬼狼队友，石像鬼就处于独狼侦察状态，
+     * 不进狼队夜聊也不认识队友；其余狼队友全部出局后，石像鬼自动加入/接管主狼队下刀。
      */
-    fun nightWolfSeats(): List<Int> =
-        (aliveWolves().map { it.seat } + ghostWolves).distinct().sorted()
+    fun gargoyleJoinedPack(): Boolean = players.none {
+        (it.alive || it.seat in ghostWolves) &&
+            it.role.isWerewolf &&
+            it.role != WerewolfRole.GARGOYLE
+    }
+
+    /**
+     * 今晚主狼队环节的参与座位：活着的狼 + 自爆后还没走的狼（不含尚未接刀的石像鬼）。
+     */
+    fun nightWolfSeats(): List<Int> {
+        val excludeGargoyle = !gargoyleJoinedPack()
+        val aliveIds = aliveWolves()
+            .filter { !excludeGargoyle || it.role != WerewolfRole.GARGOYLE }
+            .map { it.seat }
+        return (aliveIds + ghostWolves).distinct().sorted()
+    }
+
+    /** 某个狼人座位当前能看见的狼队友名单（石像鬼未接刀前彼此互不可见）。 */
+    fun visiblePackMates(seat: Int): List<WerewolfPlayer> {
+        val self = playerAt(seat)
+        if (!self.role.isWerewolf) return emptyList()
+        if (self.role == WerewolfRole.GARGOYLE && !gargoyleJoinedPack()) return emptyList()
+        return wolves().filter {
+            it.seat != seat &&
+                (it.role != WerewolfRole.GARGOYLE || (self.role == WerewolfRole.GARGOYLE && gargoyleJoinedPack()))
+        }
+    }
 
     /** [nightWolfSeats] 对应的玩家，含已出局的自爆狼。 */
     fun nightWolves(): List<WerewolfPlayer> = nightWolfSeats().map { playerAt(it) }
@@ -288,7 +325,7 @@ data class WerewolfGame(
      */
     fun currentRoundSpeakers(): List<Int> = when (phase) {
         Phase.DAY_DISCUSSION -> if (speechDirectionPending) emptyList() else discussionOrder
-        Phase.DAY_SHERIFF_SPEECH -> sheriffCandidates.sorted()
+        Phase.DAY_SHERIFF_SPEECH -> sheriffSpeechOrder
         Phase.DAY_LAST_WORDS -> pendingLastWords
         Phase.NIGHT_WOLF_CHAT -> nightWolfSpeechOrder()
         else -> emptyList()
@@ -340,6 +377,26 @@ data class WerewolfGame(
      */
     val guardTargets: List<Int> get() = aliveSeats.filter { it != lastGuardedSeat }
 
+    /** 摄梦人今晚能梦的人：除自己外的全部存活玩家（允许连梦两夜同一人以触发梦死）。 */
+    val dreamTargets: List<Int>
+        get() = alivePlayers.filter { it.role != WerewolfRole.DREAM_WEAVER }.map { it.seat }
+
+    /** 狼美人今晚能魅惑的人：除自己外、且不是昨夜魅惑过的存活玩家。 */
+    val charmTargets: List<Int>
+        get() = alivePlayers
+            .filter { it.role != WerewolfRole.BEAUTY_WOLF && it.seat != lastCharmedSeat }
+            .map { it.seat }
+
+    /** 骑士此刻能否发动决斗：白天讨论阶段（投票前）、活着、是骑士且尚未用过决斗。 */
+    fun canKnightDuel(seat: Int): Boolean {
+        val p = playerAt(seat)
+        return phase == Phase.DAY_DISCUSSION && !knightUsed && p.alive && p.role == WerewolfRole.KNIGHT
+    }
+
+    /** 骑士决斗的合法目标：除自己外的存活玩家。 */
+    fun knightDuelTargets(seat: Int): List<Int> =
+        if (!canKnightDuel(seat)) emptyList() else aliveSeats.filter { it != seat }
+
     /**
      * 有资格投票的座位。
      *
@@ -359,7 +416,7 @@ data class WerewolfGame(
      * **本轮**放逐投票有票的座位。
      *
      * 首轮人人有票；平票进入 PK 后，**PK 台上的人不能投自己那一轮**，
-     * 其余所有存活玩家（含上一轮投过的人）都能投——这是网易狼人杀的 PK 规则。
+     * 其余所有存活玩家（含上一轮投过的人）都能投——这是主流竞技规则的 PK 口径。
      * 台上是 [voteCandidates]，所以排除它；不是把候选和投票人混为一个集合。
      */
     val exileVoters: List<Int>
@@ -409,6 +466,19 @@ data class WerewolfGame(
      *    警徽顺延期间（竞选被打断）、双爆作废、警长死了没交接，都会落到这一条。
      */
     val discussionOrder: List<Int> get() = discussionOrderFor(speechDirection)
+
+    /**
+     * 警长竞选发言顺序（含平票 PK）：竞选期间尚未选出警长，起点候选人与顺/逆方向由系统随机指定，
+     * 同局同一轮次可确定性重算，避免 1 号永久固定先手。
+     */
+    val sheriffSpeechOrder: List<Int>
+        get() {
+            val sorted = sheriffCandidates.sorted()
+            if (sorted.size <= 1) return sorted
+            val seed = day * 31 + sheriffRound * 97 + players.hashCode() * 17 + sorted.hashCode()
+            val rng = Random(seed)
+            return turnOrder(sorted, sorted[rng.nextInt(sorted.size)], rng.nextBoolean())
+        }
 
     /**
      * 按指定方向排出的发言顺序，给「警长还没选」的那一步用：
@@ -542,7 +612,13 @@ data class WerewolfGame(
         if (!canTransferBadge(seat)) return false
         val player = playerAt(seat)
         return when (player.deathCause) {
-            DeathCause.HUNTER_SHOOT, DeathCause.SELF_EXPLODE -> true
+            DeathCause.HUNTER_SHOOT,
+            DeathCause.SELF_EXPLODE,
+            DeathCause.WHITE_WOLF_TAKE,
+            DeathCause.KNIGHT_DUEL,
+            DeathCause.DREAM_KILL,
+            DeathCause.DREAM_LINK,
+            DeathCause.CHARM_LINK -> true
             DeathCause.WOLF_KILL, DeathCause.WITCH_POISON -> (player.deathDay ?: day) > 1
             DeathCause.EXILE, null -> false
         }
@@ -572,7 +648,7 @@ data class WerewolfGame(
     /**
      * **本轮**警长投票有票的座位。
      *
-     * 首轮只有警下能投（[sheriffVoters]）；平票 PK 后按网易狼人杀的规则改成
+     * 首轮只有警下能投（[sheriffVoters]）；平票 PK 后按主流竞技规则改成
      * **PK 台上的人不投，其余所有本轮在场玩家都能投**——包括上过警但没进 PK 的人。
      * 这是用户拍板的新口径，和首轮的「上警就不能投」是两回事，别混用。
      */
@@ -606,8 +682,23 @@ data class WerewolfGame(
             }
         }
         val next = copy(tonightGuardedSeat = targetSeat)
-        // 狼人一定在场上（判胜负会先把狼全灭的局结束掉），所以直接进狼人商议
-        return next.copy(phase = Phase.NIGHT_WOLF_CHAT)
+        // 顺序调度兼容路径：守卫之后若有存活摄梦人则进摄梦，否则直接进狼人商议。
+        return next.copy(
+            phase = if (next.hasAliveRole(WerewolfRole.DREAM_WEAVER)) Phase.NIGHT_DREAM else Phase.NIGHT_WOLF_CHAT
+        )
+    }
+
+    /**
+     * 摄梦人入梦。先于并独立于狼刀与女巫，因此同样看不到刀口。
+     * 连续两夜梦游同一人将触发梦死（在天亮结算）。[targetSeat] 为 null 表示今夜不梦。
+     */
+    fun dreamWeaverDream(targetSeat: Int?): WerewolfGame {
+        require(phase == Phase.NIGHT_DREAM) { "当前不是摄梦人行动阶段：$phase" }
+        check(hasAliveRole(WerewolfRole.DREAM_WEAVER)) { "没有存活的摄梦人" }
+        if (targetSeat != null) {
+            require(targetSeat in dreamTargets) { "只能梦游除自己外的存活玩家，$targetSeat 号不在可选列表" }
+        }
+        return copy(tonightDreamedSeat = targetSeat, phase = Phase.NIGHT_WOLF_CHAT)
     }
 
     /**
@@ -683,6 +774,37 @@ data class WerewolfGame(
 
         val check = SeerCheck(day = day, targetSeat = targetSeat, isWerewolf = isWerewolf(targetSeat))
         return copy(seerChecks = seerChecks + check).advanceAfterSeer()
+    }
+
+    /** 石像鬼独狼查验具体底牌。未接刀前与狼队互不见面，也不参与定刀。 */
+    fun gargoyleInspect(targetSeat: Int): WerewolfGame {
+        require(phase == Phase.NIGHT_GARGOYLE) { "当前不是石像鬼查验阶段：$phase" }
+        val gargoyle = alivePlayers.firstOrNull { it.role == WerewolfRole.GARGOYLE }
+            ?: throw IllegalStateException("没有存活的石像鬼")
+        require(!gargoyleJoinedPack()) { "其余狼队友已全部出局，石像鬼已接管狼刀，不再查验" }
+        require(targetSeat in aliveSeats) { "只能查验存活玩家，$targetSeat 号不在存活列表" }
+        require(targetSeat != gargoyle.seat) { "石像鬼不能查验自己" }
+
+        val check = GargoyleCheck(day = day, targetSeat = targetSeat, role = playerAt(targetSeat).role)
+        return copy(gargoyleChecks = gargoyleChecks + check).advanceAfterGargoyle()
+    }
+
+    /**
+     * 狼美人魅惑。在狼人定刀之后、与女巫互相隔离行动；不能连续两夜魅惑同一人。
+     */
+    fun beautyCharm(targetSeat: Int?): WerewolfGame {
+        require(phase == Phase.NIGHT_CHARM) { "当前不是狼美人魅惑阶段：$phase" }
+        check(hasAliveRole(WerewolfRole.BEAUTY_WOLF)) { "没有存活的狼美人" }
+        if (targetSeat != null) {
+            require(targetSeat in charmTargets) {
+                if (targetSeat == lastCharmedSeat) {
+                    "狼美人不能连续两夜魅惑同一人（$targetSeat 号）"
+                } else {
+                    "只能魅惑除自己外的存活玩家，$targetSeat 号不在可选列表"
+                }
+            }
+        }
+        return copy(tonightCharmedSeat = targetSeat).advanceAfterCharm()
     }
 
     /**
@@ -853,7 +975,11 @@ data class WerewolfGame(
             )
         )
         if (targetSeat != null) {
-            next = next.applyDeaths(listOf(targetSeat to DeathCause.HUNTER_SHOOT))
+            val (afterShot, linked) = next.applyDeathsWithLinks(listOf(targetSeat to DeathCause.HUNTER_SHOOT))
+            next = afterShot
+            if (linked.isNotEmpty()) {
+                next = next.copy(history = next.history + GameEvent.LinkedDeath(next.day, linked))
+            }
         }
         // 开枪（或放弃）之后才判胜负：猎人那一枪可能打断绑票，
         // 狼王那一枪则可能在狼队全灭后靠屠边翻盘。
@@ -868,18 +994,12 @@ data class WerewolfGame(
                 history = next.history + GameEvent.GameOver(next.day, winnerFaction),
             )
         }
-        // 被枪带走的警长：**不留遗言，但警徽还是要交**。
-        // 这两件事经常被混成一件，其实是两条规则：
-        // - 遗言是「出局后能不能说话」，枪杀者不能说；
-        // - 警徽移交是「警长一死就必须处理的东西」，任何死因都躲不掉，否则那 1.5 票
-        //   连同归票权一起凭空消失，等于猎人一枪白送好人一张牌。
-        // 所以这里不 dropDeadBadge()，而是给他一个「只交徽、不说话」的位置：
-        // 复用遗言阶段，lastWords() 看到 canTransferBadge 就只问交徽。
-        val shotSheriff = targetSeat?.takeIf { next.sheriffSeat == it }
+        // 被枪带走（或连带死）的警长：**不留遗言，但警徽还是要交**。
+        val shotSheriff = next.sheriffSeat?.takeIf { !next.playerAt(it).alive && it !in next.pendingLastWords }
         if (shotSheriff != null) {
             return next.copy(
                 phase = Phase.DAY_LAST_WORDS,
-                pendingLastWords = (next.pendingLastWords + shotSheriff).distinct(),
+                pendingLastWords = (next.pendingLastWords + shotSheriff).distinct().sorted(),
                 // 交完徽回到开枪前本该去的地方：天亮被刀回白天开场，白天被票出入夜
                 afterLastWordsPhase = afterHunterPhase,
                 pendingHunterSeat = null,
@@ -991,7 +1111,7 @@ data class WerewolfGame(
      * 首轮还把自己排除在投票之外。
      *
      * 平票进入 PK：平票的那几位再各说一轮，然后重投。**PK 轮的投票权按
-     * 网易狼人杀：台上的人不能投，其余所有存活玩家都能投**（含上过警但没进 PK 的人）。
+     * 主流竞技规则：台上的人不能投，其余所有存活玩家都能投**（含上过警但没进 PK 的人）。
      * 第二轮再平票就警徽流失——本局没有警长。
      *
      * 注意这里**没有 1.5 票**：警长还没选出来，这个权重只属于「已经当上警长的人」。
@@ -1132,7 +1252,6 @@ data class WerewolfGame(
         var next = applyDeaths(listOf(seat to DeathCause.SELF_EXPLODE))
         // 出局立刻生效，但当夜狼队还要跟他商量：放进 ghost 名单，定刀结束才清掉。
         next = next.copy(ghostWolves = next.ghostWolves + seat)
-        next = next.copy(history = next.history + GameEvent.WolfExploded(next.day, seat))
 
         if (wasCampaigning) {
             val voids = next.sheriffElectionVoids + 1
@@ -1147,20 +1266,19 @@ data class WerewolfGame(
                         GameEvent.SheriffVacant(next.day, "连续两次竞选被自爆打断，警徽流失"),
                 )
             } else {
+                // 单爆顺延到次日：保留剩余警上候选人与全部上警名单（sheriffRunners），
+                // 第二天不再重新上警与竞选发言，而是直接进入退水与警下投票阶段。
                 next.copy(
-                    sheriffCandidates = emptyList(),
-                    sheriffRunners = emptyList(),
+                    sheriffCandidates = next.sheriffCandidates.filter { it != seat },
                     sheriffRound = 1,
                     sheriffElectionVoids = voids,
                     history = next.history + GameEvent.SheriffPostponed(next.day, seat),
                 )
             }
-            // 竞选自爆会把死讯的公布时机一起炸掉：有警长时，昨夜死讯压在
-            // pendingDawn 里等竞选结束才说（见 [settleNight]）。自爆直接跳过竞选，
-            // 这里不补的话，首夜死者会在一句「昨夜谁倒牌」都没播过的情况下直接留遗言，
-            // 而下一夜结算会把 pendingDawn 覆盖掉——这条死讯就永久消失了。
+            // 先补播压在 pendingDawn 里的昨夜死讯，再播「自爆直接进入黑夜」，避免先入夜后天亮。
             next = next.publishDawnIfHeld()
         }
+        next = next.copy(history = next.history + GameEvent.WolfExploded(next.day, seat))
 
         val winnerFaction = next.evaluateWinner()
         if (winnerFaction == Faction.GOOD) {
@@ -1196,6 +1314,90 @@ data class WerewolfGame(
             )
         }
 
+        if (pending.isEmpty()) {
+            return next.startNextNight()
+        } else {
+            return next.copy(
+                phase = Phase.DAY_LAST_WORDS,
+                pendingLastWords = pending,
+                afterLastWordsPhase = Phase.NIGHT_WOLF,
+            )
+        }
+    }
+
+    /**
+     * 白狼王主动自爆：不传 [targetSeat] 时等价于普通狼人自爆；
+     * 传入 [targetSeat] 时为「自爆并带走一人」——若正值警长竞选，直接作废警徽并立即入夜；
+     * 被带走者无遗言且不能开枪（若恰好是警长仍需处理警徽）。
+     */
+    fun whiteWolfExplode(seat: Int, targetSeat: Int?): WerewolfGame {
+        if (targetSeat == null) return wolfExplode(seat)
+        require(phase == Phase.DAY_DISCUSSION || phase == Phase.DAY_SHERIFF_SPEECH) {
+            "只有白天的发言环节可以自爆带人：$phase"
+        }
+        val player = playerAt(seat)
+        require(player.alive) { "$seat 号已经出局" }
+        require(player.role == WerewolfRole.WHITE_WOLF_KING) { "只有白狼王可以自爆带人" }
+        val wasCampaigning = phase == Phase.DAY_SHERIFF_SPEECH
+        val legalTargets = if (wasCampaigning) sheriffEligibleSeats else aliveSeats
+        require(targetSeat != seat && targetSeat in legalTargets) {
+            "白狼王自爆只能带走除自己外的在场玩家，$targetSeat 号不在合法目标中"
+        }
+
+        val deaths = buildList {
+            add(seat to DeathCause.SELF_EXPLODE)
+            if (playerAt(targetSeat).alive) add(targetSeat to DeathCause.WHITE_WOLF_TAKE)
+        }
+        var (next, linked) = applyDeathsWithLinks(deaths)
+        next = next.copy(ghostWolves = next.ghostWolves + seat)
+        if (targetSeat == next.pendingHunterSeat) {
+            next = next.copy(pendingHunterSeat = null)
+        }
+        if (wasCampaigning) {
+            next = next.copy(
+                sheriffCandidates = emptyList(),
+                sheriffRunners = emptyList(),
+                sheriffRound = 1,
+                sheriffElectionDone = true,
+                sheriffElectionVoids = next.sheriffElectionVoids + 1,
+                history = next.history + GameEvent.SheriffVacant(next.day, "白狼王自爆带人，警徽流失"),
+            ).publishDawnIfHeld()
+        }
+        next = next.copy(history = next.history + GameEvent.WhiteWolfExploded(next.day, seat, targetSeat))
+        if (linked.isNotEmpty()) {
+            next = next.copy(history = next.history + GameEvent.LinkedDeath(next.day, linked))
+        }
+
+        val winnerFaction = next.evaluateWinner()
+        if (winnerFaction == Faction.GOOD) {
+            return next.copy(
+                phase = Phase.FINISHED,
+                winner = winnerFaction,
+                pendingHunterSeat = null,
+                history = next.history + GameEvent.GameOver(next.day, winnerFaction),
+            )
+        }
+
+        val pending = buildList {
+            addAll(next.pendingLastWords)
+            val sheriff = next.sheriffSeat
+            if (sheriff != null && !next.playerAt(sheriff).alive && sheriff !in this) add(sheriff)
+        }.sorted()
+
+        if (next.pendingHunterSeat != null) {
+            return next.copy(
+                phase = Phase.HUNTER_SHOOT,
+                afterHunterPhase = Phase.NIGHT_WOLF,
+                pendingLastWords = pending,
+            )
+        }
+        if (winnerFaction != null) {
+            return next.copy(
+                phase = Phase.FINISHED,
+                winner = winnerFaction,
+                history = next.history + GameEvent.GameOver(next.day, winnerFaction),
+            )
+        }
         return if (pending.isEmpty()) {
             next.startNextNight()
         } else {
@@ -1204,6 +1406,62 @@ data class WerewolfGame(
                 pendingLastWords = pending,
                 afterLastWordsPhase = Phase.NIGHT_WOLF,
             )
+        }
+    }
+
+    /**
+     * 骑士白天翻牌决斗：每局一次，在白天讨论放逐前主动发起。
+     * - 决斗命中狼人阵营：狼人立即出局（不能开枪，但若连带出局则按规则清算）并跳过今天投票直接入夜；
+     * - 决斗对象为好人：骑士以死谢罪出局，今天讨论与放逐投票继续进行。
+     */
+    fun knightDuel(knightSeat: Int, targetSeat: Int): WerewolfGame {
+        require(phase == Phase.DAY_DISCUSSION) { "骑士只能在白天讨论阶段发动决斗：$phase" }
+        require(!knightUsed) { "骑士本局已经发动过决斗" }
+        val knight = playerAt(knightSeat)
+        require(knight.alive && knight.role == WerewolfRole.KNIGHT) { "$knightSeat 号不是存活骑士" }
+        require(targetSeat != knightSeat && targetSeat in aliveSeats) {
+            "决斗目标必须是除自己外的存活玩家，$targetSeat 号不合法"
+        }
+
+        val hitWolf = isWerewolf(targetSeat)
+        val fallen = if (hitWolf) targetSeat else knightSeat
+        var (next, linked) = copy(knightUsed = true)
+            .applyDeathsWithLinks(listOf(fallen to DeathCause.KNIGHT_DUEL))
+        next = next.copy(history = next.history + GameEvent.KnightDuel(next.day, knightSeat, targetSeat, hitWolf))
+        if (linked.isNotEmpty()) {
+            next = next.copy(history = next.history + GameEvent.LinkedDeath(next.day, linked))
+        }
+
+        val winnerFaction = next.evaluateWinner()
+        if (winnerFaction != null) {
+            return next.copy(
+                phase = Phase.FINISHED,
+                winner = winnerFaction,
+                history = next.history + GameEvent.GameOver(next.day, winnerFaction),
+            )
+        }
+
+        val deadSheriff = next.sheriffSeat?.takeIf { !next.playerAt(it).alive }
+        return if (hitWolf) {
+            if (deadSheriff != null) {
+                next.copy(
+                    phase = Phase.DAY_LAST_WORDS,
+                    pendingLastWords = listOf(deadSheriff),
+                    afterLastWordsPhase = Phase.NIGHT_WOLF,
+                )
+            } else {
+                next.startNextNight()
+            }
+        } else {
+            if (deadSheriff != null) {
+                next.copy(
+                    phase = Phase.DAY_LAST_WORDS,
+                    pendingLastWords = listOf(deadSheriff),
+                    afterLastWordsPhase = Phase.DAY_DISCUSSION,
+                )
+            } else {
+                next
+            }
         }
     }
 
@@ -1224,6 +1482,20 @@ data class WerewolfGame(
     }
 
     private fun advanceAfterSeer(): WerewolfGame =
+        if (hasAliveRole(WerewolfRole.GARGOYLE) && !gargoyleJoinedPack()) {
+            copy(phase = Phase.NIGHT_GARGOYLE)
+        } else {
+            advanceAfterGargoyle()
+        }
+
+    private fun advanceAfterGargoyle(): WerewolfGame =
+        if (hasAliveRole(WerewolfRole.BEAUTY_WOLF)) {
+            copy(phase = Phase.NIGHT_CHARM)
+        } else {
+            advanceAfterCharm()
+        }
+
+    private fun advanceAfterCharm(): WerewolfGame =
         if (hasAliveRole(WerewolfRole.WITCH)) {
             copy(phase = Phase.NIGHT_WITCH)
         } else {
@@ -1231,22 +1503,13 @@ data class WerewolfGame(
             copy(phase = Phase.DAWN_SETTLE)
         }
 
-    /**
-     * 这一夜的狼刀是否真的造成了死亡。
-     *
-     * 三种落空方式：**女巫用了解药**、**守卫守中了同一个人**，
-     * 以及这两种保护**同时**落在他身上。
-     *
-     * **同守同救按「同归于尽」处理**（守救同归，线下经典规则）：
-     * 守卫守了他，女巫也救了他，人还是死。
-     *
-     * 代价是女巫和守卫互相不知道对方做了什么——他们各自只知道自己那一半，
-     * 所以这种死法在牌桌上看起来就是「明明守了又救了，怎么还是死了」。
-     * 因此规则说明里必须把这条写给所有人（见 [WerewolfPrompt.ruleBrief]），
-     * 复盘的夜间明细里也要单独写一行，别让人以为引擎算错了。
-     */
+    /** 摄梦人当夜梦游保护是否生效（连梦同一人两夜时不保护而是直接致死）。 */
+    private fun isDreamProtected(seat: Int): Boolean =
+        seat == tonightDreamedSeat && tonightDreamedSeat != lastDreamedSeat
+
     private fun wolfKillDeath(healed: Boolean): Pair<Int, DeathCause>? {
         val victim = tonightVictim ?: return null
+        if (isDreamProtected(victim)) return null
         val guarded = victim == tonightGuardedSeat
         // 守救同归：两种保护叠在一起，人还是死
         if (guarded && healed) return victim to DeathCause.WOLF_KILL
@@ -1255,39 +1518,31 @@ data class WerewolfGame(
         return victim to DeathCause.WOLF_KILL
     }
 
-    /**
-     * 结算天亮。
-     *
-     * [healed] 必须由调用方传入，不能靠「刀口没死」反推：万一女巫毒的人和狼刀的人是同一个，
-     * 那个人照样会死，反推就会把「用过解药」记成「没用」，复盘里那一夜就解释不通了。
-     * 同样的道理，[NightRecord.guarded] 也照抄本夜的守护，而不是「谁没死所以守对了」。
-     *
-     * [mutualProtection] 是「守救同归」：守卫守了他，女巫也救了他，人还是死了。
-     * 它要单独记一笔，否则复盘里只会看到「狼刀 X 号，守卫守了 X 号，女巫救了 X 号，
-     * 然后 X 号死了」——看起来像引擎算错了。
-     */
-    /**
-     * 天亮统一结算（[Phase.DAWN_SETTLE] 节点调用）。
-     *
-     * 所有夜间行动（守卫守护、狼人定刀、预言家查验、女巫用药）都已只写状态、不结算，
-     * 到这里一次性读齐 [tonightVictim] / [tonightGuardedSeat] / 女巫本夜决定，算出死亡、
-     * 胜负、猎人开枪和天亮播报。三路并发因此不依赖行动顺序。
-     */
     internal fun settlePendingNight(): WerewolfGame {
         require(phase == Phase.DAWN_SETTLE) { "当前不是天亮结算阶段：$phase" }
         val heal = witch.nightHeal
         val poison = witch.nightPoison
+        val dreamKilled = tonightDreamedSeat?.takeIf { it == lastDreamedSeat && playerAt(it).alive }
         val deaths = buildList {
             wolfKillDeath(healed = heal)?.let { add(it) }
-            // 毒药无视守护：守卫挡的是刀，不是药
-            if (poison != null) add(poison to DeathCause.WITCH_POISON)
+            // 毒药无视守护，但当夜梦游免疫毒药
+            if (poison != null && !isDreamProtected(poison)) {
+                add(poison to DeathCause.WITCH_POISON)
+            }
+            if (dreamKilled != null) {
+                add(dreamKilled to DeathCause.DREAM_KILL)
+            }
         }
         return settleNight(
             deaths,
             witch,
             healed = heal,
-            // 守救同归：守卫守的正是刀口，女巫又用了药
-            mutualProtection = heal && tonightVictim != null && tonightVictim == tonightGuardedSeat,
+            // 守救同归：守卫守的正是刀口，女巫又用了药，且未被摄梦人梦游免疫
+            mutualProtection = heal &&
+                tonightVictim != null &&
+                tonightVictim == tonightGuardedSeat &&
+                !isDreamProtected(tonightVictim),
+            dreamKilled = dreamKilled != null,
         )
     }
 
@@ -1296,10 +1551,11 @@ data class WerewolfGame(
         stock: WitchStock,
         healed: Boolean = false,
         mutualProtection: Boolean = false,
+        dreamKilled: Boolean = false,
     ): WerewolfGame {
-        // 同一夜可能有两个来源指向同一个人（狼刀 + 女巫毒）。播报、复盘记录、玩家死因
-        // 三处必须只算一次，否则会出现「6 号、6 号出局」和「记为毒死却照常开枪」。
-        val merged = mergeDeaths(deaths)
+        // 先合并直接死因（刀/毒/梦死），再扩展夜间连带死因（摄梦人/狼美人出局连带）。
+        val primaryMerged = mergeDeaths(deaths)
+        val merged = expandDawnLinks(primaryMerged)
         var next = copy(witch = stock).applyDeaths(merged)
         val deadSeats = merged.map { it.first }.sorted()
         // 熊在结算完之后判断：他可能刚死，左右邻居也可能刚死。只看天亮那一刻的存活状态，
@@ -1336,6 +1592,9 @@ data class WerewolfGame(
                 poisonTarget = merged.firstOrNull { it.second == DeathCause.WITCH_POISON }?.first,
                 deaths = deadSeats,
                 mutualProtection = mutualProtection,
+                dreamed = tonightDreamedSeat,
+                dreamKilled = dreamKilled,
+                charmed = tonightCharmedSeat,
             ),
         )
 
@@ -1431,13 +1690,14 @@ data class WerewolfGame(
             ).startNextNight()
         }
 
-        var next = copy(ballots = thisRound, voteRounds = voteRounds + round)
-            .applyDeaths(listOf(exiled to DeathCause.EXILE))
-        next = next.copy(history = next.history + GameEvent.Exiled(next.day, exiled, voteCount))
+        val (withDeaths, linked) = copy(ballots = thisRound, voteRounds = voteRounds + round)
+            .applyDeathsWithLinks(listOf(exiled to DeathCause.EXILE))
+        var next = withDeaths.copy(history = withDeaths.history + GameEvent.Exiled(withDeaths.day, exiled, voteCount))
+        if (linked.isNotEmpty()) {
+            next = next.copy(history = next.history + GameEvent.LinkedDeath(next.day, linked))
+        }
 
-        // 和 settleNight 同一条时序，但要多等一种情况：
-        // 好人赢（狼全灭）通常立即终局，可如果出局的是狼王，他那最后一枪可能带走
-        // 最后一神 / 最后一民，当场把胜负翻过来——所以开枪者存在时无论哪边赢都要等枪响。
+        // 好人赢通常立即终局，可若出局的是狼王，他那一枪可能带走最后一神/最后民翻盘——等枪响。
         val winnerFaction = next.evaluateWinner()
         val shooterRole = next.playerAt(exiled).role
         val canShoot = shooterRole.canShootOnDeath
@@ -1449,13 +1709,15 @@ data class WerewolfGame(
             )
         }
 
-        // 被放逐的人一定留遗言（这是他被冤枉后唯一能说话的机会）。
-        // 如果他能开枪，顺序是**先遗言、再开枪**——枪是死前最后一张牌，
-        // 先说两句再放，才解释得清他为什么带走这个人。
-        // 上面特意没在有开枪者时终局，就是为了走到这里。
+        // 被放逐的人一定留遗言；若连带出局者恰好持有警徽，一并加入队列进行无遗言交徽。
+        val lastWordQueue = buildList {
+            add(exiled)
+            val sheriff = next.sheriffSeat
+            if (sheriff != null && !next.playerAt(sheriff).alive && sheriff !in this) add(sheriff)
+        }
         return next.copy(
             phase = Phase.DAY_LAST_WORDS,
-            pendingLastWords = listOf(exiled),
+            pendingLastWords = lastWordQueue,
             afterLastWordsPhase = if (canShoot) Phase.HUNTER_SHOOT else Phase.NIGHT_WOLF,
             pendingHunterSeat = if (canShoot) exiled else null,
             afterHunterPhase = Phase.NIGHT_WOLF,
@@ -1485,37 +1747,65 @@ data class WerewolfGame(
         }
     }
 
-    private fun startNextNight(): WerewolfGame = dropDeadBadge().copy(
-        day = day + 1,
-        // 有活着的守卫就先走守护阶段。守卫死了就不该再由他行动，
-        // 这个判断每夜现算，不能只看开局配置——否则守卫出局后全队会卡在一个永远不动的阶段
-        phase = if (hasAliveRole(WerewolfRole.GUARD)) Phase.NIGHT_GUARD else Phase.NIGHT_WOLF_CHAT,
-        // 本夜的守护变成「昨夜」，用来限制守卫不能连守同一人；空守就等于没有限制
-        lastGuardedSeat = tonightGuardedSeat,
-        tonightGuardedSeat = null,
-        // 清掉昨夜的女巫用药决定，新的一夜从零开始（库存 antidote/poison 保留）
-        witch = witch.copy(nightHeal = false, nightPoison = null),
-        wolfVotes = emptyMap(),
-        wolfVoteRound = 1,
-        tonightVictim = null,
-        // 头狼每晚重选：上一夜的头狼下一夜就该换人，否则他一个人扛所有战术，
-        // 其他狼永远只是附和
-        nightHead = null,
-        // 上一夜的战术到这儿就作废了，新的一夜由新的头狼重排
-        wolfPlan = null,
-        voteRound = 1,
-        voteCandidates = null,
-        ballots = emptyList(),
-        pendingHunterSeat = null,
-        // 竞选最多办到选出来为止（被自爆打断就顺延到下一天），跨夜时把选举过程的
-        // 中间状态收干净；sheriffElectionDone / sheriffElectionVoids 留着，
-        // 它们记录的是「办完了没有」和「被打断过几次」
-        sheriffCandidates = emptyList(),
-        sheriffRunners = emptyList(),
-        sheriffRound = 1,
-        pendingLastWords = emptyList(),
-        afterLastWordsPhase = Phase.DAY_DISCUSSION,
-    )
+    private fun startNextNight(): WerewolfGame {
+        val cleaned = dropDeadBadge()
+        val nextNightDay = cleaned.day + 1
+        // 守墓人第 2 夜起自动获知前一天白天被投票放逐者的阵营（无需唤醒等待）。
+        val exiledYesterday = cleaned.history
+            .filterIsInstance<GameEvent.Exiled>()
+            .lastOrNull { it.day == cleaned.day }
+            ?.seat
+        val updatedGraveChecks = if (
+            cleaned.hasAliveRole(WerewolfRole.GRAVEKEEPER) && exiledYesterday != null
+        ) {
+            cleaned.gravekeeperChecks + GravekeeperCheck(
+                day = nextNightDay,
+                exiledSeat = exiledYesterday,
+                isWerewolf = cleaned.isWerewolf(exiledYesterday),
+            )
+        } else {
+            cleaned.gravekeeperChecks
+        }
+        return cleaned.copy(
+            day = nextNightDay,
+            phase = cleaned.openingNightPhase(),
+            // 本夜守护/梦游/魅惑变成「昨夜」记录；今夜连接清零等新夜重新发动
+            lastGuardedSeat = cleaned.tonightGuardedSeat,
+            tonightGuardedSeat = null,
+            lastDreamedSeat = cleaned.tonightDreamedSeat,
+            tonightDreamedSeat = null,
+            lastCharmedSeat = cleaned.tonightCharmedSeat,
+            tonightCharmedSeat = null,
+            gravekeeperChecks = updatedGraveChecks,
+            // 清掉昨夜的女巫用药决定，新的一夜从零开始（库存 antidote/poison 保留）
+            witch = cleaned.witch.copy(nightHeal = false, nightPoison = null),
+            wolfVotes = emptyMap(),
+            wolfVoteRound = 1,
+            tonightVictim = null,
+            // 头狼每晚重选：上一夜的头狼下一夜就该换人，否则他一个人扛所有战术，
+            // 其他狼永远只是附和
+            nightHead = null,
+            // 上一夜的战术到这儿就作废了，新的一夜由新的头狼重排
+            wolfPlan = null,
+            voteRound = 1,
+            voteCandidates = null,
+            ballots = emptyList(),
+            pendingHunterSeat = null,
+            // 若竞选被单爆顺延（!sheriffElectionDone），保留剩余候选人与上警名单供次日直接进入退水阶段；
+            // 选举已结束则清干净。
+            sheriffCandidates = if (cleaned.sheriffElectionDone) emptyList() else cleaned.sheriffCandidates,
+            sheriffRunners = if (cleaned.sheriffElectionDone) emptyList() else cleaned.sheriffRunners,
+            sheriffRound = 1,
+            pendingLastWords = emptyList(),
+            afterLastWordsPhase = Phase.DAY_DISCUSSION,
+        )
+    }
+
+    private fun openingNightPhase(): Phase = when {
+        hasAliveRole(WerewolfRole.GUARD) -> Phase.NIGHT_GUARD
+        hasAliveRole(WerewolfRole.DREAM_WEAVER) -> Phase.NIGHT_DREAM
+        else -> Phase.NIGHT_WOLF_CHAT
+    }
 
     /**
      * 天亮之后先做什么。
@@ -1531,6 +1821,24 @@ data class WerewolfGame(
     private fun dayOpening(): WerewolfGame {
         val cleaned = if (pendingLastWords.contains(sheriffSeat)) this else dropDeadBadge()
         if (cleaned.config.hasSheriff && !cleaned.sheriffElectionDone) {
+            if (cleaned.sheriffElectionVoids > 0) {
+                val eligible = cleaned.sheriffEligibleSeats.toSet()
+                val remainingCandidates = cleaned.sheriffCandidates.filter { it in eligible }
+                return if (remainingCandidates.isEmpty()) {
+                    cleaned.copy(
+                        sheriffCandidates = emptyList(),
+                        sheriffRunners = emptyList(),
+                        sheriffElectionDone = true,
+                        history = cleaned.history + GameEvent.SheriffVacant(cleaned.day, "无人继续竞选，警徽流失"),
+                    ).afterSheriffElection()
+                } else {
+                    cleaned.copy(
+                        sheriffCandidates = remainingCandidates,
+                        sheriffRound = 1,
+                        phase = Phase.DAY_SHERIFF_WITHDRAW,
+                    )
+                }
+            }
             return cleaned.copy(phase = Phase.DAY_SHERIFF_SIGNUP)
         }
         return if (cleaned.pendingLastWords.isNotEmpty()) {
@@ -1637,14 +1945,55 @@ data class WerewolfGame(
     private fun mergeDeaths(deaths: List<Pair<Int, DeathCause>>): List<Pair<Int, DeathCause>> =
         deaths.groupBy { it.first }
             .map { (seat, causes) ->
-                val cause = if (causes.any { it.second == DeathCause.WITCH_POISON }) {
-                    DeathCause.WITCH_POISON
-                } else {
-                    causes.first().second
+                val cause = when {
+                    causes.any { it.second == DeathCause.WITCH_POISON } -> DeathCause.WITCH_POISON
+                    causes.any { it.second == DeathCause.DREAM_KILL } -> DeathCause.DREAM_KILL
+                    else -> causes.first().second
                 }
                 seat to cause
             }
             .sortedBy { it.first }
+
+    /** 扩展夜间结算时的连带出局（摄梦人死连带当夜梦游者；狼美人非毒非爆死连带魅惑者）。 */
+    private fun expandDawnLinks(primary: List<Pair<Int, DeathCause>>): List<Pair<Int, DeathCause>> {
+        val bySeat = LinkedHashMap<Int, DeathCause>()
+        primary.forEach { (seat, cause) -> bySeat[seat] = cause }
+        repeat(2) {
+            val snapshot = bySeat.entries.toList()
+            for ((seat, cause) in snapshot) {
+                val role = playerAt(seat).role
+                if (role == WerewolfRole.DREAM_WEAVER && tonightDreamedSeat != null) {
+                    val target = tonightDreamedSeat
+                    if (playerAt(target).alive && target !in bySeat) {
+                        bySeat[target] = DeathCause.DREAM_LINK
+                    }
+                }
+                if (
+                    role == WerewolfRole.BEAUTY_WOLF &&
+                    cause != DeathCause.WITCH_POISON &&
+                    cause != DeathCause.SELF_EXPLODE &&
+                    tonightCharmedSeat != null
+                ) {
+                    val target = tonightCharmedSeat
+                    if (playerAt(target).alive && target !in bySeat) {
+                        bySeat[target] = DeathCause.CHARM_LINK
+                    }
+                }
+            }
+        }
+        return bySeat.entries.map { it.key to it.value }.sortedBy { it.first }
+    }
+
+    /** 结算白天死亡并级联触发摄梦人/狼美人连带出局，返回（新状态, 仅因连带而出局的座位列表）。 */
+    private fun applyDeathsWithLinks(
+        initialDeaths: List<Pair<Int, DeathCause>>,
+    ): Pair<WerewolfGame, List<Int>> {
+        val direct = initialDeaths.filter { (seat, _) -> playerAt(seat).alive }
+        val all = expandDawnLinks(direct)
+        val directSet = direct.map { it.first }.toSet()
+        val linked = all.map { it.first }.filter { it !in directSet }.sorted()
+        return applyDeaths(all) to linked
+    }
 
     private fun applyDeaths(deaths: List<Pair<Int, DeathCause>>): WerewolfGame {
         if (deaths.isEmpty()) return this
@@ -1854,10 +2203,10 @@ data class WerewolfGame(
             // 开局入口标记（守卫局的 NIGHT_GUARD、无守卫局的 NIGHT_WOLF_CHAT）。
             // 责任链把这四个夜间入口都路由到 NIGHT_PENDING，第一夜就三路并发；
             // 守卫「盲守」靠的是 prompt 里没有刀口，不靠串行调度。
-            val opening = if (config.has(WerewolfRole.GUARD)) {
-                Phase.NIGHT_GUARD
-            } else {
-                Phase.NIGHT_WOLF_CHAT
+            val opening = when {
+                config.has(WerewolfRole.GUARD) -> Phase.NIGHT_GUARD
+                config.has(WerewolfRole.DREAM_WEAVER) -> Phase.NIGHT_DREAM
+                else -> Phase.NIGHT_WOLF_CHAT
             }
             return WerewolfGame(config = config, players = players, phase = opening)
         }

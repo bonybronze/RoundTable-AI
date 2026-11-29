@@ -143,13 +143,19 @@ object WerewolfPrompt {
     ): String = buildString {
         val player = game.playerAt(seat)
         val speakerPlayer = game.playerAt(speaker)
-        val aliveMates = game.aliveWolves().filter { it.seat != seat }.map { it.seat }
-        val deadMates = game.wolves().filter { !it.alive && it.seat != seat }.map { it.seat }
-        append("你是 ").append(seat).append(" 号")
-        append(if (player.role == WerewolfRole.WEREWOLF_KING) "狼王" else "狼人")
-        append("，身份只有你自己知道。")
+        val aliveMates = game.visiblePackMates(seat).filter { it.alive }.map { it.seat }
+        val deadMates = game.visiblePackMates(seat).filter { !it.alive }.map { it.seat }
+        append("你是 ").append(seat).append(" 号").append(player.role.displayName).append("，身份只有你自己知道。")
+        if (player.role == WerewolfRole.GARGOYLE && !game.gargoyleJoinedPack()) {
+            append("你是独狼石像鬼，在其余狼队友出局前不知道队友名单；无必要不要自爆暴露。")
+        } else if (player.role == WerewolfRole.BEAUTY_WOLF) {
+            append("（重要：狼美人主动自爆**不会触发**魅惑殉情，等于浪费技能！）")
+        } else if (player.role == WerewolfRole.WHITE_WOLF_KING) {
+            append("（你是白狼王：explode=true 时可用 takeTarget 顺带带走一名在场玩家，竞选期爆带人直接作废警徽。）")
+        }
         when {
-            aliveMates.isEmpty() && deadMates.isEmpty() -> append("这一局你没有队友。")
+            player.role == WerewolfRole.GARGOYLE && !game.gargoyleJoinedPack() -> Unit
+            aliveMates.isEmpty() && deadMates.isEmpty() -> append("这一局没有与你互通的队友。")
             deadMates.isEmpty() -> append("你的存活队友是 ").append(aliveMates.joinToString("、") { "$it 号" }).append("。")
             aliveMates.isEmpty() -> append("你的队友（已出局）是 ").append(deadMates.joinToString("、") { "$it 号" }).append("，目前只剩你一人。")
             else -> {
@@ -157,7 +163,11 @@ object WerewolfPrompt {
                 append("（已出局队友：").append(deadMates.joinToString("、") { "$it 号" }).append("）。")
             }
         }
-        append("除了你和以上队友之外，其余所有座位都是你的对手（绝不是队友）。\n")
+        if (!(player.role == WerewolfRole.GARGOYLE && !game.gargoyleJoinedPack())) {
+            append("除了你和以上队友之外，其余所有座位都是你的对手（绝不是队友）。\n")
+        } else {
+            append("\n")
+        }
         append("当前存活 ").append(game.aliveSeats.size).append(" 人，存活狼人 ")
             .append(game.aliveWolves().size).append(" 人。")
         if (game.config.hasSheriff) {
@@ -212,6 +222,9 @@ object WerewolfPrompt {
                 is GameEvent.Exiled -> listOf(event.seat)
                 is GameEvent.HunterShot -> listOfNotNull(event.targetSeat)
                 is GameEvent.WolfExploded -> listOf(event.seat)
+                is GameEvent.WhiteWolfExploded -> listOfNotNull(event.seat, event.targetSeat)
+                is GameEvent.KnightDuel -> listOf(if (event.hitWolf) event.targetSeat else event.knightSeat)
+                is GameEvent.LinkedDeath -> event.deadSeats
                 else -> emptyList()
             }
         }
@@ -219,8 +232,10 @@ object WerewolfPrompt {
         .sorted()
 
     fun publicSituation(game: WerewolfGame): String = buildString {
-        append("【当前局势】第 ").append(game.day).append(" 天 · ").append(game.phase.displayName).append("\n")
-        if (game.phase.name.startsWith("NIGHT_")) {
+        val isNight = game.phase.name.startsWith("NIGHT_")
+        val periodLabel = if (isNight) "第 ${game.day} 夜" else "第 ${game.day} 天"
+        append("【当前局势】").append(periodLabel).append(" · ").append(game.phase.displayName).append("\n")
+        if (isNight) {
             append("（时间线：现在是第 ").append(game.day).append(" 夜")
             if (game.day > 1) append("，第 ").append(game.day - 1).append(" 天白天已结束")
             append("）\n")
@@ -249,7 +264,8 @@ object WerewolfPrompt {
         }
         append("\n【已经发生的事】\n")
         if (game.history.isEmpty()) {
-            append("还没有任何播报，这是第一夜。")
+            val nowDesc = if (isNight) "这是第 ${game.day} 夜。" else "第 ${game.day} 天刚天亮，昨夜死讯尚未公布。"
+            append("还没有公开播报，").append(nowDesc)
             return@buildString
         }
         val expandedFrom = (game.day - EXPANDED_DAYS + 1).coerceAtLeast(1)
@@ -282,6 +298,17 @@ object WerewolfPrompt {
         }
         is GameEvent.BearRoar -> "熊在咆哮（左右邻座有狼）"
         is GameEvent.WolfExploded -> "${event.seat} 号狼人自爆，当天直接入夜"
+        is GameEvent.WhiteWolfExploded -> if (event.targetSeat == null) {
+            "${event.seat} 号白狼王自爆，直接入夜"
+        } else {
+            "${event.seat} 号白狼王自爆并带走 ${event.targetSeat} 号，直接入夜"
+        }
+        is GameEvent.KnightDuel -> if (event.hitWolf) {
+            "骑士 ${event.knightSeat} 号决斗 ${event.targetSeat} 号（狼人）成功，${event.targetSeat} 号出局并直接入夜"
+        } else {
+            "骑士 ${event.knightSeat} 号决斗 ${event.targetSeat} 号（好人）失败，${event.knightSeat} 号以死谢罪"
+        }
+        is GameEvent.LinkedDeath -> "${seatsText(event.deadSeats)}随同连带出局"
         is GameEvent.SheriffSignup -> "上警的是 ${seatsText(event.runners)}"
         is GameEvent.SheriffElected -> when {
             event.votes > 0 -> "${event.seat} 号当选警长（${event.votes} 票）"
@@ -290,7 +317,7 @@ object WerewolfPrompt {
         }
         is GameEvent.SheriffWithdrawn -> "${seatsText(event.seats)}退水，退出竞选"
         is GameEvent.SheriffVacant -> "没有警长（${event.reason}）"
-        is GameEvent.SheriffPostponed -> "竞选被自爆打断，警徽顺延到明天再选"
+        is GameEvent.SheriffPostponed -> "竞选被自爆打断，警徽顺延到明天（次日直接退水投票）"
         is GameEvent.SheriffPk -> null
         is GameEvent.SheriffBadgePassed ->
             if (event.toSeat == null) "警徽作废" else "警徽交给 ${event.toSeat} 号"
@@ -322,6 +349,17 @@ object WerewolfPrompt {
         }
         is GameEvent.BearRoar -> "第${event.day}天 天亮：熊在咆哮"
         is GameEvent.WolfExploded -> "第${event.day}天：${event.seat} 号狼人自爆，直接进入黑夜"
+        is GameEvent.WhiteWolfExploded -> if (event.targetSeat == null) {
+            "第${event.day}天：${event.seat} 号白狼王自爆，直接进入黑夜"
+        } else {
+            "第${event.day}天：${event.seat} 号白狼王自爆并带走了 ${event.targetSeat} 号，直接进入黑夜"
+        }
+        is GameEvent.KnightDuel -> if (event.hitWolf) {
+            "第${event.day}天：骑士 ${event.knightSeat} 号翻牌决斗 ${event.targetSeat} 号（狼人）成功，${event.targetSeat} 号出局，直接进入黑夜"
+        } else {
+            "第${event.day}天：骑士 ${event.knightSeat} 号翻牌决斗 ${event.targetSeat} 号（好人）失败，${event.knightSeat} 号以死谢罪，白天继续"
+        }
+        is GameEvent.LinkedDeath -> "第${event.day}天：${seatsText(event.deadSeats)}随同连带出局"
         is GameEvent.SheriffSignup -> "第${event.day}天：上警的是 ${seatsText(event.runners)}"
         is GameEvent.SheriffElected -> when {
             event.votes > 0 -> "第${event.day}天：${event.seat} 号当选警长（${event.votes} 票）"
@@ -330,7 +368,7 @@ object WerewolfPrompt {
         }
         is GameEvent.SheriffWithdrawn -> "第${event.day}天：${seatsText(event.seats)}退水，退出竞选"
         is GameEvent.SheriffVacant -> "第${event.day}天：本局没有警长（${event.reason}）"
-        is GameEvent.SheriffPostponed -> "第${event.day}天：${event.seat} 号自爆，警长竞选中止，警徽顺延到下一个白天"
+        is GameEvent.SheriffPostponed -> "第${event.day}天：${event.seat} 号自爆，警长竞选中止，警徽顺延到下一个白天（次日直接退水并警下投票）"
         is GameEvent.SheriffPk -> "第${event.day}天：警长投票平票（${seatsText(event.seats)}），进入 PK 发言"
         is GameEvent.SheriffBadgePassed -> if (event.toSeat == null) {
             "第${event.day}天：警长 ${event.fromSeat} 号出局，警徽没有交出，已作废"
@@ -348,10 +386,16 @@ object WerewolfPrompt {
 
     private val RULE_ORDER = listOf(
         WerewolfRole.GUARD,
+        WerewolfRole.DREAM_WEAVER,
         WerewolfRole.WITCH,
         WerewolfRole.HUNTER,
         WerewolfRole.IDIOT,
+        WerewolfRole.KNIGHT,
+        WerewolfRole.GRAVEKEEPER,
         WerewolfRole.WEREWOLF_KING,
+        WerewolfRole.WHITE_WOLF_KING,
+        WerewolfRole.BEAUTY_WOLF,
+        WerewolfRole.GARGOYLE,
         WerewolfRole.BEAR,
     )
 

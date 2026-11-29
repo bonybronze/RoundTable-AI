@@ -26,7 +26,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -36,6 +38,7 @@ import com.ui.common.pageInsetsTop
 import com.ui.common.theme.UIAtelierJade
 import com.ui.common.theme.UIAtelierJadeBg
 import com.ui.common.theme.UIAtelierSand
+import com.ui.common.theme.UIFloatingBottomBarHeight
 import com.ui.common.theme.UIFriendBarItemMetaColor
 import com.ui.common.theme.UIFriendBarItemSubtitleColor
 import com.ui.common.theme.UIFriendBarOnlineGreen
@@ -45,12 +48,13 @@ import com.ui.common.theme.UIFriendBarTitleColor
 import com.ui.common.theme.UIGlassStroke
 import com.ui.common.theme.UIGlassSurfaceStrong
 import com.ui.common.theme.UIGradientBackground
+import com.ui.common.theme.UIHomeHeaderBar
 import com.ui.common.theme.UIRadiusCard
 import com.ui.common.theme.UITopBar
 import com.ui.common.theme.uiCard
 
 /**
- * 设置首页：宣纸建筑风格分组入口。
+ * 设置首页：清晰分组入口，无冗长说明。
  */
 @Composable
 fun UISettingsHomePage(
@@ -59,14 +63,25 @@ fun UISettingsHomePage(
     onOpenModel: () -> Unit,
     onOpenTts: () -> Unit,
     onThemeModeSelect: (String) -> Unit = {},
+    embeddedInHome: Boolean = false,
+    userAvatarPath: String? = null,
+    onPickUserAvatar: () -> Unit = {},
 ) {
     UIGradientBackground(modifier = Modifier.pageInsetsTop()) {
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .pageInsetsBottom()
+                .then(if (embeddedInHome) Modifier else Modifier.pageInsetsBottom())
         ) {
-            UITopBar(title = "工坊设置", onBack = onBack)
+            if (embeddedInHome) {
+                UIHomeHeaderBar(
+                    title = "设置",
+                    userAvatarPath = userAvatarPath,
+                    onAvatarClick = onPickUserAvatar,
+                )
+            } else {
+                UITopBar(title = "设置", onBack = onBack)
+            }
 
             Column(
                 modifier = Modifier
@@ -88,7 +103,7 @@ fun UISettingsHomePage(
 
                 val model = state.selectedProvider
                 val modelSummary = when {
-                    model == null -> "选择服务商，填入 API Key 并挑默认模型"
+                    model == null -> "配置 API Key 与默认模型"
                     state.selectedModel.isBlank() -> model.name
                     else -> "${model.name} · ${state.selectedModel}"
                 }
@@ -109,9 +124,9 @@ fun UISettingsHomePage(
                     badgeTint = UIAtelierJade,
                     title = "语音朗读（TTS）",
                     subtitle = if (tts == null) {
-                        "配置云端朗读凭证并试听角色音色"
+                        "配置云端朗读凭证并测试连通"
                     } else {
-                        "${tts.name} · 狼人杀自动朗读"
+                        tts.name
                     },
                     configured = tts?.hasKey == true,
                     onClick = onOpenTts
@@ -131,31 +146,27 @@ fun UISettingsHomePage(
                     onSelect = onThemeModeSelect
                 )
 
-                Spacer(Modifier.height(4.dp))
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(UIAtelierSand.copy(alpha = 0.72f))
-                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                        .padding(horizontal = 4.dp, vertical = 4.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Box(
                         modifier = Modifier
-                            .size(6.dp)
+                            .size(5.dp)
                             .clip(CircleShape)
                             .background(UIAtelierJade)
                     )
-                    Spacer(Modifier.width(9.dp))
+                    Spacer(Modifier.width(8.dp))
                     Text(
-                        text = "所有 API Key 与语音凭证仅保存在本机，直接请求所选服务商，不经任何中转服务器。",
+                        text = "所有密钥仅保存于本机并直连所选服务商",
                         fontSize = 11.5.sp,
-                        lineHeight = 17.sp,
-                        color = UIFriendBarItemSubtitleColor
+                        color = UIFriendBarItemMetaColor
                     )
                 }
 
-                Spacer(Modifier.height(20.dp))
+                Spacer(Modifier.height(if (embeddedInHome) UIFloatingBottomBarHeight else 20.dp))
             }
         }
     }
@@ -262,9 +273,10 @@ private fun ThemeModeCard(
     onSelect: (String) -> Unit,
 ) {
     val options = listOf(
-        "system" to "跟随系统",
-        "light" to "浅色宣纸",
-        "dark" to "深色曜石",
+        Triple("system", "跟随系统", Color(0xFF8C8277)),
+        Triple("light", "浅色宣纸", Color(0xFFF4EFE6)),
+        Triple("dark", "深色曜石", Color(0xFF28221D)),
+        Triple("starry", "星辰科技", Color(0xFF22D3EE)),
     )
     Column(
         modifier = Modifier
@@ -273,54 +285,69 @@ private fun ThemeModeCard(
             .padding(horizontal = 15.dp, vertical = 14.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        Column {
-            Text(
-                text = "夜间模式",
-                fontSize = 15.5.sp,
-                fontWeight = FontWeight.Bold,
-                color = UIFriendBarTitleColor
-            )
-            Spacer(Modifier.height(3.dp))
-            Text(
-                text = "可跟随系统深浅切换，或手动锁定昼夜视觉风格",
-                fontSize = 12.sp,
-                color = UIFriendBarItemSubtitleColor
-            )
-        }
-        Row(
+        Text(
+            text = "主题风格",
+            fontSize = 15.5.sp,
+            fontWeight = FontWeight.Bold,
+            color = UIFriendBarTitleColor
+        )
+        Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(12.dp))
                 .background(UIAtelierSand)
-                .padding(3.dp),
-            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                .padding(4.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp)
         ) {
-            options.forEach { (id, label) ->
-                val selected = selectedId == id
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(if (selected) UIGlassSurfaceStrong else Color.Transparent)
-                        .then(
-                            if (selected) {
-                                Modifier.border(0.75.dp, UIGlassStroke, RoundedCornerShape(10.dp))
-                            } else {
-                                Modifier
-                            }
-                        )
-                        .clickable { onSelect(id) }
-                        .padding(vertical = 8.dp),
-                    contentAlignment = Alignment.Center
+            options.chunked(2).forEach { rowItems ->
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
-                    Text(
-                        text = label,
-                        fontSize = 12.5.sp,
-                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                        color = if (selected) UIFriendBarTagTextBlue else UIFriendBarItemSubtitleColor,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
+                    rowItems.forEach { (id, label, swatch) ->
+                        val selected = selectedId == id
+                        Row(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(if (selected) UIGlassSurfaceStrong else Color.Transparent)
+                                .then(
+                                    if (selected) {
+                                        Modifier.border(0.75.dp, UIGlassStroke, RoundedCornerShape(10.dp))
+                                    } else {
+                                        Modifier
+                                    }
+                                )
+                                .clickable { onSelect(id) }
+                                .padding(horizontal = 10.dp, vertical = 9.dp),
+                            horizontalArrangement = Arrangement.Center,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            val swatchBrush = if (id == "starry") {
+                                Brush.linearGradient(
+                                    listOf(Color(0xFF22D3EE), Color(0xFF3B82F6), Color(0xFFEC4899), Color(0xFF8B5CF6))
+                                )
+                            } else {
+                                SolidColor(swatch)
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .size(9.dp)
+                                    .clip(CircleShape)
+                                    .background(swatchBrush)
+                                    .border(0.6.dp, UIGlassStroke, CircleShape)
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                text = label,
+                                fontSize = 12.5.sp,
+                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                color = if (selected) UIFriendBarTagTextBlue else UIFriendBarItemSubtitleColor,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
                 }
             }
         }

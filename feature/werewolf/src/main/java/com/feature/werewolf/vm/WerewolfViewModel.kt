@@ -16,6 +16,7 @@ import com.core.repository.storage.AIProviderSettings
 import com.core.repository.settings.TTSProviderCatalog
 import com.core.repository.storage.FriendRepository
 import com.core.repository.storage.TTSProviderSettings
+import com.core.repository.storage.WerewolfDrafts
 import com.core.repository.storage.WerewolfPromptSettings
 import com.core.repository.storage.WerewolfSettings
 import com.core.tts.CloudSpeechEngine
@@ -63,6 +64,7 @@ import com.ui.werewolf.data.UIWerewolfPromptState
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -75,6 +77,8 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import java.util.UUID
@@ -495,6 +499,20 @@ class WerewolfViewModel(application: Application) : AndroidViewModel(application
     /** 从列表里点开的一局（只读）。非空时界面展示它的复盘。 */
     val record: StateFlow<WerewolfRecordView?> = _record.asStateFlow()
 
+    private val _dayDraft = MutableStateFlow("")
+    /** 当前对局的白天发言草稿（实时同步持久化到 DataStore）。 */
+    val dayDraft: StateFlow<String> = _dayDraft.asStateFlow()
+
+    private val _nightDraft = MutableStateFlow("")
+    /** 当前对局的夜间狼聊草稿（实时同步持久化到 DataStore）。 */
+    val nightDraft: StateFlow<String> = _nightDraft.asStateFlow()
+
+    private var activeDraftGameId: String? = null
+    private var dayDraftEditedSinceLoad = false
+    private var nightDraftEditedSinceLoad = false
+    private val draftWriteMutex = Mutex()
+    private var draftPersistJob: Job? = null
+
     init {
         refresh()
 
@@ -551,6 +569,70 @@ class WerewolfViewModel(application: Application) : AndroidViewModel(application
             .distinctUntilChanged()
             .onEach { transcript -> speechPlayer.offer(transcript, _humanSeat.value) }
             .launchIn(viewModelScope)
+
+        // 当前对局切换或结束时同步加载 / 清理 DataStore 草稿，保证中断、退回列表或杀进程不丢草稿。
+        state
+            .map { it.gameId to it.finished }
+            .distinctUntilChanged()
+            .onEach { (gameId, finished) -> onActiveGameChanged(gameId, finished) }
+            .launchIn(viewModelScope)
+    }
+
+    private fun onActiveGameChanged(gameId: String?, finished: Boolean) {
+        if (gameId.isNullOrBlank()) {
+            activeDraftGameId = null
+            dayDraftEditedSinceLoad = false
+            nightDraftEditedSinceLoad = false
+            _dayDraft.value = ""
+            _nightDraft.value = ""
+            return
+        }
+        if (finished) {
+            activeDraftGameId = null
+            dayDraftEditedSinceLoad = false
+            nightDraftEditedSinceLoad = false
+            _dayDraft.value = ""
+            _nightDraft.value = ""
+            viewModelScope.launch(Dispatchers.IO + NonCancellable) {
+                draftWriteMutex.withLock { werewolfSettings.clearDrafts(gameId) }
+            }
+            return
+        }
+        if (activeDraftGameId == gameId) return
+        activeDraftGameId = gameId
+        dayDraftEditedSinceLoad = false
+        nightDraftEditedSinceLoad = false
+        _dayDraft.value = ""
+        _nightDraft.value = ""
+        viewModelScope.launch {
+            val loaded = withContext(Dispatchers.IO) { werewolfSettings.drafts(gameId) }
+            if (activeDraftGameId != gameId) return@launch
+            if (!dayDraftEditedSinceLoad) _dayDraft.value = loaded.day
+            if (!nightDraftEditedSinceLoad) _nightDraft.value = loaded.night
+        }
+    }
+
+    /** 实时更新并落盘当前对局草稿（仅写当前编辑桶，避免覆盖尚未加载完成的另一桶）。 */
+    fun updateDraft(night: Boolean, text: String) {
+        val targetId = state.value.gameId?.takeIf { it.isNotBlank() } ?: activeDraftGameId ?: return
+        if (activeDraftGameId != targetId) {
+            activeDraftGameId = targetId
+            dayDraftEditedSinceLoad = false
+            nightDraftEditedSinceLoad = false
+        }
+        if (night) {
+            nightDraftEditedSinceLoad = true
+            _nightDraft.value = text
+        } else {
+            dayDraftEditedSinceLoad = true
+            _dayDraft.value = text
+        }
+        draftPersistJob = viewModelScope.launch(Dispatchers.IO + NonCancellable) {
+            draftWriteMutex.withLock {
+                if (activeDraftGameId != targetId) return@withLock
+                werewolfSettings.setDraft(targetId, night, text)
+            }
+        }
     }
 
     // -----------------------------------------------------------------
@@ -1210,6 +1292,7 @@ class WerewolfViewModel(application: Application) : AndroidViewModel(application
         pauseJob = viewModelScope.launch {
             // 等它真的停下：取消是异步的，立刻 flush 可能写进一个马上要被覆盖的局面
             job?.cancelAndJoin()
+            draftPersistJob?.join()
             // 牌桌上可能已经说了几句、但还没到阶段边界，补存一次，
             // 否则「接着打」回来会少掉这几句，看着像退回去了
             runCatching { controller.flush() }
@@ -1221,6 +1304,14 @@ class WerewolfViewModel(application: Application) : AndroidViewModel(application
     fun clearFinished() {
         viewModelScope.launch {
             store.deleteFinished()
+            val activeIds = withContext(Dispatchers.IO) {
+                runCatching { store.summaries().map { it.id }.toSet() }.getOrNull()
+            }
+            if (activeIds != null) {
+                withContext(Dispatchers.IO + NonCancellable) {
+                    draftWriteMutex.withLock { werewolfSettings.pruneDrafts(activeIds) }
+                }
+            }
             refresh()
         }
     }
@@ -1326,6 +1417,8 @@ class WerewolfViewModel(application: Application) : AndroidViewModel(application
             // 只停「被删的这一局」的驱动。列表里删一条三周前的旧档，
             // 手上那局不该跟着停——它既没被删，用户也没说要放弃它。
             // 座位表同理：清掉之后当前这局的下一次请求会撞上「X 号没有模型」。
+            val pendingPause = pauseJob
+            pendingPause?.join()
             val isCurrent = id == state.value.gameId
             if (isCurrent) {
                 stopSpeech(clearQueue = true)
@@ -1336,6 +1429,14 @@ class WerewolfViewModel(application: Application) : AndroidViewModel(application
                 speechPlayer.clearVoices()
             }
             controller.discard(id)
+            if (activeDraftGameId == id) {
+                activeDraftGameId = null
+                _dayDraft.value = ""
+                _nightDraft.value = ""
+            }
+            withContext(Dispatchers.IO + NonCancellable) {
+                draftWriteMutex.withLock { werewolfSettings.clearDrafts(id) }
+            }
             if (_record.value?.id == id) _record.value = null
             refresh()
         }
@@ -1510,10 +1611,23 @@ class WerewolfViewModel(application: Application) : AndroidViewModel(application
     /** 放弃当前这局，存档一并删掉。 */
     fun abandon() {
         stopSpeech(clearQueue = true)
+        val pendingPause = pauseJob
         viewModelScope.launch {
             playJob?.cancelAndJoin()
             playJob = null
+            pendingPause?.join()
+            val abandonedId = state.value.gameId ?: activeDraftGameId
             controller.abandon()
+            if (abandonedId != null) {
+                if (activeDraftGameId == abandonedId) {
+                    activeDraftGameId = null
+                    _dayDraft.value = ""
+                    _nightDraft.value = ""
+                }
+                withContext(Dispatchers.IO + NonCancellable) {
+                    draftWriteMutex.withLock { werewolfSettings.clearDrafts(abandonedId) }
+                }
+            }
             _humanSeat.value = null
             agents = emptyMap()
             speechPlayer.clearVoices()
@@ -1676,29 +1790,44 @@ class WerewolfViewModel(application: Application) : AndroidViewModel(application
      * 能不能爆由状态机说了算（[com.feature.werewolf.game.WerewolfGame.canExplode]：
      * 白天发言环节、活着、是狼）。按钮只在能爆的时候画出来，这里再兜一次底。
      */
-    fun explodeNow() {
+    fun explodeNow(targetSeat: Int? = null) {
         val seat = _humanSeat.value ?: return
         val table = controller.state.value.table ?: return
         if (!table.game.canExplode(seat)) return
 
         val turn = humanTurn.value
-        if (turn != null && !turn.jsonMode) {
+        val isWhiteWolfKing = table.game.playerAt(seat).role == WerewolfRole.WHITE_WOLF_KING
+        if (targetSeat == null && turn != null && !turn.jsonMode) {
             human.submit(EXPLODE_MARKER)
             return
         }
 
         val previous = playJob
         playJob = viewModelScope.launch {
-            // 先停引擎、再停朗读。反过来（先 stopSpeech）会让 awaitStage 里的
-            // 「等喇叭念完」当场满足，引擎可能抢在取消之前又往前走一步
             previous?.cancelAndJoin()
-            // 这一步万一正挂着「请求失败、等你重发」，也一起放走：
-            // 自爆之后那一步已经没有意义，留着它只会在重启后立刻又弹出来
             retryCoordinator.cancelAll()
             stopSpeech(clearQueue = true)
-            if (!controller.explodeNow(seat)) return@launch
-            // 自爆那句已经落库，从新末尾开始念：历史不补念，也不再把
-            // 自己那句念一遍（人类座位通常没有音色，但配置过就该按配置走）
+            val ok = controller.explodeNow(seat, targetSeat = if (isWhiteWolfKing) targetSeat else null)
+            if (!ok) return@launch
+            resetSpeech(fromIndex = controller.state.value.table?.transcript?.size ?: 0)
+            controller.play(awaitStage = { awaitSpeechCaughtUp() })
+            refresh()
+        }
+    }
+
+    /** 人类骑士发动白天决斗（中断当前等待，直接结算决斗胜负并继续流程）。 */
+    fun knightDuelNow(targetSeat: Int) {
+        val seat = _humanSeat.value ?: return
+        val table = controller.state.value.table ?: return
+        if (!table.game.canKnightDuel(seat)) return
+        if (targetSeat !in table.game.knightDuelTargets(seat)) return
+
+        val previous = playJob
+        playJob = viewModelScope.launch {
+            previous?.cancelAndJoin()
+            retryCoordinator.cancelAll()
+            stopSpeech(clearQueue = true)
+            if (!controller.knightDuelNow(seat, targetSeat)) return@launch
             resetSpeech(fromIndex = controller.state.value.table?.transcript?.size ?: 0)
             controller.play(awaitStage = { awaitSpeechCaughtUp() })
             refresh()

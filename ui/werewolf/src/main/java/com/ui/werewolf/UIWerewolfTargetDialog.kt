@@ -108,7 +108,7 @@ internal fun resolveTargetActionTheme(title: String, night: Boolean): TargetActi
         onAccent = if (night) Color(0xFF241806) else Color.White,
     )
     title.contains("刀") || title.contains("袭") || title.contains("杀") ||
-        title.contains("枪") || title.contains("带走") -> TargetActionTheme(
+        title.contains("枪") || title.contains("带走") || title.contains("决斗") -> TargetActionTheme(
         badge = "目标",
         accent = if (night) Color(0xFFFF7D75) else FateRed,
         accentEnd = if (night) Color(0xFFD64B43) else Color(0xFF9F2622),
@@ -375,7 +375,7 @@ private fun SelectionHintBanner(
                 modifier = Modifier.border(1.dp, theme.accent, CircleShape),
             )
             Text(
-                text = "已选 ${selectedSeat.seat} 号「${selectedSeat.name}」，再点头像或点确认提交",
+                text = "已选 ${selectedSeat.seat} 号「${selectedSeat.name}」",
                 fontSize = 12.sp,
                 fontWeight = FontWeight.SemiBold,
                 color = textColor,
@@ -390,7 +390,7 @@ private fun SelectionHintBanner(
                     .background(theme.accent.copy(alpha = 0.7f))
             )
             Text(
-                text = "点选一位目标 · 再点同一座位或点确认生效",
+                text = "点选目标后确认",
                 fontSize = 11.5.sp,
                 color = dimColor,
                 maxLines = 1,
@@ -413,8 +413,8 @@ private fun TargetDialogActions(
     onDismiss: () -> Unit,
 ) {
     val shape = RoundedCornerShape(UIRadiusControl)
-    val ctrlFill = if (night) NightControlFill else UIAtelierSand
-    val ctrlBorder = if (night) NightControlBorder else UIGlassStroke
+    val ctrlFill = if (night) NightControlFill else DayControlFill
+    val ctrlBorder = if (night) NightControlBorder else DayControlBorder
     val confirmReady = selectedSeat != null
     val confirmBrush = if (confirmReady) {
         Brush.linearGradient(listOf(theme.accent, theme.accentEnd))

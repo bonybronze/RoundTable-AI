@@ -49,11 +49,19 @@ fun Throwable.isConnectionResetLike(): Boolean =
  * 只看 message 文本，按类名判断行不通：core:ai 不依赖 core:network，拿不到 `DomainException`。
  */
 fun Throwable.looksLikeSearchConflict(): Boolean {
-    val text = generateSequence(this) { it.cause }
-        .mapNotNull { it.message }
-        .joinToString(" ")
-        .lowercase()
+    val messages = generateSequence(this) { it.cause }
+        .mapNotNull { it.message?.lowercase() }
+        .toList()
+    val text = messages.joinToString(" ")
     if (text.isEmpty()) return false
     if ("search" in text || "tool" in text) return true
+    // 如果拿到了具体的上游错误体且与搜索无关（例如模型不存在、思考参数非法、上下文超长、额度不足），不误摘联网
+    val body = messages.drop(1).joinToString(" ")
+    if (body.isNotBlank() &&
+        listOf("thinking", "reasoning", "context", "max_tokens", "model", "quota", "balance")
+            .any { it in body }
+    ) {
+        return false
+    }
     return listOf("400", "422", "bad request", "invalid").any { it in text }
 }

@@ -30,6 +30,7 @@ import com.ui.common.theme.UIAtelierBrass
 import com.ui.common.theme.UIAtelierJade
 import com.ui.common.theme.UIFriendBarItemMetaColor
 import com.ui.common.theme.UIFriendBarRed
+import com.ui.common.theme.UIFriendBarTagTextBlue
 import com.ui.common.theme.UIFriendBarTitleColor
 import com.ui.common.theme.UIGlassStroke
 import com.ui.common.theme.UIGlassSurfaceStrong
@@ -88,7 +89,7 @@ fun UIFriendCrewStatusCard(
                 .background(UISeparator)
         )
         TelemetryStat(
-            dotColor = Color(0xFFC84B2A),
+            dotColor = UIFriendBarTagTextBlue,
             value = messageCount.toKString(),
             label = "累计对话",
             modifier = Modifier.weight(1f)

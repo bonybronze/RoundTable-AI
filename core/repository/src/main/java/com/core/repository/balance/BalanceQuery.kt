@@ -62,6 +62,7 @@ object BalanceQuery {
                 parsed
             }
         } catch (t: Throwable) {
+            if (t is kotlinx.coroutines.CancellationException) throw t
             BalanceResult.Failed(getReadableMessage(t))
         }
     }

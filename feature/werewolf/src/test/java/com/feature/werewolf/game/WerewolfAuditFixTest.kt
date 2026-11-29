@@ -169,27 +169,41 @@ class WerewolfAuditFixTest {
         assertEquals("记下第一次被打断", 1, after.sheriffElectionVoids)
         assertTrue("公开历史要说明警徽顺延", after.history.any { it is GameEvent.SheriffPostponed })
         assertFalse("这时候不能宣布没有警长", after.history.any { it is GameEvent.SheriffVacant })
-        assertTrue(after.sheriffCandidates.isEmpty())
-        assertTrue(after.sheriffRunners.isEmpty())
+        assertEquals("保留剩余警上候选人供次日退水", listOf(2), after.sheriffCandidates)
+        assertEquals("保留全部上警名单，次日首轮仍不投警长票", listOf(1, 2), after.sheriffRunners)
+        val dawnIndex = after.history.indexOfLast { it is GameEvent.Dawn }
+        val postponedIndex = after.history.indexOfLast { it is GameEvent.SheriffPostponed }
+        val explodedIndex = after.history.indexOfLast { it is GameEvent.WolfExploded }
+        assertTrue("天亮死讯应在自爆直接进入黑夜之前播报", dawnIndex in 0 until explodedIndex)
+        assertTrue("顺延播报应在直接进入黑夜之前", postponedIndex in 0 until explodedIndex)
         assertEquals(Phase.DAY_LAST_WORDS, after.phase)
 
         assertEquals(Phase.NIGHT_WOLF_CHAT, after.finishLastWords().phase)
     }
 
     @Test
-    fun `单爆只顺延一天，第二天天亮照样先上警`() {
+    fun `单爆顺延到第二天直接进入退水阶段，不再重新上警，再进警下投票`() {
         val roles = listOf(WEREWOLF, WEREWOLF, WEREWOLF, SEER, WITCH, HUNTER, VILLAGER, VILLAGER, VILLAGER)
         var mode = WerewolfGame.withRoles(configOf(roles), roster(9), roles).beginWolfVote()
         mode = mode.wolfVote(mapOf(1 to 7, 2 to 7, 3 to 7)).seerCheck(1).witchActSettled(heal = false)
-        mode = mode.signUpSheriff(setOf(1, 2)).wolfExplode(1).finishLastWords().beginWolfVote()
+        mode = mode.signUpSheriff(setOf(1, 2, 4)).wolfExplode(1).finishLastWords().beginWolfVote()
 
         // 自爆的 1 号当晚仍然在狼队里，定刀这一票照样算（定刀结束才离场）
         mode = mode.wolfVote(mapOf(1 to 8, 2 to 8, 3 to 8)).seerCheck(2).witchActSettled(heal = false)
         assertTrue("定刀结束，自爆狼离场", mode.ghostWolves.isEmpty())
 
-        assertEquals("警徽没作废，第二天开场还是先上警", Phase.DAY_SHERIFF_SIGNUP, mode.phase)
+        assertEquals("单爆顺延次日跳过上警与发言，直接进入退水阶段", Phase.DAY_SHERIFF_WITHDRAW, mode.phase)
+        assertEquals("保留剩余候选人", listOf(2, 4), mode.sheriffCandidates)
+        assertEquals("第 1 天上过警的人首轮仍无警长票", listOf(1, 2, 4), mode.sheriffRunners)
         assertFalse(mode.sheriffElectionDone)
         assertNull("还没人当选", mode.sheriffSeat)
+
+        val voting = mode.withdrawSheriff(emptySet())
+        assertEquals("退水完毕直接进入警下投票", Phase.DAY_SHERIFF_VOTE, voting.phase)
+        assertEquals("第 1 天上警者首轮不能投，第 2 夜待公布死者 8 号仍有票", listOf(3, 5, 6, 8, 9), voting.sheriffVoteVoters)
+        val elected = voting.castSheriffVotes(mapOf(3 to 4, 5 to 4, 6 to 4, 8 to 2, 9 to 4))
+        assertEquals(4, elected.sheriffSeat)
+        assertTrue(elected.sheriffElectionDone)
     }
 
     @Test
@@ -197,11 +211,14 @@ class WerewolfAuditFixTest {
         val roles = listOf(WEREWOLF, WEREWOLF, WEREWOLF, SEER, WITCH, HUNTER, VILLAGER, VILLAGER, VILLAGER)
         var mode = WerewolfGame.withRoles(configOf(roles), roster(9), roles).beginWolfVote()
         mode = mode.wolfVote(mapOf(1 to 7, 2 to 7, 3 to 7)).seerCheck(1).witchActSettled(heal = false)
-        mode = mode.signUpSheriff(setOf(1, 2)).wolfExplode(1).finishLastWords().beginWolfVote()
+        mode = mode.signUpSheriff(setOf(1, 2, 4)).wolfExplode(1).finishLastWords().beginWolfVote()
         mode = mode.wolfVote(mapOf(1 to 8, 2 to 8, 3 to 8)).seerCheck(2).witchActSettled(heal = false)
 
-        // 第二天重新上警，第二只狼又爆一次
-        val after = mode.signUpSheriff(setOf(2, 3)).wolfExplode(2)
+        // 第二天直接退水 → 警下平票进 PK 发言 → 第二只狼在 PK 发言时再爆一次
+        val pk = mode.withdrawSheriff(emptySet())
+            .castSheriffVotes(mapOf(3 to 2, 5 to 2, 6 to 4, 8 to null, 9 to 4))
+        assertEquals(Phase.DAY_SHERIFF_SPEECH, pk.phase)
+        val after = pk.wolfExplode(2)
 
         assertEquals("第二次才算双爆", 2, after.sheriffElectionVoids)
         assertTrue("双爆之后不再竞选", after.sheriffElectionDone)
@@ -229,25 +246,25 @@ class WerewolfAuditFixTest {
         assertEquals("PK 被爆同样计数", 1, after.sheriffElectionVoids)
         assertFalse("单次只顺延，警徽还挂着", after.sheriffElectionDone)
         assertTrue(after.history.any { it is GameEvent.SheriffPostponed })
-        assertTrue("PK 台要清空", after.sheriffCandidates.isEmpty())
-        assertEquals("下一轮选举办到天亮再重开", 1, after.sheriffRound)
+        assertEquals("剔除自爆的 1 号，保留 4 号进次日退水", listOf(4), after.sheriffCandidates)
+        assertEquals("轮次重置回首轮，次日走退水与投票", 1, after.sheriffRound)
     }
 
     @Test
     fun `竞选爆一次加 PK 爆一次，双爆吞警徽`() {
-        // 两次打断跨了两个阶段：第 1 天竞选发言爆一次（顺延），第 2 天走到 PK 再爆一次。
+        // 两次打断跨了两个阶段：第 1 天竞选发言爆一次（顺延），第 2 天直接退水投票进 PK 再爆一次。
         // 「连续两次竞选被打断」不看断在哪一步——警上自爆就算。
         val roles = listOf(WEREWOLF, WEREWOLF, WEREWOLF, SEER, WITCH, HUNTER, VILLAGER, VILLAGER, VILLAGER)
         var mode = WerewolfGame.withRoles(configOf(roles), roster(9), roles).beginWolfVote()
         mode = mode.wolfVote(mapOf(1 to 7, 2 to 7, 3 to 7)).seerCheck(1).witchActSettled(heal = false)
-        mode = mode.signUpSheriff(setOf(1, 2)).wolfExplode(1).finishLastWords().beginWolfVote()
+        mode = mode.signUpSheriff(setOf(1, 2, 4)).wolfExplode(1).finishLastWords().beginWolfVote()
 
         // 第二夜：自爆狼 1 号仍在狼队，8 号被杀
         mode = mode.wolfVote(mapOf(1 to 8, 2 to 8, 3 to 8)).seerCheck(2).witchActSettled(heal = false)
-        assertEquals(Phase.DAY_SHERIFF_SIGNUP, mode.phase)
+        assertEquals(Phase.DAY_SHERIFF_WITHDRAW, mode.phase)
 
-        // 第二天重新上警（含尚未公布死讯的 8 号），2 号和 4 号平票进 PK，2 号（狼）在 PK 发言里爆
-        val voting = mode.signUpSheriff(setOf(2, 4)).beginSheriffVote()
+        // 第二天直接退水并警下投票（含尚未公布死讯的 8 号），2 号和 4 号平票进 PK，2 号（狼）在 PK 发言里爆
+        val voting = mode.withdrawSheriff(emptySet())
         val pk = voting.castSheriffVotes(
             mapOf(3 to 2, 5 to 2, 6 to 4, 8 to null, 9 to 4),
         )

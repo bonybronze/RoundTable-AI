@@ -192,10 +192,16 @@ class WerewolfDayFlowTest {
         )
         assertNull("死讯公布完就该清空，否则下一夜结算会把它覆盖掉", exploded.pendingDawn)
         assertEquals("首夜死者还要留遗言", Phase.DAY_LAST_WORDS, exploded.phase)
+        val postponedIndex = exploded.history.indexOfFirst { it is GameEvent.SheriffPostponed }
+        val dawnIndex = exploded.history.indexOfFirst { it is GameEvent.Dawn }
+        val explodedIndex = exploded.history.indexOfFirst { it is GameEvent.WolfExploded }
         assertTrue(
-            "先说自爆、再说昨夜倒牌，顺序反了像在自爆之前就公布过",
-            exploded.history.indexOfFirst { it is GameEvent.WolfExploded } <
-                exploded.history.indexOfFirst { it is GameEvent.Dawn },
+            "先宣布自爆打断竞选、再补报昨夜死讯，顺序不会像在自爆之前就公布过",
+            postponedIndex in 0 until dawnIndex,
+        )
+        assertTrue(
+            "昨夜天亮死讯应在「直接进入黑夜」之前公布，不能先入夜后天亮",
+            dawnIndex in 0 until explodedIndex,
         )
     }
 

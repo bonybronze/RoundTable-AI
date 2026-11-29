@@ -71,6 +71,11 @@ internal fun WerewolfUiState.toReview(
             DeathCause.EXILE -> "第 $day 天被票出"
             DeathCause.HUNTER_SHOOT -> "第 $day 天被枪带走"
             DeathCause.SELF_EXPLODE -> "第 $day 天自爆"
+            DeathCause.WHITE_WOLF_TAKE -> "第 $day 天被白狼王带走"
+            DeathCause.KNIGHT_DUEL -> "第 $day 天骑士决斗出局"
+            DeathCause.DREAM_KILL -> "第 $day 夜被连续梦死"
+            DeathCause.DREAM_LINK -> "第 $day 天随摄梦人出局"
+            DeathCause.CHARM_LINK -> "第 $day 天随狼美人殉情"
             null -> null
         }
     }
@@ -229,10 +234,15 @@ internal fun WerewolfUiState.toReview(
     // 反推只能得到「守了 5 号」，理由那一半就没了。
     val nightPhases = setOf(
         Phase.NIGHT_GUARD,
+        Phase.NIGHT_DREAM,
         Phase.NIGHT_WOLF_CHAT,
         Phase.NIGHT_WOLF,
         Phase.NIGHT_SEER,
+        Phase.NIGHT_GARGOYLE,
+        Phase.NIGHT_CHARM,
         Phase.NIGHT_WITCH,
+        Phase.NIGHT_PENDING,
+        Phase.NIGHT_POST_WOLF,
     )
     val nightDetails = table.transcript
         .filter { it.phase in nightPhases }

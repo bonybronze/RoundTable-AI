@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.AIFriend" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/ui_gradient_top</item>
+        <item name="android:colorBackground">@color/ui_gradient_top</item>
+    </style>
+</resources>

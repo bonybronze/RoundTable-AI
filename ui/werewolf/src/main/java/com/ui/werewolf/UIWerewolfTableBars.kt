@@ -238,6 +238,46 @@ internal fun GuardNotebookBar(
 }
 
 @Composable
+internal fun PrivateNoteBar(
+    live: UIWerewolfLive,
+    night: Boolean,
+    textColor: Color,
+    dimColor: Color,
+) {
+    if (live.selfPrivateNotes.isEmpty()) return
+    val accent = if (night) SelfBlueNight else SelfBlue
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 14.dp)
+            .padding(bottom = 6.dp)
+            .horizontalScroll(rememberScrollState()),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Text(
+            text = "私密备忘",
+            modifier = Modifier
+                .clip(RoundedCornerShape(50))
+                .background(accent.copy(alpha = if (night) 0.22f else 0.12f))
+                .border(0.6.dp, accent.copy(alpha = if (night) 0.42f else 0.28f), RoundedCornerShape(50))
+                .padding(horizontal = 9.dp, vertical = 3.dp),
+            fontSize = FsMeta,
+            fontWeight = FontWeight.SemiBold,
+            color = accent,
+        )
+        live.selfPrivateNotes.forEach { note ->
+            NotebookPill(
+                dotColor = accent,
+                label = note,
+                night = night,
+                textColor = if (note.contains("梦死") || note.contains("禁连魅")) dimColor else textColor,
+            )
+        }
+    }
+}
+
+@Composable
 private fun NotebookPill(
     dotColor: Color,
     label: String,
@@ -289,19 +329,9 @@ internal fun TableTopBar(
     onToggleThinking: (() -> Unit)?,
     /** 传 null 就不画设置入口（复盘演出、已结束的局改了也没用）。 */
     onOpenSettings: (() -> Unit)? = null,
-    /**
-     * 传 null 就不画「自爆」。
-     *
-     * 只有「白天发言环节 + 活着 + 是狼」才传得进来（判定在状态机里），
-     * 所以它出现就代表此刻真能爆。用红字而不是图标：这一步不可撤销，
-     * 得让人在按下之前就先看到「这是危险动作」。
-     */
     onExplode: (() -> Unit)? = null,
-    /**
-     * 传 null 就不画喇叭。
-     * 正常对局不画——朗读开关在对局设置面板里，顶栏再放一个是重复入口；
-     * 复盘演出没有设置面板，保留它作为唯一的朗读入口。
-     */
+    /** 骑士白天讨论阶段的「决斗」按钮；传 null 不显示。 */
+    onDuel: (() -> Unit)? = null,
     onToggleSpeak: (() -> Unit)? = null,
     onBack: () -> Unit,
 ) {
@@ -374,6 +404,22 @@ internal fun TableTopBar(
                 fontSize = FsMeta,
                 fontWeight = FontWeight.SemiBold,
                 color = explodeColor,
+            )
+            Spacer(Modifier.width(6.dp))
+        }
+        if (onDuel != null) {
+            val duelTint = if (night) SeerTealNight else SeerTeal
+            Text(
+                text = "决斗",
+                modifier = Modifier
+                    .clip(RoundedCornerShape(50))
+                    .background(duelTint.copy(alpha = if (night) 0.28f else 0.12f))
+                    .border(0.8.dp, duelTint.copy(alpha = if (night) 0.55f else 0.32f), RoundedCornerShape(50))
+                    .clickable(onClick = onDuel)
+                    .padding(horizontal = 10.dp, vertical = 4.dp),
+                fontSize = FsMeta,
+                fontWeight = FontWeight.SemiBold,
+                color = duelTint,
             )
             Spacer(Modifier.width(6.dp))
         }

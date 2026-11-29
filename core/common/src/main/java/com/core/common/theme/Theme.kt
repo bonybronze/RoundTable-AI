@@ -6,6 +6,8 @@ import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.TextStyle
@@ -14,18 +16,30 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
 /**
- * 全站外观模式：跟随系统 / 浅色宣纸 / 深色曜石。
+ * 全站外观模式：跟随系统 / 浅色宣纸 / 深色曜石 / 星辰科技。
  */
 enum class AppThemeMode(val id: String, val label: String) {
     SYSTEM("system", "跟随系统"),
     LIGHT("light", "浅色宣纸"),
-    DARK("dark", "深色曜石");
+    DARK("dark", "深色曜石"),
+    STARRY("starry", "星辰科技");
 
     companion object {
         fun fromId(id: String?): AppThemeMode =
             entries.firstOrNull { it.id == id } ?: SYSTEM
     }
 }
+
+/**
+ * 已解析的视觉主题风格：供 MaterialTheme 与全站语义色/画布统一判定。
+ */
+enum class AppThemeStyle {
+    LIGHT_PAPER,
+    DARK_OBSIDIAN,
+    DARK_STARRY,
+}
+
+val LocalAppThemeStyle = staticCompositionLocalOf { AppThemeStyle.LIGHT_PAPER }
 
 /**
  * 全站外观模式即时控制器：设置页切换时无需重建 Activity 即可实时生效。
@@ -100,14 +114,48 @@ private val AIFriendDarkColorScheme = darkColorScheme(
     onError = Color(0xFF2B0B0A)
 )
 
+/**
+ * 全站星辰科技色板：青 → 蓝 → 粉 → 紫极光星海（Aurora Starry Cosmos）。
+ * 深空星夜画布 + 星辉冷白正文 + 量子青蓝主强调 + 极光粉 / 霓虹紫语义色。
+ */
+private val AIFriendStarryColorScheme = darkColorScheme(
+    primary = Color(0xFF38BDF8),
+    onPrimary = Color(0xFF041C2C),
+    primaryContainer = Color(0xFF172B54),
+    onPrimaryContainer = Color(0xFFCFFAFE),
+    secondary = Color(0xFFF472B6),
+    onSecondary = Color(0xFF380823),
+    secondaryContainer = Color(0xFF3E1844),
+    onSecondaryContainer = Color(0xFFFCE7F3),
+    tertiary = Color(0xFFA78BFA),
+    onTertiary = Color(0xFF1E123B),
+    background = Color(0xFF0E1334),
+    onBackground = Color(0xFFF2F6FF),
+    surface = Color(0xFF13183D),
+    onSurface = Color(0xFFF2F6FF),
+    surfaceVariant = Color(0xFF1C204C),
+    onSurfaceVariant = Color(0xFFB7C5E8),
+    outline = Color(0xFF3D4B82),
+    error = Color(0xFFFB7185),
+    onError = Color(0xFF310B0E)
+)
+
 @Composable
 fun AIFriendTheme(
     darkTheme: Boolean = isSystemInDarkTheme(),
+    style: AppThemeStyle = if (darkTheme) AppThemeStyle.DARK_OBSIDIAN else AppThemeStyle.LIGHT_PAPER,
     content: @Composable () -> Unit
 ) {
-    MaterialTheme(
-        colorScheme = if (darkTheme) AIFriendDarkColorScheme else AIFriendLightColorScheme,
-        typography = CompactTypography,
-        content = content
-    )
+    val scheme = when (style) {
+        AppThemeStyle.LIGHT_PAPER -> AIFriendLightColorScheme
+        AppThemeStyle.DARK_OBSIDIAN -> AIFriendDarkColorScheme
+        AppThemeStyle.DARK_STARRY -> AIFriendStarryColorScheme
+    }
+    CompositionLocalProvider(LocalAppThemeStyle provides style) {
+        MaterialTheme(
+            colorScheme = scheme,
+            typography = CompactTypography,
+            content = content
+        )
+    }
 }

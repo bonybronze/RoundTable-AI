@@ -35,6 +35,7 @@ import okhttp3.ConnectionPool
 import okhttp3.Protocol
 import java.io.IOException
 import java.net.SocketTimeoutException
+import java.util.concurrent.TimeUnit
 
 /**
  * 全应用的时间上限，集中在这里改，别散落在各个调用点。
@@ -87,7 +88,9 @@ object NetTimeouts {
 }
 
 class KtorClient {
-    private val okHttpConnectionPool = ConnectionPool()
+    // 多数中转站与反代（Nginx / Cloudflare）HTTP/1.1 keep-alive 只有 15~65 秒，
+    // OkHttp 默认保留 5 分钟会导致下一轮复用已半关闭的旧连接、触发 EOF / connection reset。
+    private val okHttpConnectionPool = ConnectionPool(5, 15, TimeUnit.SECONDS)
 
     // 必须用 OkHttp 引擎：Android 引擎（HttpURLConnection）不支持 WebSocket，
     // 讯飞在线合成的 wss 流式接口会直接抛 "Engine doesn't support WebSocketCapability"。
@@ -142,19 +145,24 @@ class KtorClient {
         HttpResponseValidator {
             handleResponseExceptionWithRequest { cause, _ ->
                 when (cause) {
-                    is ClientRequestException -> when (cause.response.status) {
-                        HttpStatusCode.Forbidden, HttpStatusCode.Unauthorized ->
-                            throw DomainException.UnauthorizedException
+                    is ClientRequestException -> {
+                        val body = runCatching { cause.response.bodyAsText() }.getOrNull()?.take(400)
+                        when (cause.response.status) {
+                            HttpStatusCode.Forbidden, HttpStatusCode.Unauthorized ->
+                                throw DomainException.UnauthorizedException
 
-                        HttpStatusCode.NotFound ->
-                            throw DomainException.NotFoundException
+                            HttpStatusCode.NotFound ->
+                                throw DomainException.NotFoundException
 
-                        else ->
-                            throw DomainException.ServerException(cause.response.status.value)
+                            else ->
+                                throw DomainException.ServerException(cause.response.status.value, body)
+                        }
                     }
 
-                    is ServerResponseException ->
-                        throw DomainException.ServerException(cause.response.status.value)
+                    is ServerResponseException -> {
+                        val body = runCatching { cause.response.bodyAsText() }.getOrNull()?.take(400)
+                        throw DomainException.ServerException(cause.response.status.value, body)
+                    }
 
                     is RedirectResponseException ->
                         throw DomainException.ServerException(cause.response.status.value)
@@ -349,8 +357,12 @@ internal fun redact(message: String): String {
     var out = SECRET_PATTERN.replace(message) { m ->
         m.groupValues[1] + m.groupValues[2] + maskTail(m.groupValues[3])
     }
+    // 腾讯云 TC3-HMAC-SHA256 / 火山 HMAC-SHA256 在 Authorization 里整行携带 Credential 与 Signature
+    out = SIGNED_AUTH_PATTERN.replace(out) { m ->
+        m.groupValues[1] + maskTail(m.groupValues[2].trim())
+    }
     // Authorization 单独走一条：`Bearer xxx` 的值里有空格，通用规则会在 Bearer 处断掉，
-    // 而腾讯的 `TC3-HMAC-SHA256 Credential=...` 同理。先认掉可选的前缀再打码。
+    // 先认掉可选的前缀再打码。
     out = AUTH_PATTERN.replace(out) { m ->
         val prefix = m.groupValues[1]
         val raw = m.groupValues[2]
@@ -369,6 +381,10 @@ private fun maskTail(value: String): String = when {
     value.length <= 8 -> "***"
     else -> value.take(4) + "…" + value.takeLast(4)
 }
+
+/** 腾讯云 `TC3-HMAC-SHA256 ...` / 火山 `HMAC-SHA256 ...` 整行签名授权头。 */
+private val SIGNED_AUTH_PATTERN =
+    Regex("""(?i)(authorization\s*[:=]\s*"?(?:TC3-)?HMAC-SHA256\s+)([^\r\n"]+)""")
 
 /** `Authorization: Bearer xxx` / `authorization=<base64>`，值里允许一个 Bearer 前缀。 */
 private val AUTH_PATTERN =

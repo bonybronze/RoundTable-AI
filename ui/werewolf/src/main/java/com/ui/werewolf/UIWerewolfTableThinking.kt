@@ -310,12 +310,12 @@ internal fun ThinkingBubble(
                 .clip(bubbleShape)
                 .background(fill)
                 .border(1.dp, border, bubbleShape)
-                // 长按 = 本局藏掉这个座位的内心戏：看着累、或者不想被剧透，
-                // 不用为一它把全场的思考都关了。对局设置面板里可以再打开。
+                // 长按 = 本局藏掉这个座位的内心戏：用 rememberUpdatedState 防切换座位后仍触发旧闭包
                 .let { m ->
+                    val latestHide by androidx.compose.runtime.rememberUpdatedState(onHide)
                     if (onHide != null) {
-                        m.pointerInput(Unit) {
-                            detectTapGestures(onLongPress = { onHide() })
+                        m.pointerInput(seat) {
+                            detectTapGestures(onLongPress = { latestHide?.invoke() })
                         }
                     } else {
                         m

@@ -18,6 +18,20 @@ data class SeerCheck(
     val isWerewolf: Boolean,
 )
 
+/** 石像鬼夜间查验具体身份的私有记录（仅石像鬼本人和上帝可见）。 */
+data class GargoyleCheck(
+    val day: Int,
+    val targetSeat: Int,
+    val role: WerewolfRole,
+)
+
+/** 守墓人第 2 夜起获知前日放逐者阵营的私有记录（仅守墓人本人和上帝可见）。 */
+data class GravekeeperCheck(
+    val day: Int,
+    val exiledSeat: Int,
+    val isWerewolf: Boolean,
+)
+
 /**
  * 女巫剩余药品 + 本夜的用药决定。
  *
@@ -67,6 +81,11 @@ data class NightRecord(
      * 5 号死了」，看起来像引擎算错了；写上「守救同归」才知道这是规则。
      */
     val mutualProtection: Boolean = false,
+    /** v27 起：摄梦人这一夜梦了谁，以及是否触发了连梦两夜致死。 */
+    val dreamed: Int? = null,
+    val dreamKilled: Boolean = false,
+    /** v27 起：狼美人这一夜魅惑了谁。 */
+    val charmed: Int? = null,
 )
 
 /**

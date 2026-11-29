@@ -213,7 +213,8 @@ fun UIFriendChatPage(
                         }
                     }
                 }
-                items(messages) { message ->
+                items(messages.size, key = { idx -> "msg_$idx" }) { idx ->
+                    val message = messages[idx]
                     MessageBubble(
                         message = message,
                         friendName = friendName,
@@ -222,7 +223,7 @@ fun UIFriendChatPage(
                     )
                 }
                 if (streaming != null) {
-                    item {
+                    item(key = "streaming_bubble") {
                         MessageBubble(
                             message = streaming,
                             friendName = friendName,
@@ -235,10 +236,10 @@ fun UIFriendChatPage(
                     // 还没有第一个字：这时候只能显示「正在输入」。
                     // 一旦开始吐字就换成真正的气泡，两者不能同时出现，
                     // 否则用户会以为对方派了两个人回话
-                    item { TypingIndicator(friendName) }
+                    item(key = "typing_indicator") { TypingIndicator(friendName) }
                 }
                 if (error != null) {
-                    item { ErrorBanner(message = error, onRetry = onRetry) }
+                    item(key = "error_banner") { ErrorBanner(message = error, onRetry = onRetry) }
                 }
             }
 

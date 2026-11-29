@@ -43,6 +43,7 @@ import com.ui.common.theme.UIActionBrush
 import com.ui.common.theme.UIAtelierSand
 import com.ui.common.theme.UIChatSendDisabled
 import com.ui.common.theme.UIFriendBarItemMetaColor
+import com.ui.common.theme.UIFriendBarSubtitleColor
 import com.ui.common.theme.UIFriendBarTagTextBlue
 import com.ui.common.theme.UIFriendBarTitleColor
 import com.ui.common.theme.UIGlassStroke
@@ -255,7 +256,7 @@ fun UIBatchCreateSheet(
                 text = if (canCreate) "创建 $count 个智能体" else "至少选一个分类和一家模型",
                 fontSize = 15.sp,
                 fontWeight = FontWeight.SemiBold,
-                color = Color.White
+                color = if (canCreate) Color.White else UIFriendBarSubtitleColor
             )
         }
     }

@@ -20,8 +20,10 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -32,8 +34,10 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.ui.common.theme.UIActionBrush
@@ -60,6 +64,7 @@ internal fun TurnPanel(
     turn: UIWerewolfTurn,
     day: Int = 0,
     night: Boolean,
+    isGameNight: Boolean = turn.isNight,
     textColor: Color,
     dimColor: Color,
     surface: Color,
@@ -125,6 +130,7 @@ internal fun TurnPanel(
         when (turn.kind) {
             UIWerewolfTurnKind.SPEECH -> SpeechInput(
                 night = night,
+                isGameNight = isGameNight,
                 seats = seats,
                 selfSeat = turn.seat,
                 textColor = textColor,
@@ -358,6 +364,7 @@ private fun PickTarget(
 @Composable
 internal fun SpeechInput(
     night: Boolean,
+    isGameNight: Boolean = night,
     seats: List<UIWerewolfSeatLive> = emptyList(),
     selfSeat: Int? = null,
     textColor: Color,
@@ -371,10 +378,27 @@ internal fun SpeechInput(
     val setText: (String) -> Unit = { updated ->
         if (onExternalTextChange != null) onExternalTextChange(updated) else localText = updated
     }
+    var field by remember(externalText != null) {
+        mutableStateOf(TextFieldValue(text, TextRange(text.length)))
+    }
+    LaunchedEffect(text) {
+        if (text != field.text) {
+            val targetSel = if (field.text.isEmpty()) {
+                TextRange(text.length)
+            } else {
+                TextRange(
+                    field.selection.start.coerceIn(0, text.length),
+                    field.selection.end.coerceIn(0, text.length),
+                )
+            }
+            field = TextFieldValue(text, targetSel)
+        }
+    }
+
     val fieldFill = if (night) NightControlFill else DayControlFill
     val fieldBorder = if (night) NightControlBorder else DayControlBorder
     val quickSeats = seats.filter { it.alive && it.seat != selfSeat }.sortedBy { it.seat }
-    val quickWords = if (night) {
+    val quickWords = if (isGameNight) {
         listOf("今晚刀", "我跳预言家", "我打冲锋", "我打倒钩", "别分票")
     } else {
         listOf("金水", "查杀", "银水", "警徽流", "站边", "归票", "今天出", "认民", "过")
@@ -394,7 +418,11 @@ internal fun SpeechInput(
                     label = "${s.seat}号",
                     night = night,
                     textColor = textColor,
-                    onClick = { setText(appendQuickToken(text, "${s.seat}号")) },
+                    onClick = {
+                        val updated = insertAtCursor(field, "${s.seat}号")
+                        field = updated
+                        setText(updated.text)
+                    },
                 )
             }
             quickWords.forEach { word ->
@@ -402,7 +430,11 @@ internal fun SpeechInput(
                     label = word,
                     night = night,
                     textColor = dimColor,
-                    onClick = { setText(appendQuickToken(text, word)) },
+                    onClick = {
+                        val updated = insertAtCursor(field, word)
+                        field = updated
+                        setText(updated.text)
+                    },
                 )
             }
         }
@@ -413,10 +445,14 @@ internal fun SpeechInput(
                     .weight(1f)
                     .clip(RoundedCornerShape(UIRadiusControl))
                     .background(fieldFill)
-                    .border(0.8.dp, fieldBorder, RoundedCornerShape(UIRadiusControl))
+                    .border(
+                        0.8.dp,
+                        fieldBorder,
+                        RoundedCornerShape(UIRadiusControl),
+                    )
                     .padding(horizontal = 13.dp, vertical = 11.dp)
             ) {
-                if (text.isEmpty()) {
+                if (field.text.isEmpty()) {
                     Text(
                         text = "说点什么，其他人会据此投票",
                         fontSize = 13.5.sp,
@@ -424,8 +460,11 @@ internal fun SpeechInput(
                     )
                 }
                 BasicTextField(
-                    value = text,
-                    onValueChange = setText,
+                    value = field,
+                    onValueChange = { updated ->
+                        field = updated
+                        setText(updated.text)
+                    },
                     modifier = Modifier.fillMaxWidth(),
                     textStyle = TextStyle(fontSize = 15.sp, color = textColor),
                     cursorBrush = SolidColor(if (night) SelfBlueNight else SelfBlue),
@@ -433,7 +472,7 @@ internal fun SpeechInput(
                 )
             }
             Spacer(Modifier.width(8.dp))
-            val enabled = text.isNotBlank()
+            val enabled = field.text.isNotBlank()
             Box(
                 modifier = Modifier
                     .clip(RoundedCornerShape(UIRadiusControl))
@@ -445,8 +484,10 @@ internal fun SpeechInput(
                         else Modifier
                     )
                     .clickable(enabled = enabled) {
-                        onSubmit(text.trim())
+                        val outgoing = field.text.trim()
+                        field = TextFieldValue("")
                         setText("")
+                        onSubmit(outgoing)
                     }
                     .padding(horizontal = 18.dp, vertical = 11.dp)
             ) {
@@ -473,6 +514,7 @@ internal fun SpeechDraftDock(
     expanded: Boolean,
     onToggleExpanded: () -> Unit,
     night: Boolean,
+    isGameNight: Boolean = night,
     isWolfSelf: Boolean,
     seats: List<UIWerewolfSeatLive>,
     selfSeat: Int?,
@@ -487,6 +529,21 @@ internal fun SpeechDraftDock(
     val accent = if (night) SelfBlueNight else SelfBlue
     val quickSeats = seats.filter { it.alive && it.seat != selfSeat }.sortedBy { it.seat }
     val quickWords = listOf("金水", "查杀", "银水", "警徽流", "站边", "归票", "今天出", "认民", "过")
+
+    var draftField by remember { mutableStateOf(TextFieldValue(draft, TextRange(draft.length))) }
+    LaunchedEffect(draft) {
+        if (draft != draftField.text) {
+            val targetSel = if (draftField.text.isEmpty()) {
+                TextRange(draft.length)
+            } else {
+                TextRange(
+                    draftField.selection.start.coerceIn(0, draft.length),
+                    draftField.selection.end.coerceIn(0, draft.length),
+                )
+            }
+            draftField = TextFieldValue(draft, targetSel)
+        }
+    }
 
     Column(
         modifier = modifier
@@ -516,21 +573,22 @@ internal fun SpeechDraftDock(
                 color = accent,
             )
             val preview = when {
-                draft.isNotBlank() -> "${draft.replace('\n', ' ').trim()}（${draft.trim().length}字）"
-                night && isWolfSelf -> "趁等待预写白天发言草稿（不会发进夜聊）…"
-                night -> "趁等待预写明天白天发言草稿，轮到你自动填入…"
+                draftField.text.isNotBlank() ->
+                    "${draftField.text.replace('\n', ' ').trim()}（${draftField.text.trim().length}字）"
+                isGameNight && isWolfSelf -> "趁等待预写白天发言草稿（不会发进夜聊）…"
+                isGameNight -> "趁等待预写明天白天发言草稿，轮到你自动填入…"
                 else -> "趁等待预写发言草稿，轮到你自动填入…"
             }
             Text(
                 text = preview,
                 modifier = Modifier.weight(1f),
                 fontSize = 12.5.sp,
-                color = if (draft.isNotBlank()) textColor else dimColor,
+                color = if (draftField.text.isNotBlank()) textColor else dimColor,
                 maxLines = 1,
                 overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
             )
             Text(
-                text = if (expanded) "收起" else if (draft.isNotBlank()) "编辑" else "写草稿",
+                text = if (expanded) "收起" else if (draftField.text.isNotBlank()) "编辑" else "写草稿",
                 fontSize = 11.5.sp,
                 fontWeight = FontWeight.Medium,
                 color = accent,
@@ -550,7 +608,11 @@ internal fun SpeechDraftDock(
                         label = "${s.seat}号",
                         night = night,
                         textColor = textColor,
-                        onClick = { onDraftChange(appendQuickToken(draft, "${s.seat}号")) },
+                        onClick = {
+                            val updated = insertAtCursor(draftField, "${s.seat}号")
+                            draftField = updated
+                            onDraftChange(updated.text)
+                        },
                     )
                 }
                 quickWords.forEach { word ->
@@ -558,7 +620,11 @@ internal fun SpeechDraftDock(
                         label = word,
                         night = night,
                         textColor = dimColor,
-                        onClick = { onDraftChange(appendQuickToken(draft, word)) },
+                        onClick = {
+                            val updated = insertAtCursor(draftField, word)
+                            draftField = updated
+                            onDraftChange(updated.text)
+                        },
                     )
                 }
             }
@@ -569,10 +635,14 @@ internal fun SpeechDraftDock(
                         .weight(1f)
                         .clip(RoundedCornerShape(UIRadiusControl))
                         .background(fieldFill)
-                        .border(0.8.dp, fieldBorder, RoundedCornerShape(UIRadiusControl))
+                        .border(
+                            0.8.dp,
+                            fieldBorder,
+                            RoundedCornerShape(UIRadiusControl),
+                        )
                         .padding(horizontal = 12.dp, vertical = 9.dp),
                 ) {
-                    if (draft.isEmpty()) {
+                    if (draftField.text.isEmpty()) {
                         Text(
                             text = "提前记下你的站边、验人或归票思路，轮到发言自动带入",
                             fontSize = 12.5.sp,
@@ -580,15 +650,18 @@ internal fun SpeechDraftDock(
                         )
                     }
                     BasicTextField(
-                        value = draft,
-                        onValueChange = onDraftChange,
+                        value = draftField,
+                        onValueChange = { updated ->
+                            draftField = updated
+                            onDraftChange(updated.text)
+                        },
                         modifier = Modifier.fillMaxWidth(),
                         textStyle = TextStyle(fontSize = 14.sp, color = textColor),
                         cursorBrush = SolidColor(accent),
                         maxLines = 3,
                     )
                 }
-                if (draft.isNotBlank()) {
+                if (draftField.text.isNotBlank()) {
                     Spacer(Modifier.width(8.dp))
                     Text(
                         text = "清空",
@@ -596,7 +669,10 @@ internal fun SpeechDraftDock(
                             .clip(RoundedCornerShape(UIRadiusControl))
                             .background(fieldFill)
                             .border(0.8.dp, fieldBorder, RoundedCornerShape(UIRadiusControl))
-                            .clickable { onDraftChange("") }
+                            .clickable {
+                                draftField = TextFieldValue("")
+                                onDraftChange("")
+                            }
                             .padding(horizontal = 12.dp, vertical = 9.dp),
                         fontSize = 12.5.sp,
                         color = dimColor,
@@ -629,9 +705,32 @@ private fun QuickInsertChip(
     )
 }
 
-private fun appendQuickToken(current: String, token: String): String {
-    if (current.isBlank()) return token
-    return current + token
+internal fun insertAtCursor(current: TextFieldValue, token: String): TextFieldValue {
+    if (token.isEmpty()) return current
+    val start = current.selection.min.coerceIn(0, current.text.length)
+    val end = current.selection.max.coerceIn(0, current.text.length)
+    val updated = buildString(current.text.length + token.length) {
+        append(current.text, 0, start)
+        append(token)
+        append(current.text, end, current.text.length)
+    }
+    return TextFieldValue(
+        text = updated,
+        selection = TextRange(start + token.length),
+    )
+}
+
+internal fun mergeDictationAtCursor(
+    prefix: String,
+    suffix: String,
+    recognized: String,
+): TextFieldValue {
+    val clean = recognized.trim()
+    val updated = prefix + clean + suffix
+    return TextFieldValue(
+        text = updated,
+        selection = TextRange(prefix.length + clean.length),
+    )
 }
 
 @Composable

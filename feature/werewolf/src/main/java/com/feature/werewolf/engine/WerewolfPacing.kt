@@ -183,10 +183,28 @@ class WerewolfPacing(
     /** 只压收尾请求（「说结论」）的时限，测试用。null 用默认值。 */
     internal var overrideConcludeMs: Long? = null
 
+    /** 只压「流式无新字静默」上限，测试用。null 用默认值。 */
+    internal var overrideStallMs: Long? = null
+
     /** 这一步的时限。0 表示不设限。 */
     fun limitMs(kind: TurnKind): Long = when (kind) {
         TurnKind.DECISION -> overrideThinkingMs ?: overrideMs ?: currentLimit.decisionMs
         TurnKind.SPEECH -> overrideSpeechMs ?: overrideMs ?: currentLimit.speechMs
+    }
+
+    /**
+     * 流式有效增量（正文或思考文本）的静默兜底上限（毫秒，0 表示由外层时限直接接管）。
+     *
+     * 即使网络代理/中转站不断发 SSE 心跳注释导致底层 socket 超时被清零，只要连续超过此上限
+     * 没有任何新字吐出，就会按「卡发言/卡思考」走兜底策略，避免牌桌永久挂死。
+     */
+    fun streamStallMs(startedOutput: Boolean, bounded: Boolean): Long {
+        overrideStallMs?.let { return it }
+        return when {
+            startedOutput -> DEFAULT_MID_STREAM_STALL_MS
+            !bounded -> DEFAULT_INITIAL_STALL_MS
+            else -> 0L
+        }
     }
 
     /** 改档位。只影响**之后**的请求，正在跑的那一步仍按发出时的时限。 */
@@ -319,5 +337,7 @@ class WerewolfPacing(
 
     companion object {
         const val DEFAULT_DISABLE_AFTER_CONSECUTIVE_TIMEOUTS = 2
+        const val DEFAULT_MID_STREAM_STALL_MS = 60_000L
+        const val DEFAULT_INITIAL_STALL_MS = 150_000L
     }
 }

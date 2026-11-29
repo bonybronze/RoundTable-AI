@@ -39,7 +39,7 @@ object ExplodeWatch {
      */
     fun shouldAsk(game: WerewolfGame, wolfSeat: Int, speech: String): Boolean {
         if (speech.isBlank()) return false
-        val mates = game.aliveWolves().filter { it.seat != wolfSeat }.map { it.seat }
+        val mates = game.visiblePackMates(wolfSeat).filter { it.alive }.map { it.seat }
         val targets = mates + wolfSeat
         val pointed = targets.any { seat ->
             mentions(speech, seat, game.playerAt(seat).name)
@@ -55,7 +55,8 @@ object ExplodeWatch {
      */
     fun briefContext(table: WerewolfTable, wolfSeat: Int, maxChars: Int = 260): String {
         val game = table.game
-        fun tagSeat(seat: Int): String = if (game.isWerewolf(seat)) "${seat}号(队友)" else "${seat}号"
+        val visibleMateSeats = game.visiblePackMates(wolfSeat).map { it.seat }.toSet()
+        fun tagSeat(seat: Int): String = if (seat in visibleMateSeats) "${seat}号(队友)" else "${seat}号"
 
         val parts = mutableListOf<String>()
         val claims = PublicLedger.collect(table).claims

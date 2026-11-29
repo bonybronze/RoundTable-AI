@@ -388,7 +388,7 @@ class WerewolfDirectorTest {
 
         val result = director.sheriffSpeech(WerewolfTable(game))
 
-        assertFalse("单爆只是顺延，下一次天亮还要上警", result.game.sheriffElectionDone)
+        assertFalse("单爆只是顺延，下一次天亮继续退水投票", result.game.sheriffElectionDone)
         assertTrue(
             "要记下这次顺延",
             result.game.history.any { it is GameEvent.SheriffPostponed },
@@ -2375,6 +2375,132 @@ class WerewolfDirectorTest {
     }
 
     @Test
+    fun `完全没吐思考就卡死时点催一下直接兜底，不再额外等一次收尾请求`() = runBlocking {
+        val pacing = WerewolfPacing(limit = WerewolfTurnLimit.UNLIMITED)
+        val started = java.util.concurrent.atomic.AtomicBoolean(false)
+        val concludeCalls = java.util.concurrent.atomic.AtomicInteger(0)
+
+        val hungBeforeFirstToken = object : IAI {
+            override suspend fun requestModel() = Unit
+            override var modelSet: MutableSet<String> = mutableSetOf()
+            override var brandName: String = "卡死"
+            override var company: String = "测试"
+
+            override fun chatStream(
+                messages: List<ChatMessage>,
+                model: String,
+                systemPrompt: String?,
+                enableThinking: Boolean,
+                jsonMode: Boolean,
+                webSearch: Boolean,
+            ): kotlinx.coroutines.flow.Flow<ChatDelta> = kotlinx.coroutines.flow.flow {
+                started.set(true)
+                delay(60_000L)
+            }
+
+            override suspend fun chat(
+                messages: List<ChatMessage>,
+                model: String,
+                systemPrompt: String?,
+                enableThinking: Boolean,
+                jsonMode: Boolean,
+                webSearch: Boolean,
+            ): String {
+                concludeCalls.incrementAndGet()
+                delay(60_000L)
+                return "迟来的回答"
+            }
+
+            @Deprecated("测试用不到")
+            override suspend fun chat(message: String, model: String): String = "过"
+        }
+
+        val game = standard9().copy(day = 1, phase = Phase.DAY_DISCUSSION)
+        val agents = game.players.associate { p ->
+            p.seat to SeatAgent(
+                ai = if (p.seat == 1) hungBeforeFirstToken else ScriptedAI(listOf("过")),
+                model = "test",
+                thinkingEnabled = true,
+            )
+        }
+        val director = WerewolfDirector(agents = agents, pacing = pacing)
+
+        val deferred = async { director.discussion(WerewolfTable(game)) }
+        repeat(100) { if (!started.get()) delay(10) }
+        assertTrue(started.get())
+        pacing.nudge()
+
+        val result = kotlinx.coroutines.withTimeout(3_000L) { deferred.await() }
+        assertEquals("没吐过思考时催一下不应再发收尾请求白等 25 秒", 0, concludeCalls.get())
+        assertTrue("应有替代发言落库推进牌桌", result.transcript.isNotEmpty())
+    }
+
+    @Test
+    fun `收尾阶段卡住时再次点催一下会立刻掐断收尾转入兜底`() = runBlocking {
+        val pacing = WerewolfPacing(limit = WerewolfTurnLimit.UNLIMITED)
+        val streamStarted = java.util.concurrent.atomic.AtomicBoolean(false)
+        val concludeStarted = java.util.concurrent.atomic.AtomicBoolean(false)
+
+        val slowEverywhere = object : IAI {
+            override suspend fun requestModel() = Unit
+            override var modelSet: MutableSet<String> = mutableSetOf()
+            override var brandName: String = "收尾也慢"
+            override var company: String = "测试"
+
+            override fun chatStream(
+                messages: List<ChatMessage>,
+                model: String,
+                systemPrompt: String?,
+                enableThinking: Boolean,
+                jsonMode: Boolean,
+                webSearch: Boolean,
+            ): kotlinx.coroutines.flow.Flow<ChatDelta> = kotlinx.coroutines.flow.flow {
+                emit(ChatDelta(reasoning = "我先想一会儿……"))
+                streamStarted.set(true)
+                delay(60_000L)
+            }
+
+            override suspend fun chat(
+                messages: List<ChatMessage>,
+                model: String,
+                systemPrompt: String?,
+                enableThinking: Boolean,
+                jsonMode: Boolean,
+                webSearch: Boolean,
+            ): String {
+                concludeStarted.set(true)
+                delay(60_000L)
+                return "收尾发言"
+            }
+
+            @Deprecated("测试用不到")
+            override suspend fun chat(message: String, model: String): String = "过"
+        }
+
+        val game = standard9().beginWolfVote()
+        val agents = game.players.associate { p ->
+            p.seat to SeatAgent(
+                ai = if (p.seat == 1) slowEverywhere else ScriptedAI(listOf("""{"target": 7, "reason": "刀7"}""")),
+                model = "test",
+                thinkingEnabled = true,
+            )
+        }
+        val director = WerewolfDirector(agents = agents, pacing = pacing)
+
+        val deferred = async { director.nightWolf(WerewolfTable(game)) }
+        repeat(100) { if (!streamStarted.get()) delay(10) }
+        assertTrue(streamStarted.get())
+        pacing.nudge()
+        repeat(100) { if (!concludeStarted.get()) delay(10) }
+        assertTrue(concludeStarted.get())
+        // 收尾本身也卡住时，再次点击催一下立刻放行
+        pacing.nudge()
+
+        val result = kotlinx.coroutines.withTimeout(3_000L) { deferred.await() }
+        assertNotNull("再催一次后应立刻落定刀口推进局面", result.game.tonightVictim)
+    }
+
+    @Test
     fun `发言思考段超时但已有思考内容时，带着思考收尾而不是直接落空话`() = runBlocking {
         val pacing = WerewolfPacing()
         pacing.overrideThinkingMs = 120L
@@ -2573,6 +2699,396 @@ class WerewolfDirectorTest {
             resumed.game.seerChecks.filter { it.day == 1 }.map { it.targetSeat },
         )
         assertEquals("三路合并完成后应推进到女巫阶段", Phase.NIGHT_WITCH, resumed.game.phase)
+    }
+
+    @Test
+    fun `不限时档位下发言思考半截卡死不再吐字，超过静默阈值后带已想内容走收尾兜底`() = runBlocking {
+        val pacing = WerewolfPacing(limit = WerewolfTurnLimit.UNLIMITED)
+        pacing.overrideStallMs = 120L
+        val timeouts = mutableListOf<TurnTimeout>()
+        var concludeSawReasoning = false
+
+        val frozenThinkingAI = object : IAI {
+            override suspend fun requestModel() = Unit
+            override var modelSet: MutableSet<String> = mutableSetOf()
+            override var brandName: String = "卡思考"
+            override var company: String = "测试"
+
+            override fun chatStream(
+                messages: List<ChatMessage>,
+                model: String,
+                systemPrompt: String?,
+                enableThinking: Boolean,
+                jsonMode: Boolean,
+                webSearch: Boolean,
+            ): kotlinx.coroutines.flow.Flow<ChatDelta> = kotlinx.coroutines.flow.flow {
+                emit(ChatDelta(reasoning = "Final check on length: 3-5 sentences, check. N"))
+                // 持续模拟心跳空包不断重置底层 socket，但没有任何新字输出
+                repeat(40) {
+                    delay(50L)
+                    emit(ChatDelta())
+                }
+            }
+
+            override suspend fun chat(
+                messages: List<ChatMessage>,
+                model: String,
+                systemPrompt: String?,
+                enableThinking: Boolean,
+                jsonMode: Boolean,
+                webSearch: Boolean,
+            ): String {
+                concludeSawReasoning = messages.any { it.content.contains("Final check") }
+                return "2 号上警表水，先听后置位起跳。"
+            }
+
+            @Deprecated("测试用不到")
+            override suspend fun chat(message: String, model: String): String = "过。"
+        }
+
+        val game = standard9().copy(phase = Phase.DAY_DISCUSSION)
+        val agents = game.players.associate { p ->
+            p.seat to SeatAgent(
+                ai = if (p.seat == 2) frozenThinkingAI else ScriptedAI(listOf("过。")),
+                model = "test",
+                thinkingEnabled = true,
+            )
+        }
+        val director = WerewolfDirector(agents = agents, pacing = pacing, onTimedOut = { timeouts += it })
+        val result = director.discussion(WerewolfTable(game))
+
+        val speech2 = result.transcript.first { it.seat == 2 && it.kind == MessageKind.SPEECH }
+        assertTrue("带已想内容收尾应拿到有效发言：${speech2.text}", speech2.text.contains("2 号上警表水"))
+        assertTrue("收尾请求应带上卡住前的思考文本", concludeSawReasoning)
+        assertTrue("应触发静默超时通知", timeouts.any { it.seat == 2 && it.kind == TurnKind.SPEECH })
+        assertEquals(1, pacing.timings.value.getValue(2).timeouts)
+    }
+
+    @Test
+    fun `不限时档位下发言完全哑火静默卡死，按兜底空话推进不卡死牌桌`() = runBlocking {
+        val pacing = WerewolfPacing(limit = WerewolfTurnLimit.UNLIMITED)
+        pacing.overrideStallMs = 100L
+        val timeouts = mutableListOf<TurnTimeout>()
+
+        val silentHangAI = object : IAI {
+            override suspend fun requestModel() = Unit
+            override var modelSet: MutableSet<String> = mutableSetOf()
+            override var brandName: String = "哑火"
+            override var company: String = "测试"
+
+            override fun chatStream(
+                messages: List<ChatMessage>,
+                model: String,
+                systemPrompt: String?,
+                enableThinking: Boolean,
+                jsonMode: Boolean,
+                webSearch: Boolean,
+            ): kotlinx.coroutines.flow.Flow<ChatDelta> = kotlinx.coroutines.flow.flow {
+                delay(10_000L)
+            }
+
+            override suspend fun chat(
+                messages: List<ChatMessage>,
+                model: String,
+                systemPrompt: String?,
+                enableThinking: Boolean,
+                jsonMode: Boolean,
+                webSearch: Boolean,
+            ): String = "过。"
+
+            @Deprecated("测试用不到")
+            override suspend fun chat(message: String, model: String): String = "过。"
+        }
+
+        val game = standard9().copy(phase = Phase.DAY_DISCUSSION)
+        val agents = game.players.associate { p ->
+            p.seat to SeatAgent(
+                ai = if (p.seat == 2) silentHangAI else ScriptedAI(listOf("我跟票。")),
+                model = "test",
+                thinkingEnabled = true,
+            )
+        }
+        val director = WerewolfDirector(agents = agents, pacing = pacing, onTimedOut = { timeouts += it })
+        val result = director.discussion(WerewolfTable(game))
+
+        val speech2 = result.transcript.first { it.seat == 2 && it.kind == MessageKind.SPEECH }
+        assertEquals("一字未吐卡死应走认输兜底话术", "……我这轮先听大家的。", speech2.text)
+        assertTrue("应记录静默超时", timeouts.any { it.seat == 2 })
+    }
+
+    @Test
+    fun `发言持续流畅吐出思考增量时不误判为卡死`() = runBlocking {
+        val pacing = WerewolfPacing(limit = WerewolfTurnLimit.UNLIMITED)
+        pacing.overrideStallMs = 120L
+
+        val steadyThinkingAI = object : IAI {
+            override suspend fun requestModel() = Unit
+            override var modelSet: MutableSet<String> = mutableSetOf()
+            override var brandName: String = "稳步推理"
+            override var company: String = "测试"
+
+            override fun chatStream(
+                messages: List<ChatMessage>,
+                model: String,
+                systemPrompt: String?,
+                enableThinking: Boolean,
+                jsonMode: Boolean,
+                webSearch: Boolean,
+            ): kotlinx.coroutines.flow.Flow<ChatDelta> = kotlinx.coroutines.flow.flow {
+                // 总耗时 240ms > overrideStallMs(120ms)，但每 60ms 都有新思考文本吐出
+                repeat(4) { step ->
+                    delay(60L)
+                    emit(ChatDelta(reasoning = "分析第${step + 1}步 "))
+                }
+                emit(ChatDelta(content = "我听清前排逻辑，暂时出 7 号。"))
+            }
+
+            override suspend fun chat(
+                messages: List<ChatMessage>,
+                model: String,
+                systemPrompt: String?,
+                enableThinking: Boolean,
+                jsonMode: Boolean,
+                webSearch: Boolean,
+            ): String = "不应走收尾"
+
+            @Deprecated("测试用不到")
+            override suspend fun chat(message: String, model: String): String = "过。"
+        }
+
+        val game = standard9().copy(phase = Phase.DAY_DISCUSSION)
+        val agents = game.players.associate { p ->
+            p.seat to SeatAgent(
+                ai = if (p.seat == 2) steadyThinkingAI else ScriptedAI(listOf("过。")),
+                model = "test",
+                thinkingEnabled = true,
+            )
+        }
+        val director = WerewolfDirector(agents = agents, pacing = pacing)
+        val result = director.discussion(WerewolfTable(game))
+
+        val speech2 = result.transcript.first { it.seat == 2 && it.kind == MessageKind.SPEECH }
+        assertTrue("正常长思考不应该被静默看门狗误掐：${speech2.text}", speech2.text.contains("暂时出 7 号"))
+        assertEquals(0, pacing.timings.value.getValue(2).timeouts)
+    }
+
+    @Test
+    fun `说完一句话后 GM 台账不等慢速插爆判断即刻推送`() = runBlocking {
+        val game = standard9().copy(phase = Phase.DAY_DISCUSSION)
+        val slowWolfSeat = game.aliveWolves().first().seat
+        val targetSpeaker = game.aliveSeats.first { it != slowWolfSeat }
+
+        val ledgerSnapshots = mutableListOf<String>()
+        val gmPushTimes = mutableListOf<Long>()
+        val watchReleaseTimes = mutableListOf<Long>()
+
+        val recordingWolfAI = object : IAI {
+            override suspend fun requestModel() = Unit
+            override var modelSet: MutableSet<String> = mutableSetOf()
+            override var brandName: String = "慢插爆狼"
+            override var company: String = "测试"
+
+            override fun chatStream(
+                messages: List<ChatMessage>,
+                model: String,
+                systemPrompt: String?,
+                enableThinking: Boolean,
+                jsonMode: Boolean,
+                webSearch: Boolean,
+            ): kotlinx.coroutines.flow.Flow<ChatDelta> = kotlinx.coroutines.flow.flow {
+                emit(ChatDelta(content = "过。"))
+            }
+
+            override suspend fun chat(
+                messages: List<ChatMessage>,
+                model: String,
+                systemPrompt: String?,
+                enableThinking: Boolean,
+                jsonMode: Boolean,
+                webSearch: Boolean,
+            ): String {
+                // 模拟插爆询问耗时 300ms
+                delay(300L)
+                watchReleaseTimes += System.currentTimeMillis()
+                return """{"explode":false,"gain":"","reason":""}"""
+            }
+
+            @Deprecated("测试用不到")
+            override suspend fun chat(message: String, model: String): String = "过。"
+        }
+
+        val fastGmAI = object : IAI {
+            override suspend fun requestModel() = Unit
+            override var modelSet: MutableSet<String> = mutableSetOf()
+            override var brandName: String = "快裁判"
+            override var company: String = "测试"
+
+            override suspend fun chat(
+                messages: List<ChatMessage>,
+                model: String,
+                systemPrompt: String?,
+                enableThinking: Boolean,
+                jsonMode: Boolean,
+                webSearch: Boolean,
+            ): String = """{"claimRole":null,"retractedSeer":false,"checks":[],"badgeFlow":[],"witchReports":[],"voteTarget":$slowWolfSeat,"conditionalVoteTargets":[]}"""
+
+            @Deprecated("测试用不到")
+            override suspend fun chat(message: String, model: String): String = "{}"
+        }
+
+        val agents = game.players.associate { p ->
+            val ai = when (p.seat) {
+                slowWolfSeat -> recordingWolfAI
+                // 点名那匹活狼触发 watchExplode，且给出投票意向
+                targetSpeaker -> ScriptedAI(listOf("${slowWolfSeat} 号发言很怪，我这一票投 ${slowWolfSeat} 号。"))
+                else -> ScriptedAI(listOf("过。"))
+            }
+            p.seat to SeatAgent(ai = ai, model = "test")
+        }
+
+        val director = WerewolfDirector(
+            agents = agents,
+            onTranscript = { table ->
+                val targetMsg = table.transcript.lastOrNull { it.seat == targetSpeaker && it.kind == MessageKind.SPEECH }
+                if (targetMsg?.facts?.voteTarget == slowWolfSeat) {
+                    gmPushTimes += System.currentTimeMillis()
+                }
+                ledgerSnapshots += PublicLedger.of(table)
+            },
+            gmAgent = GmAgent(ai = fastGmAI, model = "gm"),
+        )
+        director.discussion(WerewolfTable(game))
+
+        assertTrue("GM 台账应当第一时间推送", gmPushTimes.isNotEmpty())
+        assertTrue("插爆判断应当触发并记录完成时间", watchReleaseTimes.isNotEmpty())
+        assertTrue(
+            "GM 台账推送(${gmPushTimes.first()})不应等待慢速插爆判断(${watchReleaseTimes.first()})",
+            gmPushTimes.first() < watchReleaseTimes.first(),
+        )
+        assertTrue("公开台账应包含发言人的即时票向", ledgerSnapshots.any { it.contains("$targetSpeaker 号说投 $slowWolfSeat 号") })
+    }
+
+    @Test
+    fun `上下文裁剪昨天早期发言后仍保留昨天分组标题，夜间思考也明确标注第几夜`() = runBlocking {
+        // 用短档位触发裁剪：第 1 天塞入足够多字数，让头部被裁掉一部分，第 1 天尾巴和第 2 天保留
+        val filler = "我认为场上还要再盘一盘前置位发言的逻辑与站边是否一致。"
+        val messages = buildList {
+            (1..9).forEach { s ->
+                add(
+                    WerewolfMessage(
+                        day = 1,
+                        phase = Phase.DAY_DISCUSSION,
+                        seat = s,
+                        kind = MessageKind.SPEECH,
+                        text = "${s}号第一天长发言：$filler$filler$filler",
+                    )
+                )
+            }
+            add(
+                WerewolfMessage(
+                    day = 1,
+                    phase = Phase.NIGHT_SEER,
+                    seat = 4,
+                    kind = MessageKind.NIGHT_ACT,
+                    text = "首夜先验 1 号。",
+                    audience = setOf(4),
+                )
+            )
+            add(
+                WerewolfMessage(
+                    day = 2,
+                    phase = Phase.NIGHT_SEER,
+                    seat = 4,
+                    kind = MessageKind.NIGHT_ACT,
+                    text = "二夜转验 2 号。",
+                    audience = setOf(4),
+                )
+            )
+            add(
+                WerewolfMessage(
+                    day = 2,
+                    phase = Phase.DAY_DISCUSSION,
+                    seat = 1,
+                    kind = MessageKind.SPEECH,
+                    text = "第二天开场发言，今天先把昨天的对跳理清楚。",
+                )
+            )
+        }
+        val table = WerewolfTable(
+            standard9().copy(day = 2, phase = Phase.DAY_DISCUSSION).markSpoken(1),
+            transcript = messages,
+        )
+        val seer = ScriptedAI(listOf("我是预言家，今天出 2 号。"))
+        val quiet = ScriptedAI(listOf("过。"))
+        val director = WerewolfDirector(
+            agents = agentsOf(
+                1 to quiet, 2 to quiet, 3 to quiet, 4 to seer,
+                5 to quiet, 6 to quiet, 7 to quiet, 8 to quiet, 9 to quiet,
+            ),
+            speechLength = com.feature.werewolf.game.WerewolfSpeechLength.SHORT,
+        )
+        director.discussion(table)
+
+        val userText = seer.calls.first().userText
+        assertTrue("裁剪后仍必须保留第 1 天（昨天及更早）分组标题，防止昨天的残余发言被当成今天：$userText", userText.contains("— 第 1 天（昨天及更早）"))
+        assertTrue("今天发言必须标明第 2 天（今天）：$userText", userText.contains("— 第 2 天（今天）"))
+        assertTrue("夜间思考必须明确标出第 1 夜（更早）：$userText", userText.contains("第 1 夜（更早）"))
+        assertTrue("夜间思考必须明确标出第 2 夜（昨夜）：$userText", userText.contains("第 2 夜（昨夜）"))
+    }
+
+    @Test
+    fun `决策流只吐正文不吐reasoning时同样重置静默计时不误超时`() = runBlocking {
+        val pacing = WerewolfPacing(limit = WerewolfTurnLimit.UNLIMITED)
+        pacing.overrideStallMs = 120L
+
+        val contentOnlyStreamingAI = object : IAI {
+            override suspend fun requestModel() = Unit
+            override var modelSet: MutableSet<String> = mutableSetOf()
+            override var brandName: String = "仅正文流"
+            override var company: String = "测试"
+
+            override fun chatStream(
+                messages: List<ChatMessage>,
+                model: String,
+                systemPrompt: String?,
+                enableThinking: Boolean,
+                jsonMode: Boolean,
+                webSearch: Boolean,
+            ): kotlinx.coroutines.flow.Flow<ChatDelta> = kotlinx.coroutines.flow.flow {
+                val pieces = listOf("""{"target": 7, """, """"reason": "他话票", """, """"note": ""}""")
+                // 总耗时 240ms > overrideStallMs(120ms)，但只吐 delta.content（不吐 delta.reasoning）
+                for (piece in pieces) {
+                    delay(80L)
+                    emit(ChatDelta(content = piece))
+                }
+            }
+
+            override suspend fun chat(
+                messages: List<ChatMessage>,
+                model: String,
+                systemPrompt: String?,
+                enableThinking: Boolean,
+                jsonMode: Boolean,
+                webSearch: Boolean,
+            ): String = """{"target": 7, "reason": "过", "note": ""}"""
+
+            @Deprecated("测试用不到")
+            override suspend fun chat(message: String, model: String): String = "过。"
+        }
+
+        val game = standard9().beginWolfVote()
+        val director = WerewolfDirector(
+            agents = agentsOf(
+                1 to contentOnlyStreamingAI,
+                2 to ScriptedAI(listOf("""{"target": 7, "reason": "跟定"}""")),
+                3 to ScriptedAI(listOf("""{"target": 7, "reason": "跟定"}""")),
+            ),
+            pacing = pacing,
+        )
+
+        val result = director.nightWolf(WerewolfTable(game))
+        assertEquals("仅吐 content 流的决策应正常完成", 7, result.game.tonightVictim)
+        assertEquals("不应误判静默超时", 0, pacing.timings.value.getValue(1).timeouts)
     }
 
 }

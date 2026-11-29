@@ -77,13 +77,17 @@ import com.ui.common.theme.UIChatSendDisabled
 import com.ui.common.theme.UIFriendBarCreateButtonText
 import com.ui.common.theme.UIFriendBarItemMetaColor
 import com.ui.common.theme.UIFriendBarRed
+import com.ui.common.theme.UIFriendBarSubtitleColor
 import com.ui.common.theme.UIFriendBarTagBgBlue
 import com.ui.common.theme.UIFriendBarTagTextBlue
 import com.ui.common.theme.UIFriendBarTitleColor
+import com.ui.common.theme.UIGlassStroke
 import com.ui.common.theme.UIGlassSurfaceStrong
 import com.ui.common.theme.UIGradientBackground
 import com.ui.common.theme.UIRadiusCard
 import com.ui.common.theme.UIRadiusControl
+import com.ui.common.theme.UISeparator
+import com.ui.common.theme.UISheetDialog
 import com.ui.common.theme.UITopBar
 import com.ui.common.theme.uiCard
 import com.ui.common.theme.uiControl
@@ -190,6 +194,7 @@ fun UIFriendCreateScreen(
      */
     val voiceBuiltIn = VoiceCatalog.isBuiltIn(ttsConfigId, voiceId)
     var pickingVoice by remember { mutableStateOf(false) }
+    var pickingModel by remember { mutableStateOf(false) }
     var pickingPersona by remember { mutableStateOf(false) }
     var pickingBatch by remember { mutableStateOf(false) }
     var appliedPersonaId by rememberSaveable { mutableStateOf("") }
@@ -200,7 +205,7 @@ fun UIFriendCreateScreen(
     val avatarPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
         if (uri != null) cropUri = uri
     }
-    val canSubmit = name.isNotBlank() && (editing || selectedModel.isNotBlank())
+    val canSubmit = name.isNotBlank() && selectedModel.isNotBlank()
     val selectedProvider = providers.firstOrNull { it.brand == selectedBrand }
 
     UIGradientBackground(modifier = Modifier.pageInsetsTop()) {
@@ -264,19 +269,11 @@ fun UIFriendCreateScreen(
                                 )
                             }
                         )
-                        Spacer(Modifier.height(3.dp))
-                        Text(
-                            text = "可选，之后在对话页点头像也能换",
-                            fontSize = 12.sp,
-                            color = UIFriendBarItemMetaColor
-                        )
                     }
                 }
 
                 if (personas.isNotEmpty()) {
                     val applied = personas.firstOrNull { it.id == appliedPersonaId }
-                    val modified = applied != null &&
-                        (name != applied.name || role != applied.role || prompt != applied.prompt)
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -287,31 +284,24 @@ fun UIFriendCreateScreen(
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = when {
-                                    applied == null -> personaToggleLabel
-                                    modified -> "已基于：${applied.name}"
-                                    else -> "已套用：${applied.name}"
-                                },
+                                text = applied?.name ?: personaToggleLabel,
                                 fontSize = 15.sp,
                                 fontWeight = FontWeight.Medium,
                                 color = UIFriendBarTitleColor
                             )
-                            Spacer(Modifier.height(2.dp))
-                            Text(
-                                text = when {
-                                    applied == null -> "内置人格与角色，选一个再改，比从空白开始快"
-                                    modified -> "${applied.role} · 已按你的想法改过"
-                                    else -> "${applied.role} · 已填好，可继续修改"
-                                },
-                                fontSize = 12.sp,
-                                lineHeight = 16.sp,
-                                color = UIFriendBarItemMetaColor
-                            )
+                            if (applied != null) {
+                                Spacer(Modifier.height(2.dp))
+                                Text(
+                                    text = applied.role,
+                                    fontSize = 12.sp,
+                                    color = UIFriendBarItemMetaColor
+                                )
+                            }
                         }
                         Spacer(Modifier.width(12.dp))
                         Text(
-                            text = if (applied == null) "选择" else "换一个",
-                            fontSize = 14.sp,
+                            text = if (applied == null) "选择 ›" else "换一个 ›",
+                            fontSize = 13.5.sp,
                             fontWeight = FontWeight.SemiBold,
                             color = UIFriendBarTagTextBlue
                         )
@@ -338,326 +328,178 @@ fun UIFriendCreateScreen(
                     label = "角色设定（可选）",
                     value = prompt,
                     onValueChange = { prompt = it },
-                    placeholder = "例如：你有 10 年 B 端产品经验，回答先给结论，再给 2-3 条理由，语气直接。",
+                    placeholder = "人设背景、说话风格或行为规范",
                     minLines = 4
                 )
 
-                /*
-                 * 深度思考放在选模型之前。
-                 *
-                 * 这是好友级设置，和选哪家厂商无关，但放在模型列表后面会被
-                 * 68 个模型埋掉 —— 滚动几屏才看得到，等于没有。
-                 * 放在这一屏的位置既能一眼看到，也不会像之前那样紧贴
-                 * 「聚合平台」网格而被误读成聚合平台专属。
-                 */
-                if (thinkingSwitchable) {
-                    SectionLabel(text = "对话选项")
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .uiCard(shape = RoundedCornerShape(UIRadiusCard), elevation = 6.dp)
-                            .padding(horizontal = 16.dp, vertical = 12.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = "深度思考",
-                                fontSize = 15.sp,
-                                fontWeight = FontWeight.Medium,
-                                color = UIFriendBarTitleColor
-                            )
-                            Spacer(Modifier.height(2.dp))
-                            Text(
-                                text = "对所有厂商的模型都生效，关闭后响应更快、更省 token",
-                                fontSize = 12.sp,
-                                lineHeight = 16.sp,
-                                color = UIFriendBarItemMetaColor
-                            )
-                        }
-                        Spacer(Modifier.width(12.dp))
-                        Switch(
-                            checked = thinking,
-                            onCheckedChange = { thinking = it },
-                            colors = SwitchDefaults.colors(
-                                checkedThumbColor = Color.White,
-                                checkedTrackColor = UIFriendBarTagTextBlue,
-                                uncheckedThumbColor = Color.White,
-                                uncheckedTrackColor = UIChatSendDisabled,
-                                uncheckedBorderColor = Color.Transparent
-                            )
-                        )
-                    }
-                }
-
-                /*
-                 * 朗读设置也是好友级：狼人杀里每个角色用自己的服务和声音说话，
-                 * 一桌 8 个 AI 才分得清谁在发言。和深度思考一样放在模型列表前面，
-                 * 免得被几十个模型埋掉。只影响朗读，不影响模型本身。
-                 *
-                 * Key 不在这里填——统一在「设置 → 语音朗读」配好，这里只选哪一家的服务。
-                 */
-                SectionLabel(text = "朗读设置")
+                SectionLabel(text = "模型与能力")
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
                         .uiCard(shape = RoundedCornerShape(UIRadiusCard), elevation = 6.dp)
-                        .padding(horizontal = 16.dp, vertical = 12.dp)
                 ) {
-                    Text(
-                        text = "狼人杀自动朗读时，这个角色用选定的声音发言",
-                        fontSize = 12.sp,
-                        lineHeight = 16.sp,
-                        color = UIFriendBarItemMetaColor
-                    )
-                    Spacer(Modifier.height(10.dp))
-                    Text(
-                        text = "TTS 服务",
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Medium,
-                        color = UIFriendBarTitleColor
-                    )
-                    Spacer(Modifier.height(6.dp))
-                    LazyRow(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        contentPadding = PaddingValues(vertical = 2.dp)
-                    ) {
-                        items(TTSServiceCatalog.all) { option ->
-                            val selected = option.id == ttsConfigId
-                            Text(
-                                text = option.label,
-                                fontSize = 13.sp,
-                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-                                color = if (selected) Color.White else UIFriendBarTitleColor,
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .background(if (selected) UIActionBrush else SolidColor(UIAtelierSand))
-                                    // 切换服务时清掉旧音色：各家音色 id 不通用，留着会合成失败。
-                                    .clickable {
-                                        if (ttsConfigId != option.id) {
-                                            ttsConfigId = option.id
-                                            // 各家音色 id 不通用，旧音色留着必定合成失败
-                                            voiceId = null
-                                            onClearPreviewError()
-                                        }
-                                    }
-                                    .padding(horizontal = 14.dp, vertical = 8.dp)
-                            )
-                        }
-                    }
-                    Spacer(Modifier.height(12.dp))
-                    Text(
-                        text = "音色",
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Medium,
-                        color = UIFriendBarTitleColor
-                    )
-                    Spacer(Modifier.height(6.dp))
-                    // 音色不再是横向 chip 行：一家二十多个音色横着划不动，而且选的时候
-                    // 必须能试听——能不能出声取决于账号权限（精品音色要单独开通），
-                    // 名字再好听也可能合成失败，等进了角色才发现就查不出是哪一步的问题。
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(UIRadiusControl))
-                            .background(UIAtelierSand)
-                            .clickable { pickingVoice = true }
-                            .padding(start = 14.dp, end = 8.dp, top = 9.dp, bottom = 9.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = if (voiceBuiltIn) {
-                                    VoiceCatalog.labelOf(ttsConfigId, voiceId)
-                                } else {
-                                    "自定义：$voiceId"
-                                },
-                                fontSize = 13.5.sp,
-                                fontWeight = FontWeight.Medium,
-                                color = UIFriendBarTitleColor,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            Spacer(Modifier.height(2.dp))
-                            Text(
-                                text = "共 ${
-                                    VoiceCatalog.forProvider(ttsConfigId).count { it.id != null }
-                                } 个可选 · 点开挑选并试听",
-                                fontSize = 11.sp,
-                                color = UIFriendBarItemMetaColor
-                            )
-                        }
-                        // 试听放在行内而不是面板里才有：改完音色想复听一下，不用再打开面板
-                        UIVoicePreviewButton(
-                            playing = isPreviewingVoice && previewingVoiceId == voiceId,
-                            onClick = { onPreviewVoice(ttsConfigId, voiceId) }
-                        )
-                        Spacer(Modifier.width(2.dp))
-                        Text(
-                            text = "更换 ›",
-                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 4.dp),
-                            fontSize = 12.5.sp,
-                            fontWeight = FontWeight.Medium,
-                            color = UIFriendBarTagTextBlue
-                        )
-                    }
-                    if (previewError != null) {
-                        Spacer(Modifier.height(6.dp))
-                        Text(
-                            text = previewError,
-                            fontSize = 11.5.sp,
-                            lineHeight = 16.sp,
-                            color = UIFriendBarRed
-                        )
-                    }
-                }
-
-                if (!editing) {
-                    // 官方厂商和聚合平台分开摆。混在一起的话，用户会把
-                    // 「硅基流动」当成又一个模型厂商，而不是一个能调很多家模型的平台。
-                    val official = providers.filterNot { it.isGateway }
-                    val gateways = providers.filter { it.isGateway }
-
-                    SectionLabel(text = "模型提供方")
-
-                    if (official.isEmpty() && gateways.isEmpty()) {
-                        // Key 全由用户自己填，一个都没配时这里不能空着：
-                        // 空网格看起来像加载失败，用户不知道下一步该去哪。
+                    // 模型配置入口（点击弹层选择厂商和模型）
+                    if (providers.isEmpty() && !editing) {
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .uiCard(shape = RoundedCornerShape(UIRadiusCard), elevation = 6.dp)
+                                .clickable(onClick = onOpenSettings)
                                 .padding(horizontal = 16.dp, vertical = 14.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    text = "还没有可用的模型服务",
-                                    fontSize = 14.sp,
+                                    text = "暂无可用模型服务",
+                                    fontSize = 14.5.sp,
                                     fontWeight = FontWeight.Medium,
                                     color = UIFriendBarTitleColor
                                 )
-                                Spacer(Modifier.height(3.dp))
                                 Text(
-                                    text = "App 不内置任何 API Key。去设置页填一个自己的 Key，就能开始创建好友。",
+                                    text = "需先配置至少一个服务商 Key",
                                     fontSize = 12.sp,
-                                    lineHeight = 17.sp,
                                     color = UIFriendBarItemMetaColor
                                 )
                             }
-                            Spacer(Modifier.width(12.dp))
                             Text(
-                                text = "去设置",
-                                modifier = Modifier.clickable(onClick = onOpenSettings),
+                                text = "去设置 ›",
                                 fontSize = 13.sp,
                                 fontWeight = FontWeight.SemiBold,
                                 color = UIFriendBarCreateButtonText
                             )
                         }
                     } else {
-                        ProviderGrid(
-                            providers = official,
-                            selectedBrand = selectedBrand,
-                            onBrandSelect = onBrandSelect
-                        )
-                    }
-
-                    if (gateways.isNotEmpty()) {
-                        Spacer(Modifier.height(2.dp))
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text(
-                                text = "聚合平台",
-                                modifier = Modifier.padding(start = 4.dp),
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.Medium,
-                                color = UIFriendBarItemMetaColor
-                            )
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable {
+                                    if (providers.isEmpty()) onOpenSettings() else pickingModel = true
+                                }
+                                .padding(horizontal = 16.dp, vertical = 14.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "对话模型",
+                                    fontSize = 14.5.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    color = UIFriendBarTitleColor
+                                )
+                                Spacer(Modifier.height(2.dp))
+                                Text(
+                                    text = if (selectedBrand.isNotBlank() && selectedModel.isNotBlank()) {
+                                        "$selectedBrand · $selectedModel"
+                                    } else {
+                                        selectedModel.ifBlank { "点击选择厂商与模型" }
+                                    },
+                                    fontSize = 12.sp,
+                                    color = UIFriendBarItemMetaColor,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
                             Spacer(Modifier.width(8.dp))
                             Text(
-                                text = "一个 Key 调多家模型",
-                                fontSize = 11.sp,
-                                color = UIFriendBarItemMetaColor.copy(alpha = 0.7f)
-                            )
-                        }
-                        ProviderGrid(
-                            providers = gateways,
-                            selectedBrand = selectedBrand,
-                            onBrandSelect = onBrandSelect
-                        )
-                    }
-                }
-
-                if (editing) {
-                    SectionLabel(text = "模型")
-                    Text(
-                        text = modelLabel.orEmpty(),
-                        modifier = Modifier.padding(start = 4.dp),
-                        fontSize = 14.sp,
-                        color = UIFriendBarTitleColor
-                    )
-                    Text(
-                        text = "编辑时暂不支持切换厂商 / 模型",
-                        modifier = Modifier.padding(start = 4.dp),
-                        fontSize = 12.sp,
-                        color = UIFriendBarItemMetaColor
-                    )
-                } else {
-                    SectionLabel(text = "模型")
-                    if (isLoadingModels) {
-                        Row(
-                            modifier = Modifier.padding(start = 4.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(14.dp),
-                                strokeWidth = 2.dp,
+                                text = if (providers.isEmpty()) "去设置 ›" else "选择 ›",
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.SemiBold,
                                 color = UIFriendBarTagTextBlue
                             )
+                        }
+                    }
+
+                    if (thinkingSwitchable) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp)
+                                .height(0.75.dp)
+                                .background(UISeparator)
+                        )
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
                             Text(
-                                text = "正在获取模型列表…",
-                                fontSize = 13.sp,
-                                color = UIFriendBarItemMetaColor
+                                text = "深度思考",
+                                modifier = Modifier.weight(1f),
+                                fontSize = 14.5.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = UIFriendBarTitleColor
+                            )
+                            Switch(
+                                checked = thinking,
+                                onCheckedChange = { thinking = it },
+                                colors = SwitchDefaults.colors(
+                                    checkedThumbColor = Color.White,
+                                    checkedTrackColor = UIFriendBarTagTextBlue,
+                                    uncheckedThumbColor = Color.White,
+                                    uncheckedTrackColor = UIChatSendDisabled,
+                                    uncheckedBorderColor = Color.Transparent
+                                )
                             )
                         }
                     }
 
-                    if (modelGroups.isNotEmpty()) {
-                        // 有分组就按牌子摆：聚合平台（硅基流动…）和官方厂商里
-                        // 代理了别家模型的那两家（百炼、方舟）都走这里。
-                        // 后者没有价格，组标题上方不会出现价格说明。
-                        ModelGroupBrowser(
-                            groups = modelGroups,
-                            selectedModel = selectedModel,
-                            onModelSelect = onModelSelect,
-                            canRefreshPrice = canRefreshPrice,
-                            isRefreshingPrice = isRefreshingPrice,
-                            onRefreshPrice = onRefreshPrice
-                        )
-                    } else {
-                        // 纯官方厂商：一个牌子一个列表，不分组也不标价
-                        models.forEach { model ->
-                            ModelOption(
-                                model = UIModelOption(id = model, label = model),
-                                selected = model == selectedModel,
-                                onClick = { onModelSelect(model) }
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp)
+                            .height(0.75.dp)
+                            .background(UISeparator)
+                    )
+
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { pickingVoice = true }
+                            .padding(start = 16.dp, end = 12.dp, top = 11.dp, bottom = 11.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "朗读音色",
+                                fontSize = 14.5.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = UIFriendBarTitleColor
+                            )
+                            Spacer(Modifier.height(2.dp))
+                            val serviceLabel = TTSServiceCatalog.all
+                                .firstOrNull { it.id == ttsConfigId }?.label
+                                ?: TTSServiceCatalog.all.firstOrNull()?.label.orEmpty()
+                            val voiceDisplay = if (voiceBuiltIn) {
+                                VoiceCatalog.labelOf(ttsConfigId, voiceId)
+                            } else {
+                                "自定义：$voiceId"
+                            }
+                            Text(
+                                text = if (serviceLabel.isNotBlank()) "$serviceLabel · $voiceDisplay" else voiceDisplay,
+                                fontSize = 12.sp,
+                                color = UIFriendBarItemMetaColor,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
-                    }
-
-                    // 只有真的拿到价格时才解释价格；自定义网关可能一个价都查不到，
-                    // 那时候再说「价格按每百万 token 计」就成了空话
-                    val hasAnyPrice = modelGroups.any { group -> group.models.any { it.price != null } }
-                    if (hasAnyPrice) {
-                        PriceFootnote(
-                            isSnapshot = priceIsSnapshot,
-                            capturedAt = priceSnapshotDate
+                        UIVoicePreviewButton(
+                            playing = isPreviewingVoice && previewingVoiceId == voiceId,
+                            onClick = { onPreviewVoice(ttsConfigId, voiceId) }
                         )
-                    } else if (!isGateway) {
+                        Spacer(Modifier.width(4.dp))
                         Text(
-                            text = "由 ${selectedProvider?.company ?: selectedBrand} 提供支持",
-                            modifier = Modifier.padding(start = 4.dp),
-                            fontSize = 12.sp,
-                            color = UIFriendBarItemMetaColor
+                            text = "更换 ›",
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = UIFriendBarTagTextBlue
+                        )
+                    }
+                    if (previewError != null) {
+                        Text(
+                            text = previewError,
+                            modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 12.dp),
+                            fontSize = 11.5.sp,
+                            lineHeight = 16.sp,
+                            color = UIFriendBarRed
                         )
                     }
                 }
@@ -701,7 +543,7 @@ fun UIFriendCreateScreen(
                         text = submitLabel,
                         fontSize = 16.sp,
                         fontWeight = FontWeight.SemiBold,
-                        color = Color.White
+                        color = if (canSubmit) Color.White else UIFriendBarSubtitleColor
                     )
                 }
             }
@@ -720,6 +562,30 @@ fun UIFriendCreateScreen(
         )
     }
 
+    if (pickingModel) {
+        UIModelPickerSheet(
+            providers = providers,
+            selectedBrand = selectedBrand,
+            onBrandSelect = onBrandSelect,
+            models = models,
+            selectedModel = selectedModel,
+            isLoadingModels = isLoadingModels,
+            onModelSelect = { picked ->
+                onModelSelect(picked)
+                pickingModel = false
+            },
+            isGateway = isGateway,
+            modelGroups = modelGroups,
+            priceIsSnapshot = priceIsSnapshot,
+            priceSnapshotDate = priceSnapshotDate,
+            canRefreshPrice = canRefreshPrice,
+            isRefreshingPrice = isRefreshingPrice,
+            onRefreshPrice = onRefreshPrice,
+            editing = editing,
+            onDismiss = { pickingModel = false },
+        )
+    }
+
     if (pickingVoice) {
         UIVoicePickerSheet(
             providerId = ttsConfigId,
@@ -733,7 +599,14 @@ fun UIFriendCreateScreen(
                 voiceId = picked
                 pickingVoice = false
             },
-            onPreview = { picked -> onPreviewVoice(ttsConfigId, picked) }
+            onPreview = { picked -> onPreviewVoice(ttsConfigId, picked) },
+            onProviderChange = { newId ->
+                if (ttsConfigId != newId) {
+                    ttsConfigId = newId
+                    voiceId = null
+                    onClearPreviewError()
+                }
+            }
         )
     }
 
@@ -796,6 +669,124 @@ fun UIFriendCreateScreen(
                 )
             }
         )
+    }
+}
+
+@Composable
+private fun UIModelPickerSheet(
+    providers: List<UIProvider>,
+    selectedBrand: String,
+    onBrandSelect: (String) -> Unit,
+    models: List<String>,
+    selectedModel: String,
+    isLoadingModels: Boolean,
+    onModelSelect: (String) -> Unit,
+    isGateway: Boolean,
+    modelGroups: List<UIModelGroup>,
+    priceIsSnapshot: Boolean,
+    priceSnapshotDate: String?,
+    canRefreshPrice: Boolean,
+    isRefreshingPrice: Boolean,
+    onRefreshPrice: () -> Unit,
+    editing: Boolean,
+    onDismiss: () -> Unit,
+) {
+    val official = providers.filterNot { it.isGateway }
+    val gateways = providers.filter { it.isGateway }
+    val selectedProvider = providers.firstOrNull { it.brand == selectedBrand }
+
+    UISheetDialog(
+        title = "选择对话模型",
+        onDismiss = onDismiss,
+        maxHeight = 640.dp
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 20.dp, vertical = 6.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            if (official.isNotEmpty()) {
+                SectionLabel(text = "官方厂商")
+                ProviderGrid(
+                    providers = official,
+                    selectedBrand = selectedBrand,
+                    onBrandSelect = onBrandSelect
+                )
+            }
+            if (gateways.isNotEmpty()) {
+                SectionLabel(text = "聚合与自定义")
+                ProviderGrid(
+                    providers = gateways,
+                    selectedBrand = selectedBrand,
+                    onBrandSelect = onBrandSelect
+                )
+            }
+
+            SectionLabel(text = "可用模型")
+            if (isLoadingModels) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(14.dp),
+                        strokeWidth = 2.dp,
+                        color = UIFriendBarTagTextBlue
+                    )
+                    Text(
+                        text = "正在获取模型列表…",
+                        fontSize = 13.sp,
+                        color = UIFriendBarItemMetaColor
+                    )
+                }
+            }
+
+            val modelInList = selectedModel in models ||
+                modelGroups.any { group -> group.models.any { it.id == selectedModel } }
+            if (editing && !isLoadingModels && selectedModel.isNotBlank() && !modelInList && selectedProvider != null) {
+                ModelOption(
+                    model = UIModelOption(id = selectedModel, label = "$selectedModel（当前使用）"),
+                    selected = true,
+                    onClick = onDismiss
+                )
+            }
+
+            if (modelGroups.isNotEmpty()) {
+                ModelGroupBrowser(
+                    groups = modelGroups,
+                    selectedModel = selectedModel,
+                    onModelSelect = onModelSelect,
+                    canRefreshPrice = canRefreshPrice,
+                    isRefreshingPrice = isRefreshingPrice,
+                    onRefreshPrice = onRefreshPrice
+                )
+            } else {
+                models.forEach { model ->
+                    ModelOption(
+                        model = UIModelOption(id = model, label = model),
+                        selected = model == selectedModel,
+                        onClick = { onModelSelect(model) }
+                    )
+                }
+            }
+
+            val hasAnyPrice = modelGroups.any { group -> group.models.any { it.price != null } }
+            if (hasAnyPrice) {
+                PriceFootnote(
+                    isSnapshot = priceIsSnapshot,
+                    capturedAt = priceSnapshotDate
+                )
+            } else if (!isGateway && selectedProvider != null) {
+                Text(
+                    text = "由 ${selectedProvider.company} 提供",
+                    fontSize = 11.5.sp,
+                    color = UIFriendBarItemMetaColor
+                )
+            }
+            Spacer(Modifier.height(10.dp))
+        }
     }
 }
 
@@ -959,7 +950,7 @@ private fun ModelVendorChip(
         modifier = Modifier
             .uiControl(
                 shape = RoundedCornerShape(50),
-                color = if (selected) UIFriendBarTagBgBlue else Color.White.copy(alpha = 0.9f)
+                color = if (selected) UIFriendBarTagBgBlue else UIGlassSurfaceStrong
             )
             .clickable { onClick() }
             .padding(horizontal = 12.dp, vertical = 7.dp),
@@ -1018,7 +1009,7 @@ private fun PriceRefreshButton(refreshing: Boolean, onClick: () -> Unit) {
         modifier = Modifier
             .uiControl(
                 shape = RoundedCornerShape(50),
-                color = Color.White.copy(alpha = 0.9f)
+                color = UIGlassSurfaceStrong
             )
             .clickable(enabled = !refreshing) { onClick() }
             .padding(horizontal = 10.dp, vertical = 5.dp),
@@ -1050,7 +1041,7 @@ private fun ModelOption(
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(UIRadiusControl))
-            .background(if (selected) UIFriendBarTagBgBlue else Color.White.copy(alpha = 0.9f))
+            .background(if (selected) UIFriendBarTagBgBlue else UIGlassSurfaceStrong)
             .clickable { onClick() }
             .padding(horizontal = 12.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically

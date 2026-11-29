@@ -42,6 +42,15 @@ internal fun taskBrief(
                 append("空守也是合法选择。先一句话说清理由，再给出座位号（空守填 null）。")
             }
 
+            Phase.NIGHT_DREAM -> {
+                append("第 ${game.day} 夜，摄梦人选择今晚梦游一人。")
+                append("可选目标：").append(seatsText(game.dreamTargets)).append("（不能选自己；今夜不梦填 null）。")
+                if (game.lastDreamedSeat != null) {
+                    append("昨夜你梦了 ${game.lastDreamedSeat} 号：今晚再选他将直接梦死他。")
+                }
+                append("当晚被梦游者免疫狼刀与毒药；你出局时他亦随同出局。先写一句理由再给出目标。")
+            }
+
             Phase.NIGHT_WOLF_CHAT -> {
                 append("第 ${game.day} 夜，狼人睁眼，与队友商量今晚刀谁与白天分工。")
                 append("可选目标：").append(seatsText(game.aliveSeats)).append("（含自己和队友，也可空刀）。")
@@ -83,6 +92,27 @@ internal fun taskBrief(
                 append("用一句话写清查验理由（第 1 夜零信息写位置考量即可，别写「随机」应付，也别提前写查验结果后的计划）。")
             }
 
+            Phase.NIGHT_GARGOYLE -> {
+                val targets = game.aliveSeats.filter { it != seat }
+                append("第 ${game.day} 夜，石像鬼单独醒来探查一名玩家的具体底牌。")
+                append("可选目标：").append(seatsText(targets)).append("（不能选自己）。")
+                append("优先探查焦点位或疑似神职/队友。先写一句理由，再给出目标座位号。")
+            }
+
+            Phase.NIGHT_CHARM -> {
+                val targets = game.charmTargets
+                append("第 ${game.day} 夜，狼队已定刀（刀口见上文），现在狼美人单独选择魅惑一人。")
+                if (targets.isEmpty()) {
+                    append("目前没有可选魅惑目标，请填 null。")
+                } else {
+                    append("可选目标：").append(seatsText(targets)).append("（不能自魅，也不能连两夜魅同一人；不魅填 null）。")
+                }
+                if (game.lastCharmedSeat != null) {
+                    append("昨夜你魅惑了 ${game.lastCharmedSeat} 号，今晚不能再选他。")
+                }
+                append("尽量魅惑关键神职或高可信好人（并避开今晚极可能直接倒牌的目标）。先写一句理由再给座位号。")
+            }
+
             Phase.NIGHT_WITCH -> {
                 if (game.witch.antidoteAvailable) {
                     val victim = game.tonightVictim
@@ -107,7 +137,7 @@ internal fun taskBrief(
                 }
             }
 
-            Phase.NIGHT_PENDING ->
+            Phase.NIGHT_PENDING, Phase.NIGHT_POST_WOLF ->
                 append("第 ${game.day} 夜，夜间行动进行中，等待其他角色完成。")
 
             Phase.DAWN_SETTLE ->
@@ -122,6 +152,8 @@ internal fun taskBrief(
                         when {
                             player.role == WerewolfRole.SEER ->
                                 "你是真预言家，**必须上警**报验人争警徽。"
+                            player.role == WerewolfRole.GARGOYLE && !game.gargoyleJoinedPack() ->
+                                "你是独狼石像鬼（不知道队友是谁）：默认**不上警**留警下攒信息、避免莫名撞车悍跳队友。"
                             player.role.isWerewolf ->
                                 "对照昨晚头狼分工：只有被安排悍跳预言家（或双狼悍跳）的狼才上警；" +
                                     "如果分工是冲锋、划水或第三方，**默认不上警**，留在警下把警徽票投给悍跳队友。"
@@ -152,6 +184,8 @@ internal fun taskBrief(
                             player.role == WerewolfRole.SEER ->
                                 "你是真预言家：第一句直接报昨晚查验结果（首夜零信息如实说位置考量即可，不必硬编心路），" +
                                     "随后给清晰的警徽流与当选思路；若前置位给你发金水立刻反水立警拍明真预。"
+                            player.role == WerewolfRole.GARGOYLE && !game.gargoyleJoinedPack() ->
+                                "你是独狼石像鬼：以好人闭眼视角点评场上发言并准备退水，绝不要抢跳预言家或暴露查验视角。"
                             player.role.isWerewolf ->
                                 "严格按昨晚头狼分工演：若分工是**悍跳预言家**，开口报假验人、留警徽流并讲清当选思路（不编花哨心路）；" +
                                     "若分工**不是悍跳**，绝不临时抢跳预言家撞车队友，只以好人视角点评场上发言并准备退水。"
@@ -164,21 +198,27 @@ internal fun taskBrief(
                 append("不要念座位号清单，不要写「某某说：」。")
                 if (player.role.isWerewolf) {
                     if (guided) {
-                        append("若狼队战术需要吞警徽，可在发言最开头写「【自爆】」中止竞选（单爆顺延、双爆才吞警徽；拿命换收益，算清再用）。")
+                        append("若狼队战术需要吞警徽，可在发言最开头写「【自爆】」中止竞选（单爆顺延到次日直接退水投票、PK 等后续警上再爆才成双爆吞警徽；拿命换收益，算清再用）。")
                     } else {
-                        append("自爆机制：发言最开头写「【自爆】」当场出局并中止竞选，警徽顺延到下一个白天（双爆作废）。")
+                        append("自爆机制：发言最开头写「【自爆】」当场出局并中止竞选，警徽顺延到下一个白天（次日不再上警，直接退水并警下投票；双爆作废）。")
                     }
                 }
             }
 
             Phase.DAY_SHERIFF_WITHDRAW -> {
-                append("竞选发言结束，决定是否**退水**（放弃竞选）。")
-                append("退水后不再被投票，首轮无警长票（平票 PK 轮台外有票）；全退无警长，仅剩一人不退则直接当选。")
+                if (game.sheriffElectionVoids > 0) {
+                    append("昨日竞选被狼人自爆打断，今天不再重新上警与首轮发言，直接决定是否**退水**（放弃竞选）。")
+                } else {
+                    append("竞选发言结束，决定是否**退水**（放弃竞选）。")
+                }
+                append("退水后不再被投票，首轮仍无警长票（平票 PK 轮台外有票）；全退无警长，仅剩一人不退则直接当选。")
                 if (guided) {
                     append(
                         when {
                             player.role == WerewolfRole.SEER ->
                                 "你是真预言家，通常**不要退水**，坚定争夺警徽。"
+                            player.role == WerewolfRole.GARGOYLE && !game.gargoyleJoinedPack() ->
+                                "你是独狼石像鬼：如已有预言家对跳，建议退水隐藏并留作 PK 投票位。"
                             player.role.isWerewolf ->
                                 "按分工决定：悍跳位**绝不退水**；若你并非悍跳位却意外上警，应**退水**避免分流队友警徽票。"
                             else ->
@@ -230,6 +270,8 @@ internal fun taskBrief(
                         when {
                             player.role == WerewolfRole.SEER ->
                                 "你是预言家：先用第一人称报最新查验结果与警徽流（绝不用第三人称评价自己），再正面拆穿对跳悍跳者的破绽。"
+                            player.role == WerewolfRole.GARGOYLE && !game.gargoyleJoinedPack() ->
+                                "你是独狼石像鬼：伪装闭眼好人发言并结合你夜间暗中查到的底牌温和引导舆论；绝不说出具体查验底牌。"
                             player.role.isWerewolf ->
                                 "你是狼人：严格按昨晚头狼分工演——如果自己正在悍跳预言家，用第一人称坚持真预身份并更新验人/警徽流（别第三人称说「认定自己是真预」）；" +
                                     "否则用好人闭眼视角给出站边和可核依据，绝不露狼视角。"
@@ -248,7 +290,7 @@ internal fun taskBrief(
                     )
                 }
                 append("只说自己的话，提到人一律用「X 号」，不要写「某某说：」，不要复述规则或念存活名单。")
-                append("公开台账与本日进程里没有的事，不要说成「我记得」；不要复读今天已经说过的话，必须补充新依据或回应最新发言。")
+                append("公开台账与近期发言实录里没有的事，不要说成「我记得」；不要复读今天已经说过的话，必须补充新依据或回应最新发言。")
                 if (guided && player.role == WerewolfRole.SEER && game.seerChecks.isNotEmpty()) {
                     val last = game.seerChecks.last()
                     append(
@@ -256,8 +298,15 @@ internal fun taskBrief(
                             "结果是" + (if (last.isWerewolf) "狼人" else "好人") + "。"
                     )
                 }
+                if (player.role == WerewolfRole.KNIGHT && !game.knightUsed) {
+                    append("骑士技能：若确定要当场决斗某人，请在发言最开头写「【决斗 X 号】」（例如「【决斗 4 号】……」）后再说理由；不想决斗就正常发言。")
+                }
                 if (player.role.isWerewolf) {
-                    if (guided) {
+                    if (player.role == WerewolfRole.WHITE_WOLF_KING) {
+                        append("自爆机制：在发言最开头写「【自爆带 X 号】」可直接自爆并带走 X 号立刻入夜（或写「【自爆】」纯自爆）；仅在能换走明跳核心真神时再用。")
+                    } else if (player.role == WerewolfRole.BEAUTY_WOLF) {
+                        append("自爆提醒：在发言最开头写「【自爆】」可立即入夜，但**狼美人主动自爆不会触发魅惑殉情**，除非迫不得已绝不主动自爆。")
+                    } else if (guided) {
                         append("自爆机制：在发言最开头写「【自爆】」当场出局并立刻入夜。默认不自爆，只在战术吞白天/吞警徽或再说会牵出队友时用；被查杀或被踩不是自爆理由。")
                     } else {
                         append("自爆机制：发言最开头写「【自爆】」即当场出局、当天立刻入夜且无人放逐，只要写了标记系统就受理。")

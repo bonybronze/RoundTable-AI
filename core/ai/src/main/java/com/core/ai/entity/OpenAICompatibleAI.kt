@@ -20,6 +20,7 @@ import com.core.network.NetTimeouts
 import com.core.repository.ApiConfig
 import com.core.repository.WebRepository
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.channelFlow
 import kotlinx.coroutines.withTimeoutOrNull
@@ -135,19 +136,33 @@ abstract class OpenAICompatibleAI(
             // 让服务端在最后一帧带 usage；不支持这个字段的服务会 400，
             // 下面的降级分支会改用非流式请求，那时照样能拿到用量。
             .copy(streamOptions = StreamOptions(includeUsage = true))
+        val contentBuffer = StringBuilder()
         var hasContent = false
-        suspend fun runStreamAttempt(): Throwable? {
+        var failedReasoning = false
+        suspend fun runStreamAttempt(afterReset: Boolean): Throwable? {
             // 每条流新建拆分器，避免首次重置重试时残留上一轮的半截标签状态
             val splitter = ThinkTagSplitter()
+            var attemptReasoning = false
+            var insertedResetSep = !afterReset || !failedReasoning
             val err = runCatching {
                 WebRepository.instance.streamChat(configFor(model), request) { line ->
                     when (val event = ChatStreamParser.parse(line)) {
                         is ChatStreamEvent.Delta -> {
                             val (text, inlineThink) = splitter.feed(event.content)
-                            val reasoning = event.reasoning + inlineThink
-                            if (text.isNotEmpty()) hasContent = true
-                            if (text.isNotEmpty() || reasoning.isNotEmpty()) {
-                                send(ChatDelta(content = text, reasoning = reasoning))
+                            var reasoning = event.reasoning + inlineThink
+                            if (reasoning.isNotEmpty()) {
+                                attemptReasoning = true
+                                if (!insertedResetSep) {
+                                    reasoning = "\n$reasoning"
+                                    insertedResetSep = true
+                                }
+                            }
+                            if (text.isNotEmpty()) {
+                                contentBuffer.append(text)
+                                if (contentBuffer.any { !it.isWhitespace() }) hasContent = true
+                            }
+                            if (text.isNotEmpty() || reasoning.isNotEmpty() || event.usage != null) {
+                                send(ChatDelta(content = text, reasoning = reasoning, usage = event.usage))
                             }
                         }
 
@@ -166,78 +181,75 @@ abstract class OpenAICompatibleAI(
             // 流正常收尾（或断在半路）时把拆分器里攒着的残留吐出来
             if (err == null || err !is CancellationException) {
                 val (tailText, tailThink) = splitter.finish()
-                if (tailText.isNotBlank()) hasContent = true
-                if (tailText.isNotEmpty() || tailThink.isNotEmpty()) {
-                    send(ChatDelta(content = tailText, reasoning = tailThink))
+                var finalThink = tailThink
+                if (finalThink.isNotEmpty()) {
+                    attemptReasoning = true
+                    if (!insertedResetSep) {
+                        finalThink = "\n$finalThink"
+                        insertedResetSep = true
+                    }
+                }
+                if (tailText.isNotEmpty()) {
+                    contentBuffer.append(tailText)
+                    if (contentBuffer.any { !it.isWhitespace() }) hasContent = true
+                }
+                if (tailText.isNotEmpty() || finalThink.isNotEmpty()) {
+                    send(ChatDelta(content = tailText, reasoning = finalThink))
                 }
             }
+            if (attemptReasoning) failedReasoning = true
             return err
         }
 
-        var failure = runStreamAttempt()
-        if (failure != null && failure !is CancellationException && !hasContent && failure.isConnectionResetLike()) {
-            // 尚未吐字前连接被代理/服务端重置（如 HTTP/2 reset 或旧连接失效）：清池后用新连接再跑一次流式
+        var failure = runStreamAttempt(afterReset = false)
+        var resetRetries = 0
+        while (failure != null && failure !is CancellationException &&
+            !hasContent && failure.isConnectionResetLike() && resetRetries < 2
+        ) {
+            // 尚未吐字前连接被代理/服务端重置：清池并短暂退避后换新连接再跑一次流式
+            resetRetries++
             WebRepository.instance.evictIdleConnections()
-            failure = runStreamAttempt()
+            delay(600L * resetRetries)
+            failure = runStreamAttempt(afterReset = true)
         }
 
-        if (failure != null) {
-            // 用户按了停止：这不叫失败，不能顺手再发一个完整请求
-            if (failure is CancellationException) throw failure
-            // 一个字都还没收到就断了，退化成一次性请求。
-            // 十家厂商的兼容层对流式的支持并不整齐（个别会直接 400，或者回一个空流），
-            // 与其让用户看到报错，不如「憋一会儿再一次性出结果」——功能是对的，只是没有逐字效果。
-            //
-            // 但如果这次断的是**超时**，就不用原样再来一次：一次性请求在出结果之前
-            // 同样是彻底静默的，仍开着深度思考只会再等满一整个超时，然后照样失败——
-            // 用户等了十几分钟换来一句「网络异常」。关掉思考再补，通常很快就有内容。
-            if (!hasContent) {
-                // 超时降级要往外报一声：外层（狼人杀）据此把该座位本局的深度思考关掉。
-                // 不报的话外层只看到「正常返回了一整段」，下一轮又把思考打开，
-                // 于是每个座位都卡在同一个超时上反复浪费时间。
-                val degradedByTimeout = failure.isTimeoutLike()
-                val retryThinking = if (degradedByTimeout) false else enableThinking
-                // 流式 + 联网的组合比一次性更脆（有的厂商在服务端搜索期间直接断流或 400）。
-                // 带搜索再失败一次就把搜索摘掉重试：少查一次远好过整段发言失败——
-                // 发言失败会在这张牌上留下一个空回合，用户看到的是「它突然不说话了」。
-                //
-                // 若流式本身已经因为超时或连接重置失败：先清掉可能半开僵死的空闲连接池，且超时降级只给
-                // TIMEOUT_FALLBACK_MS（45 秒）上限；若依然无响应则抛回原超时异常让上层立刻兜底，
-                // 绝不叠加再死等 8 分钟 ONESHOT_MS。
-                if (degradedByTimeout || failure.isConnectionResetLike()) {
-                    WebRepository.instance.evictIdleConnections()
-                }
-                suspend fun attemptFallback(useSearch: Boolean): ChatReply {
-                    if (!degradedByTimeout) {
-                        return chatWithUsage(messages, model, systemPrompt, retryThinking, jsonMode, useSearch)
-                    }
-                    return withTimeoutOrNull(NetTimeouts.TIMEOUT_FALLBACK_MS) {
-                        chatWithUsage(messages, model, systemPrompt, retryThinking, jsonMode, useSearch)
-                    } ?: throw failure
-                }
-                val reply = runCatching {
-                    attemptFallback(webSearch)
-                }.getOrElse { error ->
-                    if (error is CancellationException) throw error
-                    // 只在「看起来是搜索冲突」时才摘：限流、5xx、断网跟联网无关，
-                    // 摘掉搜索照样失败，还白丢一次检索（用户会以为搜索式从不搜）。
-                    if (!webSearch || !error.looksLikeSearchConflict()) throw error
-                    attemptFallback(useSearch = false)
-                }
-                send(
-                    ChatDelta(
-                        content = reply.text,
-                        usage = reply.usage,
-                        timeoutDegraded = degradedByTimeout,
-                    )
-                )
-                return@channelFlow
+        if (failure is CancellationException) throw failure
+
+        // 一个非空白正文都没收到（流中途报错、或流正常结束却只有思考/空白）：退化成一次性请求补救
+        if (!hasContent) {
+            val degradedByTimeout = failure?.isTimeoutLike() == true
+            val retryThinking = if (degradedByTimeout) false else enableThinking
+            if (degradedByTimeout || failure?.isConnectionResetLike() == true) {
+                WebRepository.instance.evictIdleConnections()
             }
-            // 已经吐了一半：不能补发，否则会把前半句重复一遍。交给上层保留半句并给重试。
-            throw failure
+            suspend fun attemptFallback(useSearch: Boolean): ChatReply {
+                if (!degradedByTimeout) {
+                    return chatWithUsage(messages, model, systemPrompt, retryThinking, jsonMode, useSearch)
+                }
+                val activeFailure = failure!!
+                return withTimeoutOrNull(NetTimeouts.TIMEOUT_FALLBACK_MS) {
+                    chatWithUsage(messages, model, systemPrompt, retryThinking, jsonMode, useSearch)
+                } ?: throw activeFailure
+            }
+            val reply = runCatching {
+                attemptFallback(webSearch)
+            }.getOrElse { error ->
+                if (error is CancellationException) throw error
+                if (!webSearch || !error.looksLikeSearchConflict()) throw error
+                attemptFallback(useSearch = false)
+            }
+            send(
+                ChatDelta(
+                    content = reply.text,
+                    usage = reply.usage,
+                    timeoutDegraded = degradedByTimeout,
+                )
+            )
+            return@channelFlow
         }
 
-        if (!hasContent) throw emptyReplyError(model)
+        // 已经吐了一半正文才失败：不能补发，否则会把前半句重复一遍。交给上层保留半句并给重试。
+        if (failure != null) throw failure
     }
 
     /** 空回复报错带上厂商与模型 ID，多模型混打（狼人杀/群聊）时一眼就能定位是哪一个模型出问题。 */
