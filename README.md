@@ -8,7 +8,7 @@
 
 集多厂商大模型聚合对话、多 AI 串行讨论聊天室、云端多音色朗读与纯客户端规则引擎驱动的 **AI 狼人杀** / **AI 谁是卧底** 于一体。
 
-[![Release](https://img.shields.io/badge/Release-v0.0.116-0891B2?style=flat-square&logo=github)](https://github.com/yetote/AIFriend/releases/tag/v0.0.116)
+[![Release](https://img.shields.io/badge/Release-v0.0.116-0891B2?style=flat-square&logo=github)](https://github.com/yetote/RoundTable-AI/releases/tag/v0.0.116)
 [![Android](https://img.shields.io/badge/Android-7.0%2B%20(API%2024--36)-3DDC84?style=flat-square&logo=android&logoColor=white)](app/build.gradle.kts)
 [![Tech](https://img.shields.io/badge/Kotlin-Jetpack%20Compose-7F52FF?style=flat-square&logo=kotlin&logoColor=white)](app/build.gradle.kts)
 [![License](https://img.shields.io/badge/License-Apache%202.0-DB2777?style=flat-square)](LICENSE)
@@ -27,7 +27,7 @@
 ---
 
 > [!TIP]
-> **最新版本 `v0.0.116`（`versionCode = 116`）** 已在 [GitHub Releases](https://github.com/yetote/AIFriend/releases/tag/v0.0.116) 提供已签名 `app-release.apk` 直接下载安装。所有模型与语音 Key 均由用户在应用内自行配置并加密存储在本地，仓库与安装包内**不内置任何密钥**，且已移除 `RECORD_AUDIO` 权限（仅保留基础网络权限 `INTERNET`）。
+> **最新版本 `v0.0.116`（`versionCode = 116`）** 已在 [GitHub Releases](https://github.com/yetote/RoundTable-AI/releases/tag/v0.0.116) 提供已签名 `app-release.apk` 直接下载安装。所有模型与语音 Key 均由用户在应用内自行配置并加密存储在本地，仓库与安装包内**不内置任何密钥**，且已移除 `RECORD_AUDIO` 权限（仅保留基础网络权限 `INTERNET`）。
 
 ---
 
