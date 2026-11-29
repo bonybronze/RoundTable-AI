@@ -1,7 +1,10 @@
 package com.feature.werewolf.engine
 
 import com.core.ai.entity.IAI
+import com.core.ai.model.ChatDelta
 import com.core.ai.model.ChatMessage
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flow
 import com.feature.werewolf.game.GameEvent
 import com.feature.werewolf.game.GravekeeperCheck
 import com.feature.werewolf.game.Phase
@@ -176,5 +179,88 @@ class WerewolfConcurrencyWavesTest {
         assertEquals(setOf(7), gkMsgs.single().audience)
         assertTrue(gkMsgs.single().text.contains("2 号是狼人"))
         assertEquals("守墓人不应有额外的 LLM 调用", 0, sharedAi.seenSystems.count { it.contains("守墓验尸") && it.contains("今晚") })
+    }
+
+    @Test
+    fun `波次1夜间狼人夜聊与预言家并发流式思考时气泡不来回跳动`() = runBlocking {
+        // 1 号狼人（走 askSpeech 夜聊 + ask 下刀），2 号预言家（走 ask 查验），3/4 号平民
+        val roles = listOf(
+            WerewolfRole.WEREWOLF,
+            WerewolfRole.SEER,
+            WerewolfRole.VILLAGER,
+            WerewolfRole.VILLAGER,
+        )
+        val game = WerewolfGame.withRoles(
+            config = WerewolfConfig(composition = roles.groupingBy { it }.eachCount()),
+            roster = roles.indices.map { RosterEntry("p${it + 1}", "${it + 1}号") },
+            roles = roles,
+        )
+        val streamingAi = object : IAI {
+            override suspend fun requestModel() = Unit
+            override var modelSet: MutableSet<String> = mutableSetOf()
+            override var brandName: String = "流式并发验证"
+            override var company: String = "流式并发验证"
+
+            override suspend fun chat(
+                messages: List<ChatMessage>,
+                model: String,
+                systemPrompt: String?,
+                enableThinking: Boolean,
+                jsonMode: Boolean,
+                webSearch: Boolean,
+            ): String = if (jsonMode) """{"target":3,"reason":"并发测试"}""" else "先刀 3 号。"
+
+            override fun chatStream(
+                messages: List<ChatMessage>,
+                model: String,
+                systemPrompt: String?,
+                enableThinking: Boolean,
+                jsonMode: Boolean,
+                webSearch: Boolean,
+            ): Flow<ChatDelta> = flow {
+                val isWolf = systemPrompt.orEmpty().contains("你是 1 号")
+                repeat(4) { step ->
+                    delay(15L)
+                    emit(
+                        ChatDelta(
+                            reasoning = if (isWolf) "狼人思考$step " else "预言家思考$step ",
+                            content = when {
+                                step != 3 -> ""
+                                isWolf -> "今晚先刀 3 号。"
+                                else -> """{"target":3,"reason":"并发测试"}"""
+                            },
+                        )
+                    )
+                }
+            }
+
+            @Deprecated("测试用不到")
+            override suspend fun chat(message: String, model: String): String =
+                chat(listOf(ChatMessage.user(message)), model)
+        }
+
+        val liveSteps = mutableListOf<Pair<Int, Boolean>?>()
+        val liveLock = Any()
+        val director = WerewolfDirector(
+            agents = game.players.associate { it.seat to SeatAgent(streamingAi, "test-model", thinkingEnabled = true) },
+            onLive = { live -> synchronized(liveLock) { liveSteps += live?.let { it.seat to it.isDecision } } },
+            streamIntervalMs = 0L,
+        )
+
+        val afterWave1 = director.nightPending(WerewolfTable(game))
+        assertEquals(Phase.DAWN_SETTLE, afterWave1.game.phase)
+
+        // 每个 (seat, isDecision) 请求独占气泡期间必须连续，绝不能与另一并发座位交替出现 A -> B -> A
+        val nonNullTransitions = liveSteps.filterNotNull().fold(mutableListOf<Pair<Int, Boolean>>()) { acc, key ->
+            if (acc.lastOrNull() != key) acc += key
+            acc
+        }
+        assertTrue("并发过程应有至少一次气泡展示", nonNullTransitions.isNotEmpty())
+        assertEquals(
+            "并发思考期间同一请求只能连续持有一次气泡，不能在预言家和狼人之间来回跳动（实测序列=$liveSteps）",
+            nonNullTransitions.distinct().size,
+            nonNullTransitions.size,
+        )
+        assertEquals("阶段结束时应清空 live 气泡", null, liveSteps.lastOrNull())
     }
 }
