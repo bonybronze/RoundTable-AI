@@ -16,16 +16,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Mic
-import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -38,7 +30,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.scale
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -49,7 +40,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.ui.common.rememberSpeechToText
 import com.ui.common.theme.UIActionBrush
 import com.ui.common.theme.UIBlobBlue
 import com.ui.common.theme.UIFieldFill
@@ -404,21 +394,6 @@ internal fun SpeechInput(
             field = TextFieldValue(text, targetSel)
         }
     }
-    var speechPrefix by remember { mutableStateOf("") }
-    var speechSuffix by remember { mutableStateOf("") }
-    val stt = rememberSpeechToText(
-        onStartSession = {
-            val start = field.selection.min.coerceIn(0, field.text.length)
-            val end = field.selection.max.coerceIn(0, field.text.length)
-            speechPrefix = field.text.substring(0, start)
-            speechSuffix = field.text.substring(end)
-        },
-        onTranscript = { recognized, _ ->
-            val updated = mergeDictationAtCursor(speechPrefix, speechSuffix, recognized)
-            field = updated
-            setText(updated.text)
-        },
-    )
 
     val fieldFill = if (night) NightControlFill else DayControlFill
     val fieldBorder = if (night) NightControlBorder else DayControlBorder
@@ -464,23 +439,6 @@ internal fun SpeechInput(
             }
         }
 
-        val statusHint = when {
-            stt.listening -> "正在语音转写到输入框，说完停顿或点停止，确认后再点「发言」"
-            !stt.errorMessage.isNullOrBlank() -> stt.errorMessage
-            else -> null
-        }
-        if (statusHint != null) {
-            Text(
-                text = statusHint,
-                fontSize = 11.5.sp,
-                color = if (stt.listening) {
-                    if (night) SelfBlueNight else SelfBlue
-                } else {
-                    if (night) Color(0xFFFFB4B0) else FateRed
-                },
-            )
-        }
-
         Row(verticalAlignment = Alignment.CenterVertically) {
             Box(
                 modifier = Modifier
@@ -489,7 +447,7 @@ internal fun SpeechInput(
                     .background(fieldFill)
                     .border(
                         0.8.dp,
-                        if (stt.listening) (if (night) SelfBlueNight else SelfBlue) else fieldBorder,
+                        fieldBorder,
                         RoundedCornerShape(UIRadiusControl),
                     )
                     .padding(horizontal = 13.dp, vertical = 11.dp)
@@ -514,14 +472,6 @@ internal fun SpeechInput(
                 )
             }
             Spacer(Modifier.width(8.dp))
-            SttMicButton(
-                listening = stt.listening,
-                fieldFill = fieldFill,
-                fieldBorder = fieldBorder,
-                iconTint = textColor,
-                onClick = { stt.toggle() },
-            )
-            Spacer(Modifier.width(8.dp))
             val enabled = field.text.isNotBlank()
             Box(
                 modifier = Modifier
@@ -534,7 +484,6 @@ internal fun SpeechInput(
                         else Modifier
                     )
                     .clickable(enabled = enabled) {
-                        stt.cancel()
                         val outgoing = field.text.trim()
                         field = TextFieldValue("")
                         setText("")
@@ -594,24 +543,6 @@ internal fun SpeechDraftDock(
             }
             draftField = TextFieldValue(draft, targetSel)
         }
-    }
-    var speechPrefix by remember { mutableStateOf("") }
-    var speechSuffix by remember { mutableStateOf("") }
-    val stt = rememberSpeechToText(
-        onStartSession = {
-            val start = draftField.selection.min.coerceIn(0, draftField.text.length)
-            val end = draftField.selection.max.coerceIn(0, draftField.text.length)
-            speechPrefix = draftField.text.substring(0, start)
-            speechSuffix = draftField.text.substring(end)
-        },
-        onTranscript = { recognized, _ ->
-            val updated = mergeDictationAtCursor(speechPrefix, speechSuffix, recognized)
-            draftField = updated
-            onDraftChange(updated.text)
-        },
-    )
-    LaunchedEffect(expanded) {
-        if (!expanded) stt.cancel()
     }
 
     Column(
@@ -698,19 +629,6 @@ internal fun SpeechDraftDock(
                 }
             }
 
-            val draftHint = when {
-                stt.listening -> "正在语音录入草稿，说完停顿或点停止"
-                !stt.errorMessage.isNullOrBlank() -> stt.errorMessage
-                else -> null
-            }
-            if (draftHint != null) {
-                Text(
-                    text = draftHint,
-                    fontSize = 11.sp,
-                    color = if (stt.listening) accent else if (night) Color(0xFFFFB4B0) else FateRed,
-                )
-            }
-
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Box(
                     modifier = Modifier
@@ -719,7 +637,7 @@ internal fun SpeechDraftDock(
                         .background(fieldFill)
                         .border(
                             0.8.dp,
-                            if (stt.listening) accent else fieldBorder,
+                            fieldBorder,
                             RoundedCornerShape(UIRadiusControl),
                         )
                         .padding(horizontal = 12.dp, vertical = 9.dp),
@@ -743,14 +661,6 @@ internal fun SpeechDraftDock(
                         maxLines = 3,
                     )
                 }
-                Spacer(Modifier.width(8.dp))
-                SttMicButton(
-                    listening = stt.listening,
-                    fieldFill = fieldFill,
-                    fieldBorder = fieldBorder,
-                    iconTint = textColor,
-                    onClick = { stt.toggle() },
-                )
                 if (draftField.text.isNotBlank()) {
                     Spacer(Modifier.width(8.dp))
                     Text(
@@ -760,7 +670,6 @@ internal fun SpeechDraftDock(
                             .background(fieldFill)
                             .border(0.8.dp, fieldBorder, RoundedCornerShape(UIRadiusControl))
                             .clickable {
-                                stt.cancel()
                                 draftField = TextFieldValue("")
                                 onDraftChange("")
                             }
@@ -771,53 +680,6 @@ internal fun SpeechDraftDock(
                 }
             }
         }
-    }
-}
-
-@Composable
-private fun SttMicButton(
-    listening: Boolean,
-    fieldFill: Color,
-    fieldBorder: Color,
-    iconTint: Color,
-    onClick: () -> Unit,
-) {
-    val shape = RoundedCornerShape(UIRadiusControl)
-    val pulseScale = if (listening) {
-        val transition = rememberInfiniteTransition(label = "micPulse")
-        transition.animateFloat(
-            initialValue = 1f,
-            targetValue = 1.12f,
-            animationSpec = infiniteRepeatable(
-                animation = tween(650),
-                repeatMode = RepeatMode.Reverse,
-            ),
-            label = "micScale",
-        ).value
-    } else {
-        1f
-    }
-    Box(
-        modifier = Modifier
-            .size(40.dp)
-            .clip(shape)
-            .background(if (listening) FateRed else fieldFill)
-            .border(
-                width = if (listening) 1.dp else 0.8.dp,
-                color = if (listening) Color.White.copy(alpha = 0.45f) else fieldBorder,
-                shape = shape,
-            )
-            .clickable(onClick = onClick),
-        contentAlignment = Alignment.Center,
-    ) {
-        Icon(
-            imageVector = Icons.Rounded.Mic,
-            contentDescription = if (listening) "停止语音输入" else "语音输入",
-            tint = if (listening) Color.White else iconTint,
-            modifier = Modifier
-                .size(20.dp)
-                .scale(pulseScale),
-        )
     }
 }
 
