@@ -1784,7 +1784,9 @@ class WerewolfDirector(
             estimated = true,
         )
         var lastPush = 0L
-        var pushed = false
+        // 与 [ask] 共用同一把思考气泡锁：波次 1 夜间并发时，狼人夜聊 [askSpeech] 会与预言家/守卫等
+        // 并发决策 [ask] 同时跑；不抢锁就直接推 onLive 会导致气泡在狼人和神职之间来回跳动并互相清零。
+        var holdsBubble = false
         // 底层超时降级（关思考重试）是正常返回的，外层看不到异常。
         // 靠 delta 带出来的标志记一笔，好在下面对这个座位关思考。
         var degradedByTimeout = false
@@ -1841,20 +1843,22 @@ class WerewolfDirector(
                 delta.usage?.let { usage = it }
                 // 空 delta 只用来带超时降级/用量标志，没内容可推，别刷界面。
                 if (delta.content.isEmpty() && delta.reasoning.isEmpty()) return@collect
-                val now = System.currentTimeMillis()
-                if (!pushed || now - lastPush >= streamIntervalMs) {
-                    lastPush = now
-                    pushed = true
-                    onLive(
-                        WerewolfLive(
-                            seat = seat,
-                            phase = game.phase,
-                            text = content.toString(),
-                            reasoning = reasoning.toString(),
-                            isDecision = false,
-                            usage = currentUsage(),
+                if (!holdsBubble) holdsBubble = claimThinking(seat)
+                if (holdsBubble) {
+                    val now = System.currentTimeMillis()
+                    if (lastPush == 0L || now - lastPush >= streamIntervalMs) {
+                        lastPush = now
+                        onLive(
+                            WerewolfLive(
+                                seat = seat,
+                                phase = game.phase,
+                                text = content.toString(),
+                                reasoning = reasoning.toString(),
+                                isDecision = false,
+                                usage = currentUsage(),
+                            )
                         )
-                    )
+                    }
                 }
             }
         }
@@ -1975,7 +1979,7 @@ class WerewolfDirector(
                 timedOutLimitMs = System.currentTimeMillis() - started
             }
         } finally {
-            withContext(NonCancellable) { onLive(null) }
+            clearLiveAndRelease(seat, holdsBubble)
         }
 
         val elapsed = System.currentTimeMillis() - started
@@ -2266,11 +2270,7 @@ class WerewolfDirector(
             recordFailedActor(seat, table.game.playerAt(seat).name, agent)
             throw error
         } finally {
-            if (holdsBubble) {
-                // 先收回再让位：反过来的话，下一位刚推上来的一段会被这里清掉
-                withContext(NonCancellable) { onLive(null) }
-                releaseThinking(seat)
-            }
+            clearLiveAndRelease(seat, holdsBubble)
         }
 
         val elapsed = System.currentTimeMillis() - started
@@ -3260,6 +3260,16 @@ class WerewolfDirector(
     private fun releaseThinking(seat: Int) {
         synchronized(thinkingLock) {
             if (thinkingOwner == seat) thinkingOwner = null
+        }
+    }
+
+    /** 收回桌面 live 气泡并在持有锁时让位；无人持锁（如空流回落）时也安全清空。 */
+    private suspend fun clearLiveAndRelease(seat: Int, holdsBubble: Boolean) {
+        if (holdsBubble) {
+            withContext(NonCancellable) { onLive(null) }
+            releaseThinking(seat)
+        } else if (synchronized(thinkingLock) { thinkingOwner == null }) {
+            withContext(NonCancellable) { onLive(null) }
         }
     }
 
