@@ -70,7 +70,7 @@ fun UIFriendBar(
                 fontSize = 22.sp,
                 fontWeight = FontWeight.ExtraBold,
                 letterSpacing = (-0.5).sp,
-                text = "AIFriend",
+                text = "RoundTable-AI",
                 color = UIFriendBarTitleColor
             )
             Spacer(Modifier.height(1.dp))

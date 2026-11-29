@@ -1,10 +1,12 @@
 <div align="center">
 
-# AIFriend
+# RoundTable-AI
 
-**Android 端「AI 智能体伙伴 · 多 AI 讨论聊天室 · AI 桌面博弈剧场」**
+**Android 端「AI 圆桌剧场 · 多模型智能体群聊 · AI 桌游博弈」**
 
-集多厂商大模型聚合对话、云端多音色朗读与纯客户端规则引擎驱动的 **AI 狼人杀** / **AI 谁是卧底** 于一体。
+> 原名 `AIFriend` —— 保持原包名 `com.yetote.aifriend` 不变，支持旧版无缝覆盖升级。
+
+集多厂商大模型聚合对话、多 AI 串行讨论聊天室、云端多音色朗读与纯客户端规则引擎驱动的 **AI 狼人杀** / **AI 谁是卧底** 于一体。
 
 [![Release](https://img.shields.io/badge/Release-v0.0.116-0891B2?style=flat-square&logo=github)](https://github.com/yetote/AIFriend/releases/tag/v0.0.116)
 [![Android](https://img.shields.io/badge/Android-7.0%2B%20(API%2024--36)-3DDC84?style=flat-square&logo=android&logoColor=white)](app/build.gradle.kts)
