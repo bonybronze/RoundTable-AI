@@ -20,10 +20,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.ReadOnlyComposable
@@ -50,7 +46,7 @@ import com.ui.common.pageInsetsBottom
 import com.ui.common.pageInsetsTop
 import com.ui.common.theme.UIActionBrush
 import com.ui.common.theme.UIFieldFill
-import com.ui.common.theme.UIGlassBar
+import com.ui.common.theme.UIFriendBarTagTextBlue
 import com.ui.common.theme.UIGlassStroke
 import com.ui.common.theme.UIGlassSurfaceStrong
 import com.ui.common.theme.UIGradientBackground
@@ -58,6 +54,7 @@ import com.ui.common.theme.UIIsDarkTheme
 import com.ui.common.theme.UIRadiusCard
 import com.ui.common.theme.UIRadiusControl
 import com.ui.common.theme.UISeparator
+import com.ui.common.theme.UITopBar
 import com.ui.common.theme.UIUnderlineTabItem
 import com.ui.common.theme.UIUnderlineTabs
 import com.ui.common.theme.uiCard
@@ -350,36 +347,11 @@ private fun ReviewTopBar(
     onPlay: (() -> Unit)? = null,
     exportLabel: String = "导出 MD",
 ) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .background(UIGlassBar)
-            .uiHairlineBottom(UIGlassStroke)
-            .padding(horizontal = 4.dp, vertical = 6.dp),
-        verticalAlignment = Alignment.CenterVertically
+    UITopBar(
+        title = "复盘",
+        subtitle = "这一局已经打完了，所有底牌都在这儿",
+        onBack = onBack,
     ) {
-        IconButton(onClick = onBack) {
-            Icon(
-                imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                contentDescription = "返回牌桌",
-                tint = ReviewTitle
-            )
-        }
-        Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = "复盘",
-                fontSize = 17.sp,
-                fontWeight = FontWeight.SemiBold,
-                color = ReviewTitle
-            )
-            Text(
-                text = "这一局已经打完了，所有底牌都在这儿",
-                fontSize = 11.sp,
-                color = ReviewDim,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-        }
         if (onPlay != null) {
             // 演出放在导出左边、用实心按钮：它是这一页真正的「再看一遍」，
             // 导出是事后动作。文字写「演出」而不是「回放」——这一页已经是复盘，
@@ -406,9 +378,9 @@ private fun ReviewTopBar(
                     .clip(RoundedCornerShape(UIRadiusControl))
                     .clickable { onExport() }
                     .padding(horizontal = 10.dp, vertical = 6.dp),
-                fontSize = 12.sp,
+                fontSize = 13.sp,
                 fontWeight = FontWeight.Medium,
-                color = GodBlue
+                color = UIFriendBarTagTextBlue
             )
         }
     }
