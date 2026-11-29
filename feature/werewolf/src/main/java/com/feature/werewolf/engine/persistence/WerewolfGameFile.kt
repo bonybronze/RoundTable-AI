@@ -113,7 +113,7 @@ object WerewolfGameFile {
         }
 
         if (format != FORMAT) {
-            return Read.Rejected("这不是 AIFriend 的狼人杀对局文件")
+            return Read.Rejected("这不是 RoundTable-AI（AIFriend）的狼人杀对局文件")
         }
         val fileVersion = root.intOrNull("fileVersion") ?: VERSION
         if (fileVersion > VERSION) {
