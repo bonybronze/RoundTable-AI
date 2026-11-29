@@ -4,6 +4,16 @@ Android 端「AI 好友 / AI 智能体团队 / AI 桌游」应用：用户创建
 
 当前版本 **0.0.116**（`versionCode = 116`）。
 
+## 界面预览
+
+| 智能体首页（Starry 主题） | 桌游聚合卡片 | 狼人杀牌桌（12 人白狼王骑士局） |
+| :---: | :---: | :---: |
+| <img src="docs/screenshots/home.png" width="240" alt="智能体首页" /> | <img src="docs/screenshots/games_hub.png" width="240" alt="桌游聚合卡片" /> | <img src="docs/screenshots/werewolf_table.png" width="240" alt="狼人杀牌桌" /> |
+
+| 狼人杀战报与风向卡复盘 | 谁是卧底对局复盘 |
+| :---: | :---: |
+| <img src="docs/screenshots/werewolf_review.png" width="240" alt="狼人杀复盘" /> | <img src="docs/screenshots/undercover_review.png" width="240" alt="谁是卧底复盘" /> |
+
 ## 当前进度
 
 - ✅ 首页：智能体列表、搜索、创建入口、状态卡（数据已接真实状态）
