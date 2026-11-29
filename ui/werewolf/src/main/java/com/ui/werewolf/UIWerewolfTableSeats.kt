@@ -11,17 +11,22 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -31,6 +36,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
@@ -148,26 +154,43 @@ internal fun SeatColumn(
     onSeatClick: ((Int) -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
-    Column(
-        modifier = modifier.padding(vertical = 4.dp),
-        horizontalAlignment = Alignment.CenterHorizontally
-    ) {
-        seats.forEach { seat ->
-            Box(
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxWidth(),
-                contentAlignment = Alignment.Center
-            ) {
-                SeatTile(
-                    seat = seat,
-                    night = night,
-                    textColor = textColor,
-                    dimColor = dimColor,
-                    manualMark = manualMarks[seat.seat],
-                    onClick = onSeatClick?.let { cb -> { cb(seat.seat) } },
-                    onAnchor = { offset -> anchors[seat.seat] = offset }
-                )
+    BoxWithConstraints(modifier = modifier.padding(vertical = 4.dp)) {
+        val compact = seats.isNotEmpty() && maxHeight < (62.dp * seats.size)
+        val colMod = if (compact) {
+            Modifier.fillMaxSize().verticalScroll(rememberScrollState())
+        } else {
+            Modifier.fillMaxSize()
+        }
+        Column(
+            modifier = colMod,
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            seats.forEach { seat ->
+                Box(
+                    modifier = if (compact) {
+                        Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 60.dp)
+                            .padding(vertical = 2.dp)
+                            .clipToBounds()
+                    } else {
+                        Modifier
+                            .weight(1f)
+                            .fillMaxWidth()
+                            .clipToBounds()
+                    },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    SeatTile(
+                        seat = seat,
+                        night = night,
+                        textColor = textColor,
+                        dimColor = dimColor,
+                        manualMark = manualMarks[seat.seat],
+                        onClick = onSeatClick?.let { cb -> { cb(seat.seat) } },
+                        onAnchor = { offset -> anchors[seat.seat] = offset },
+                    )
+                }
             }
         }
     }
@@ -375,6 +398,7 @@ internal fun SeatTile(
                 }
             } else if (manualMark != null) {
                 val markBg = if (manualMark.hostile) FateRed else if (night) SeerTealNight else SeerTeal
+                val markTextColor = if (!manualMark.hostile && night) Color(0xFF0A2E26) else Color.White
                 Box(
                     modifier = Modifier
                         .align(Alignment.TopEnd)
@@ -387,7 +411,7 @@ internal fun SeatTile(
                         text = manualMark.short,
                         fontSize = 8.sp,
                         fontWeight = FontWeight.Bold,
-                        color = Color.White
+                        color = markTextColor
                     )
                 }
             }

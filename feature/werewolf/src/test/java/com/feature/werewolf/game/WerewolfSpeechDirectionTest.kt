@@ -115,6 +115,32 @@ class WerewolfSpeechDirectionTest {
     }
 
     @Test
+    fun `警上竞选发言在选出警长前同样按随机起始位与随机方向排序`() {
+        val candidates = listOf(1, 3, 5, 7, 9)
+        val firstSeats = mutableSetOf<Int>()
+        val clockwiseObserved = mutableSetOf<Boolean>()
+        // 换不同 day / sheriffRound 验证并非固定从小到大
+        for (round in 1..12) {
+            val g = game().copy(
+                day = round,
+                phase = Phase.DAY_SHERIFF_SPEECH,
+                sheriffCandidates = candidates,
+                sheriffRound = 1,
+            )
+            val order = g.sheriffSpeechOrder
+            assertEquals("必须涵盖全部候选人且每人一次", candidates, order.sorted())
+            assertEquals("同局可确定性重算", order, g.sheriffSpeechOrder)
+            firstSeats += order.first()
+            // 相邻两项按顺时针或逆时针绕圈
+            val idx0 = candidates.indexOf(order[0])
+            val idx1 = candidates.indexOf(order[1])
+            clockwiseObserved += ((idx0 + 1) % candidates.size == idx1)
+        }
+        assertTrue("起始位应随机分布在多名候选人中：$firstSeats", firstSeats.size > 1)
+        assertTrue("应同时出现顺时针与逆时针两种方向：$clockwiseObserved", clockwiseObserved.size == 2)
+    }
+
+    @Test
     fun `没活着的警长也不能选`() {
         val dead = atDiscussion(sheriff = 2).killed(2)
 

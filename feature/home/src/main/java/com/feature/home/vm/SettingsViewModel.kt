@@ -124,10 +124,17 @@ class SettingsViewModel(application: Application) : BaseViewModel(application) {
     private suspend fun refreshPriceIfStale() {
         val updated = runCatching { priceRefresher.refreshIfNeeded() }.getOrDefault(false)
         if (!updated) return
-        val providerId = _state.value.selectedProviderId
-        pricedCache[providerId]?.let { pricedCache[providerId] = repriced(it, providerId) }
+        val current = _state.value
+        val providerId = current.selectedProviderId
+        val key = if (AIProviderCatalog.isCustom(providerId)) {
+            cacheKey(providerId, current.selectedGroupId.ifBlank { null })
+        } else {
+            providerId
+        }
+        val repricedList = pricedCache[key]?.let { repriced(it, providerId) } ?: return
+        pricedCache[key] = repricedList
         _state.value = _state.value.copy(
-            pricedModels = pricedCache[providerId].orEmpty(),
+            pricedModels = repricedList,
             priceSnapshotDate = ModelPrices.snapshotDate(providerId)
         )
     }
@@ -155,25 +162,71 @@ class SettingsViewModel(application: Application) : BaseViewModel(application) {
         val activeGroup = initialGroups.firstOrNull()
         val initialModels = initialModelsFor(provider.id, activeGroup?.id)
         val initialPriced = initialPricedFor(provider.id, activeGroup?.id)
-        val themeModeId = withContext(Dispatchers.IO) {
-            runCatching { themeSettings.loadModeId() }.getOrDefault(AppThemeMode.SYSTEM.id)
+        val (themeModeId, disclaimerAccepted) = withContext(Dispatchers.IO) {
+            val mode = runCatching { themeSettings.loadModeId() }.getOrDefault(AppThemeMode.SYSTEM.id)
+            val accepted = runCatching { themeSettings.loadKeyDisclaimerAccepted() }.getOrDefault(false)
+            mode to accepted
         }
-        AppThemeController.setMode(AppThemeMode.fromId(themeModeId))
-        _state.value = UIModelSettingsState(
+        val before = _state.value
+        // 若首次 IO 期间用户已经交互切走过服务商或外观模式，尊重用户当前操作，不整份覆盖
+        val keepUserTheme = before.providers.isNotEmpty()
+        val effectiveThemeId = if (keepUserTheme) before.themeModeId else themeModeId
+        if (!keepUserTheme) AppThemeController.setMode(AppThemeMode.fromId(themeModeId))
+        val targetProvider = before.selectedProviderId
+            .takeIf { before.providers.isNotEmpty() && AIProviderCatalog.all.any { p -> p.id == it } }
+            ?.let { id -> AIProviderCatalog.all.firstOrNull { it.id == id } }
+            ?: provider
+        val targetGroups = if (targetProvider.id == provider.id) initialGroups else uiGroupsOf(targetProvider.id)
+        val targetActiveGroup = if (targetProvider.id == provider.id) {
+            activeGroup
+        } else {
+            targetGroups.firstOrNull { it.id == before.selectedGroupId } ?: targetGroups.firstOrNull()
+        }
+        _state.value = before.copy(
             providers = AIProviderCatalog.all.map { it.toOption() },
-            selectedProviderId = provider.id,
-            customNameInput = provider.name.takeIf { AIProviderCatalog.isCustom(provider.id) }.orEmpty(),
-            groups = initialGroups,
-            selectedGroupId = activeGroup?.id.orEmpty(),
-            groupNameInput = activeGroup?.name.orEmpty(),
-            models = initialModels,
-            pricedModels = initialPriced,
-            selectedModel = models.orEmpty(),
-            priceSnapshotDate = ModelPrices.snapshotDate(provider.id),
-            canRefreshPrice = ModelPrices.canRefresh(provider.id),
-            tts = _state.value.tts,
-            themeModeId = themeModeId,
+            selectedProviderId = targetProvider.id,
+            customNameInput = if (targetProvider.id == provider.id) {
+                provider.name.takeIf { AIProviderCatalog.isCustom(provider.id) }.orEmpty()
+            } else {
+                before.customNameInput
+            },
+            groups = targetGroups,
+            selectedGroupId = targetActiveGroup?.id.orEmpty(),
+            groupNameInput = if (targetProvider.id == provider.id) {
+                activeGroup?.name.orEmpty()
+            } else {
+                before.groupNameInput
+            },
+            models = if (targetProvider.id == provider.id) {
+                initialModels
+            } else {
+                initialModelsFor(targetProvider.id, targetActiveGroup?.id)
+            },
+            pricedModels = if (targetProvider.id == provider.id) {
+                initialPriced
+            } else {
+                initialPricedFor(targetProvider.id, targetActiveGroup?.id)
+            },
+            selectedModel = if (targetProvider.id == provider.id) {
+                models.orEmpty()
+            } else {
+                before.selectedModel
+            },
+            priceSnapshotDate = ModelPrices.snapshotDate(targetProvider.id),
+            canRefreshPrice = ModelPrices.canRefresh(targetProvider.id),
+            tts = before.tts,
+            themeModeId = effectiveThemeId,
+            keyDisclaimerLoaded = true,
+            keyDisclaimerAccepted = before.keyDisclaimerAccepted || disclaimerAccepted,
         )
+    }
+
+    /** 记录用户已确认 API Key 使用风险提醒，后续不再每次弹出。 */
+    fun acknowledgeKeyDisclaimer() {
+        _state.value = _state.value.copy(keyDisclaimerAccepted = true)
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching { themeSettings.saveKeyDisclaimerAccepted() }
+        }
     }
 
     /** 切换全站外观模式（跟随系统 / 浅色宣纸 / 深色曜石）。 */
@@ -685,12 +738,18 @@ class SettingsViewModel(application: Application) : BaseViewModel(application) {
 
                 if (models.isEmpty()) {
                     detectedDeferred?.cancel()
-                    _state.value = _state.value.copy(
+                    val current = _state.value
+                    val visible = current.selectedProviderId == provider.id
+                    _state.value = current.copy(
                         isVerifying = false,
                         isLoadingModels = false,
-                        verifyResult = UIVerifyResult.Failure(
-                            "连接通了，但没取到可用模型。请确认 Base URL 是否正确。"
-                        )
+                        verifyResult = if (visible) {
+                            UIVerifyResult.Failure(
+                                "连接通了，但没取到可用模型。请确认 Base URL 是否正确。"
+                            )
+                        } else {
+                            current.verifyResult
+                        }
                     )
                     return@launch
                 }
@@ -711,10 +770,16 @@ class SettingsViewModel(application: Application) : BaseViewModel(application) {
                 )
             }.onFailure { error ->
                 detectedDeferred?.cancel()
-                _state.value = _state.value.copy(
+                val current = _state.value
+                val visible = current.selectedProviderId == provider.id
+                _state.value = current.copy(
                     isVerifying = false,
                     isLoadingModels = false,
-                    verifyResult = UIVerifyResult.Failure(readableError(error, provider))
+                    verifyResult = if (visible) {
+                        UIVerifyResult.Failure(readableError(error, provider))
+                    } else {
+                        current.verifyResult
+                    }
                 )
             }
         }
@@ -911,9 +976,9 @@ class SettingsViewModel(application: Application) : BaseViewModel(application) {
             groupNameInput = if (visible) activeGroupObj?.name.orEmpty() else current.groupNameInput,
             isVerifying = false,
             isLoadingModels = false,
-            keyInput = "",
-            accessKeyIdInput = "",
-            accessKeySecretInput = "",
+            keyInput = if (visible) "" else current.keyInput,
+            accessKeyIdInput = if (visible) "" else current.accessKeyIdInput,
+            accessKeySecretInput = if (visible) "" else current.accessKeySecretInput,
             customNameInput = if (visible && appliedAutoName != null) appliedAutoName!! else current.customNameInput,
             models = if (visible) models else current.models,
             pricedModels = if (visible) priced else current.pricedModels,
@@ -923,14 +988,18 @@ class SettingsViewModel(application: Application) : BaseViewModel(application) {
                 current.selectedModel
             },
             priceIsSnapshot = if (visible) false else current.priceIsSnapshot,
-            priceSnapshotDate = ModelPrices.snapshotDate(provider.id),
-            canRefreshPrice = ModelPrices.canRefresh(provider.id),
-            verifyResult = UIVerifyResult.Success(
-                modelCount = models.size,
-                detectedName = appliedAutoName,
-                groupName = savedGroupName,
-            ),
-            error = null
+            priceSnapshotDate = if (visible) ModelPrices.snapshotDate(provider.id) else current.priceSnapshotDate,
+            canRefreshPrice = if (visible) ModelPrices.canRefresh(provider.id) else current.canRefreshPrice,
+            verifyResult = if (visible) {
+                UIVerifyResult.Success(
+                    modelCount = models.size,
+                    detectedName = appliedAutoName,
+                    groupName = savedGroupName,
+                )
+            } else {
+                current.verifyResult
+            },
+            error = if (visible) null else current.error
         )
     }
 
@@ -1094,11 +1163,17 @@ class SettingsViewModel(application: Application) : BaseViewModel(application) {
             }
             val error = result.exceptionOrNull()
 
+            val visible = _state.value.tts.selectedId == provider.id
             if (error != null) {
+                val curTts = _state.value.tts
                 _state.value = _state.value.copy(
-                    tts = _state.value.tts.copy(
+                    tts = curTts.copy(
                         testing = false,
-                        testResult = UITTSTestResult.Failure(ttsReadableError(error, provider))
+                        testResult = if (visible) {
+                            UITTSTestResult.Failure(ttsReadableError(error, provider))
+                        } else {
+                            curTts.testResult
+                        }
                     )
                 )
                 return@launch
@@ -1107,14 +1182,23 @@ class SettingsViewModel(application: Application) : BaseViewModel(application) {
             val ok = withContext(Dispatchers.IO) { ttsSettings.save(credential) }
             if (ok) savedTts = savedTts + (provider.id to credential)
             val voiceLabel = VoiceCatalog.defaultOption(provider.id).label
+            val curTts = _state.value.tts
             _state.value = _state.value.copy(
-                tts = _state.value.tts.copy(
+                tts = curTts.copy(
                     testing = false,
                     providers = TTSProviderCatalog.all.map { it.toTtsOption() },
-                    keyInput = "",
-                    secretInput = "",
-                    hint = if (ok) null else "试听成功，但凭证保存失败（系统密钥库不可用），请重试",
-                    testResult = if (ok) UITTSTestResult.Success(voiceLabel) else null
+                    keyInput = if (visible) "" else curTts.keyInput,
+                    secretInput = if (visible) "" else curTts.secretInput,
+                    hint = if (visible) {
+                        if (ok) null else "试听成功，但凭证保存失败（系统密钥库不可用），请重试"
+                    } else {
+                        curTts.hint
+                    },
+                    testResult = if (visible) {
+                        if (ok) UITTSTestResult.Success(voiceLabel) else null
+                    } else {
+                        curTts.testResult
+                    }
                 )
             )
         }

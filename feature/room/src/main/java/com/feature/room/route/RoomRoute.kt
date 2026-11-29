@@ -291,10 +291,18 @@ private fun RoomMessage.toUiMessage(
 }
 
 private fun shareRoomMarkdown(context: Context, roomName: String, markdown: String) {
+    val maxExtraTextChars = 200_000
+    val body = if (markdown.length > maxExtraTextChars) {
+        markdown.take(maxExtraTextChars) + "\n\n…（记录较长，已截断）"
+    } else {
+        markdown
+    }
     val intent = Intent(Intent.ACTION_SEND).apply {
         type = "text/plain"
         putExtra(Intent.EXTRA_SUBJECT, "$roomName 聊天记录")
-        putExtra(Intent.EXTRA_TEXT, markdown)
+        putExtra(Intent.EXTRA_TEXT, body)
     }
-    context.startActivity(Intent.createChooser(intent, "导出聊天记录"))
+    runCatching {
+        context.startActivity(Intent.createChooser(intent, "导出聊天记录"))
+    }
 }

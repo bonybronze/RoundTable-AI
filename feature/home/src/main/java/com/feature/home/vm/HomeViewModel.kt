@@ -17,6 +17,7 @@ import com.core.repository.storage.ProfileRepository
 import com.core.repository.storage.RoomRepository
 import com.core.repository.storage.StoredRoomMessage
 import com.feature.home.contract.HomeScreen
+import com.feature.home.contract.HomeTab
 import com.feature.home.contract.HomeUiState
 import com.feature.room.data.toRoom
 import com.feature.room.data.toStored
@@ -209,6 +210,10 @@ class HomeViewModel(application: Application) : BaseViewModel(application) {
 
     // ---------------- 导航 ----------------
 
+    fun selectTab(tab: HomeTab) {
+        _uiState.update { it.copy(tab = tab, search = "", screen = HomeScreen.List) }
+    }
+
     fun openCreate() {
         _uiState.update { it.copy(screen = HomeScreen.Create) }
     }
@@ -234,12 +239,24 @@ class HomeViewModel(application: Application) : BaseViewModel(application) {
         _uiState.update { it.copy(screen = HomeScreen.Werewolf) }
     }
 
+    private var settingsReturnScreen: HomeScreen = HomeScreen.List
+
     fun openSettings() {
+        val current = _uiState.value.screen
+        if (current != HomeScreen.Settings) {
+            settingsReturnScreen = current
+        }
         _uiState.update { it.copy(screen = HomeScreen.Settings) }
     }
 
     fun back() {
-        _uiState.update { it.copy(screen = HomeScreen.List) }
+        val target = if (_uiState.value.screen == HomeScreen.Settings) {
+            settingsReturnScreen
+        } else {
+            HomeScreen.List
+        }
+        settingsReturnScreen = HomeScreen.List
+        _uiState.update { it.copy(screen = target) }
     }
 
     // ---------------- 删除 / 置顶 ----------------

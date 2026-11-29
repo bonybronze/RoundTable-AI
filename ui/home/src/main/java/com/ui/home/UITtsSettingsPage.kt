@@ -101,15 +101,6 @@ fun UITtsSettingsPage(
                     .padding(horizontal = 16.dp)
             ) {
                 Spacer(Modifier.height(14.dp))
-                Text(
-                    text = "这里只管凭证和能不能接通：会真的合成一句试给你听。" +
-                        "语音权限通常要在服务商控制台单独开通。音色是每个角色的属性，" +
-                        "在创建 AI 好友时挑、可逐个试听。",
-                    fontSize = 12.sp,
-                    color = UIFriendBarItemMetaColor,
-                    lineHeight = 17.sp
-                )
-                Spacer(Modifier.height(14.dp))
                 TtsSection(
                     state = state,
                     onProviderSelect = onProviderSelect,
@@ -228,11 +219,8 @@ private fun TtsSection(
             if (provider.appIdOptional) {
                 Spacer(Modifier.height(4.dp))
                 Text(
-                    text = "新版控制台只有一把 API Key，这里留空；" +
-                        "旧版控制台才需要 AppID + Access Token 两个都填。" +
-                        "填了也不会错，会依次试两套鉴权。",
+                    text = "新版 API Key 可留空",
                     fontSize = 11.sp,
-                    lineHeight = 15.sp,
                     color = UIFriendBarItemMetaColor
                 )
             }
@@ -310,7 +298,7 @@ private fun TtsSection(
         )
         Spacer(Modifier.height(6.dp))
         Text(
-            text = "用该服务的默认音色合成一句并播放，成功才保存；不消耗对话额度。",
+            text = "试听默认音色，成功即保存",
             fontSize = 11.sp,
             color = UIFriendBarItemMetaColor
         )

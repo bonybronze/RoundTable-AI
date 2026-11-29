@@ -81,11 +81,14 @@ data class WerewolfProgress(
     private val action: String
         get() = when (phase) {
             Phase.NIGHT_GUARD -> "守卫守护"
+            Phase.NIGHT_DREAM -> "摄梦人入梦"
             Phase.NIGHT_WOLF_CHAT -> "狼人商议"
             Phase.NIGHT_WOLF -> "狼人下刀"
             Phase.NIGHT_SEER -> "预言家查验"
+            Phase.NIGHT_GARGOYLE -> "石像鬼查验"
+            Phase.NIGHT_CHARM -> "狼美人魅惑"
             Phase.NIGHT_WITCH -> "女巫用药"
-            Phase.NIGHT_PENDING -> "夜间进行中"
+            Phase.NIGHT_PENDING, Phase.NIGHT_POST_WOLF -> "夜间进行中"
             Phase.DAWN_SETTLE -> "天亮"
             Phase.DAY_SHERIFF_SIGNUP -> "上警"
             Phase.DAY_SHERIFF_SPEECH -> "竞选发言"
@@ -106,6 +109,9 @@ data class WerewolfProgress(
  * 都归到白天的播报里，所以算「天」。
  */
 val Phase.isNight: Boolean
-    get() = this == Phase.NIGHT_GUARD || this == Phase.NIGHT_WOLF_CHAT ||
-        this == Phase.NIGHT_WOLF || this == Phase.NIGHT_SEER || this == Phase.NIGHT_WITCH ||
-        this == Phase.NIGHT_PENDING || this == Phase.DAWN_SETTLE
+    get() = this == Phase.NIGHT_GUARD || this == Phase.NIGHT_DREAM ||
+        this == Phase.NIGHT_WOLF_CHAT || this == Phase.NIGHT_WOLF ||
+        this == Phase.NIGHT_SEER || this == Phase.NIGHT_GARGOYLE ||
+        this == Phase.NIGHT_CHARM || this == Phase.NIGHT_WITCH ||
+        this == Phase.NIGHT_PENDING || this == Phase.NIGHT_POST_WOLF ||
+        this == Phase.DAWN_SETTLE

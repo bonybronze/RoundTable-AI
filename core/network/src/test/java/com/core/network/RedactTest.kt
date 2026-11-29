@@ -64,4 +64,19 @@ class RedactTest {
         assertTrue(out.length < 3_700)
         assertTrue(out, out.contains("已截断"))
     }
+
+    @Test
+    fun `腾讯云和火山签名 Authorization 整段被掩码不泄密钥与签名`() {
+        val tc = redact(
+            "-> Authorization: TC3-HMAC-SHA256 Credential=AKID1234567890/2026-11-27/tts/tc3_request, SignedHeaders=content-type;host, Signature=deadbeef1234567890"
+        )
+        assertFalse(tc, tc.contains("AKID1234567890"))
+        assertFalse(tc, tc.contains("deadbeef1234567890"))
+
+        val volc = redact(
+            "-> Authorization: HMAC-SHA256 Credential=AKLT99887766/20261127/cn-north-1/iam/request, SignedHeaders=host, Signature=cafe001122334455"
+        )
+        assertFalse(volc, volc.contains("AKLT99887766"))
+        assertFalse(volc, volc.contains("cafe001122334455"))
+    }
 }

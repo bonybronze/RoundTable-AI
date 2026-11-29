@@ -43,6 +43,7 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
+import java.util.concurrent.atomic.AtomicLong
 import kotlin.random.Random
 
 /**
@@ -159,86 +160,86 @@ class WerewolfDirector(
     }
 
     /**
-     * 夜间汇聚节点：守卫 / 狼人 / 预言家三路并发，都完成后交给女巫 / 天亮结算。
-     *
-     * R2 已把结算收敛到 DAWN_SETTLE，夜间行动只写状态——所以三路可以各拿一份
-     * 基于同一快照的 game 副本独立跑，完成后由这里显式合并字段与消息。
-     * 续档时 transcript 里已有某路当夜发言就跳过它，没完成的才重跑。
+     * 夜间波次 1 汇聚节点：守卫 / 摄梦人 / 狼人 / 预言家 / 石像鬼五路完全信息隔离、并发执行；
+     * 若守墓人昨晚已有放逐验尸结果，入夜即落私密记录（零模型延迟）。
+     * 波次 1 全部完成后推进至波次 2（狼美人魅惑 + 女巫用药并发）或天亮结算。
      */
     internal suspend fun nightPending(table: WerewolfTable): WerewolfTable {
-        val base = table.game
-        val guardDone = nightActorDone(table, Phase.NIGHT_GUARD)
-        val seerDone = nightActorDone(table, Phase.NIGHT_SEER) ||
+        val ensuredTable = ensureGravekeeperNightRecord(table)
+        if (ensuredTable !== table) onTranscript(ensuredTable)
+        val base = ensuredTable.game
+        val guardDone = nightActorDone(ensuredTable, Phase.NIGHT_GUARD)
+        val dreamDone = nightActorDone(ensuredTable, Phase.NIGHT_DREAM)
+        val seerDone = nightActorDone(ensuredTable, Phase.NIGHT_SEER) ||
             base.seerChecks.any { it.day == base.day }
-        // 狼人「完成」不能只看有没有商议发言：商议说一半、或平票定刀中落档时，
-        // 商议消息已经出现但刀口还没定，续档若跳过狼人就会按空刀结算。
-        // 狼人路跑完必然把 phase 推过 NIGHT_WOLF（有预言家→NIGHT_SEER，没有→DAWN_SETTLE）；
-        // 平票加商时 phase 会退回 NIGHT_WOLF_CHAT，仍判未完成，正好重跑。
-        // 所以「phase 已越过狼人阶段」是唯一可靠的完成判据。
+        val gargoyleNeeded = base.alivePlayers.any { it.role == WerewolfRole.GARGOYLE } && !base.gargoyleJoinedPack()
+        val gargoyleDone = nightActorDone(ensuredTable, Phase.NIGHT_GARGOYLE) ||
+            base.gargoyleChecks.any { it.day == base.day }
         val wolvesDone = when (base.phase) {
-            Phase.NIGHT_SEER, Phase.NIGHT_WITCH, Phase.DAWN_SETTLE -> true
+            Phase.NIGHT_SEER,
+            Phase.NIGHT_GARGOYLE,
+            Phase.NIGHT_CHARM,
+            Phase.NIGHT_WITCH,
+            Phase.NIGHT_POST_WOLF,
+            Phase.DAWN_SETTLE -> true
             else -> false
         }
         fun alive(role: WerewolfRole) = base.alivePlayers.any { it.role == role }
 
-        // 三路并发增量合并：任意一路有进展（预言家查完、守卫守完、狼人说完一句或定完刀）
-        // 立刻合并到同一份快照推给 onTranscript。
-        // 否则：1) 人类预言家查完在狼聊期间退出再进，查验结果会彻底丢失并重新弹窗查验；
-        //      2) 狼人 talkRound 直接推自己的孤立副本，会把已完成的那两路覆盖抹掉。
         val mergeLock = Mutex()
         var guardTable: WerewolfTable? = null
+        var dreamTable: WerewolfTable? = null
         var wolfTable: WerewolfTable? = null
         var seerTable: WerewolfTable? = null
+        var gargoyleTable: WerewolfTable? = null
         var wolvesFinished = wolvesDone
 
         fun buildMerged(final: Boolean): WerewolfTable {
-            var merged = table
+            var merged = ensuredTable
             val guardGame = guardTable?.game
+            val dreamGame = dreamTable?.game
             val wolfGame = wolfTable?.game
             val seerGame = seerTable?.game
-            // 并发三路各自可能更新自己座位的私密狼坑本，按「相对 base 变动过的键」合并，互不覆盖。
+            val gargoyleGame = gargoyleTable?.game
             val mergedNotes = LinkedHashMap(base.beliefNotes)
-            listOfNotNull(guardGame, wolfGame, seerGame).forEach { part ->
+            listOfNotNull(guardGame, dreamGame, wolfGame, seerGame, gargoyleGame).forEach { part ->
                 part.beliefNotes.forEach { (seat, note) ->
                     if (base.beliefNotes[seat] != note) mergedNotes[seat] = note
                 }
             }
+            val charmAlive = alive(WerewolfRole.BEAUTY_WOLF)
+            val witchAlive = alive(WerewolfRole.WITCH)
             val nextPhase = when {
-                final -> if (base.alivePlayers.any { it.role == WerewolfRole.WITCH }) {
-                    Phase.NIGHT_WITCH
-                } else {
-                    Phase.DAWN_SETTLE
+                final -> when {
+                    charmAlive && witchAlive -> Phase.NIGHT_POST_WOLF
+                    charmAlive -> Phase.NIGHT_CHARM
+                    witchAlive -> Phase.NIGHT_WITCH
+                    else -> Phase.DAWN_SETTLE
                 }
-                // 狼人路已定刀完成但守卫/预言家还在想：把中间快照的 phase 推进到 NIGHT_SEER
-                // （仍路由到 nightPending），续档时 wolvesDone 为 true，不重跑狼队。
                 wolvesFinished -> Phase.NIGHT_SEER
                 else -> wolfGame?.phase ?: base.phase
             }
             val finalGame = base.copy(
                 phase = nextPhase,
-                // 守卫写入
-                tonightGuardedSeat = if (guardGame != null) guardGame.tonightGuardedSeat else base.tonightGuardedSeat,
+                tonightGuardedSeat = guardGame?.tonightGuardedSeat ?: base.tonightGuardedSeat,
                 lastGuardedSeat = base.lastGuardedSeat,
-                // 狼人写入
-                wolfVotes = if (wolfGame != null) wolfGame.wolfVotes else base.wolfVotes,
-                wolfVoteRound = if (wolfGame != null) wolfGame.wolfVoteRound else base.wolfVoteRound,
-                tonightVictim = if (wolfGame != null) wolfGame.tonightVictim else base.tonightVictim,
-                ghostWolves = if (wolfGame != null) wolfGame.ghostWolves else base.ghostWolves,
-                nightHead = if (wolfGame != null) wolfGame.nightHead else base.nightHead,
-                wolfPlan = if (wolfGame != null) wolfGame.wolfPlan else base.wolfPlan,
-                wolfStyleSeed = if (wolfGame != null) wolfGame.wolfStyleSeed else base.wolfStyleSeed,
-                // 预言家写入
-                seerChecks = if (seerGame != null) seerGame.seerChecks else base.seerChecks,
+                tonightDreamedSeat = dreamGame?.tonightDreamedSeat ?: base.tonightDreamedSeat,
+                lastDreamedSeat = base.lastDreamedSeat,
+                wolfVotes = wolfGame?.wolfVotes ?: base.wolfVotes,
+                wolfVoteRound = wolfGame?.wolfVoteRound ?: base.wolfVoteRound,
+                tonightVictim = wolfGame?.tonightVictim ?: base.tonightVictim,
+                ghostWolves = wolfGame?.ghostWolves ?: base.ghostWolves,
+                nightHead = wolfGame?.nightHead ?: base.nightHead,
+                wolfPlan = wolfGame?.wolfPlan ?: base.wolfPlan,
+                wolfStyleSeed = wolfGame?.wolfStyleSeed ?: base.wolfStyleSeed,
+                seerChecks = seerGame?.seerChecks ?: base.seerChecks,
+                gargoyleChecks = gargoyleGame?.gargoyleChecks ?: base.gargoyleChecks,
                 beliefNotes = mergedNotes,
-                // 发言进度：狼人路 talkRound 的 markSpoken 要保留——续档靠它跳过已发言的狼。
-                // 守卫 / 预言家是单次决策不走 markSpoken，所以取狼人路的值即可。
-                spokenPhaseKey = if (wolfGame != null) wolfGame.spokenPhaseKey else base.spokenPhaseKey,
-                spokenSeats = if (wolfGame != null) wolfGame.spokenSeats else base.spokenSeats,
+                spokenPhaseKey = wolfGame?.spokenPhaseKey ?: base.spokenPhaseKey,
+                spokenSeats = wolfGame?.spokenSeats ?: base.spokenSeats,
             )
-            // 消息按固定顺序 append（并发完成顺序不定，但落库顺序固定）
-            for (part in listOfNotNull(guardTable, wolfTable, seerTable)) {
-                // 只取这一路新产生的消息（相对 base 的 transcript）
-                part.transcript.drop(table.transcript.size).forEach { merged = merged.append(it) }
+            for (part in listOfNotNull(guardTable, dreamTable, wolfTable, seerTable, gargoyleTable)) {
+                part.transcript.drop(ensuredTable.transcript.size).forEach { merged = merged.append(it) }
             }
             return merged.copy(game = finalGame)
         }
@@ -256,7 +257,7 @@ class WerewolfDirector(
         coroutineScope {
             val g = if (alive(WerewolfRole.GUARD) && !guardDone) {
                 async {
-                    val gt = nightGuard(table.copy(game = base.copy(phase = Phase.NIGHT_GUARD)))
+                    val gt = nightGuard(ensuredTable.copy(game = base.copy(phase = Phase.NIGHT_GUARD)))
                     withContext(NonCancellable) {
                         mergeLock.withLock {
                             guardTable = gt
@@ -266,13 +267,25 @@ class WerewolfDirector(
                     gt
                 }
             } else null
+            val d = if (alive(WerewolfRole.DREAM_WEAVER) && !dreamDone) {
+                async {
+                    val dt = nightDream(ensuredTable.copy(game = base.copy(phase = Phase.NIGHT_DREAM)))
+                    withContext(NonCancellable) {
+                        mergeLock.withLock {
+                            dreamTable = dt
+                            onTranscript(buildMerged(final = false))
+                        }
+                    }
+                    dt
+                }
+            } else null
             val w = if (!wolvesDone) {
                 async {
                     var wt = if (base.phase == Phase.NIGHT_WOLF) {
-                        table.copy(game = base.copy(phase = Phase.NIGHT_WOLF))
+                        ensuredTable.copy(game = base.copy(phase = Phase.NIGHT_WOLF))
                     } else {
                         nightWolfChat(
-                            table.copy(game = base.copy(phase = Phase.NIGHT_WOLF_CHAT)),
+                            ensuredTable.copy(game = base.copy(phase = Phase.NIGHT_WOLF_CHAT)),
                             onUpdate = publishWolf,
                         )
                     }
@@ -283,7 +296,7 @@ class WerewolfDirector(
             } else null
             val s = if (alive(WerewolfRole.SEER) && !seerDone) {
                 async {
-                    val st = nightSeer(table.copy(game = base.copy(phase = Phase.NIGHT_SEER)))
+                    val st = nightSeer(ensuredTable.copy(game = base.copy(phase = Phase.NIGHT_SEER)))
                     withContext(NonCancellable) {
                         mergeLock.withLock {
                             seerTable = st
@@ -293,9 +306,120 @@ class WerewolfDirector(
                     st
                 }
             } else null
+            val gg = if (gargoyleNeeded && !gargoyleDone) {
+                async {
+                    val ggt = nightGargoyle(ensuredTable.copy(game = base.copy(phase = Phase.NIGHT_GARGOYLE)))
+                    withContext(NonCancellable) {
+                        mergeLock.withLock {
+                            gargoyleTable = ggt
+                            onTranscript(buildMerged(final = false))
+                        }
+                    }
+                    ggt
+                }
+            } else null
             g?.await()
+            d?.await()
             w?.await()
             s?.await()
+            gg?.await()
+        }
+
+        return buildMerged(final = true)
+    }
+
+    /** 守墓人第 2 夜起自动记录前一天放逐结果（纯本地事实写入，无需请求模型）。 */
+    private fun ensureGravekeeperNightRecord(table: WerewolfTable): WerewolfTable {
+        val game = table.game
+        val gk = game.alivePlayers.firstOrNull { it.role == WerewolfRole.GRAVEKEEPER } ?: return table
+        val check = game.gravekeeperChecks.lastOrNull { it.day == game.day } ?: return table
+        val alreadyRecorded = table.transcript.any {
+            it.day == game.day && it.seat == gk.seat && it.kind == MessageKind.NIGHT_ACT &&
+                it.text.startsWith("守墓验尸")
+        }
+        if (alreadyRecorded) return table
+        val camp = if (check.isWerewolf) "狼人" else "好人"
+        return table.append(
+            WerewolfMessage(
+                day = game.day,
+                phase = Phase.NIGHT_PENDING,
+                seat = gk.seat,
+                kind = MessageKind.NIGHT_ACT,
+                text = "守墓验尸：第 ${check.day - 1} 天被放逐的 ${check.exiledSeat} 号是$camp。",
+                audience = setOf(gk.seat),
+            )
+        )
+    }
+
+    /**
+     * 夜间波次 2 汇聚节点：狼人定刀完成后，狼美人魅惑与女巫用药互不依赖且信息隔离，并发执行，
+     * 全部完成后推进至 [Phase.DAWN_SETTLE] 天亮结算。
+     */
+    internal suspend fun nightPostWolf(table: WerewolfTable): WerewolfTable {
+        val base = table.game
+        fun alive(role: WerewolfRole) = base.alivePlayers.any { it.role == role }
+        val charmNeeded = alive(WerewolfRole.BEAUTY_WOLF)
+        val witchNeeded = alive(WerewolfRole.WITCH)
+        val charmDone = !charmNeeded || nightActorDone(table, Phase.NIGHT_CHARM)
+        val witchDone = !witchNeeded || nightActorDone(table, Phase.NIGHT_WITCH)
+
+        if (charmDone && witchDone) {
+            return table.copy(game = base.copy(phase = Phase.DAWN_SETTLE))
+        }
+
+        val mergeLock = Mutex()
+        var charmTable: WerewolfTable? = null
+        var witchTable: WerewolfTable? = null
+
+        fun buildMerged(final: Boolean): WerewolfTable {
+            var merged = table
+            val cg = charmTable?.game
+            val wg = witchTable?.game
+            val mergedNotes = LinkedHashMap(base.beliefNotes)
+            listOfNotNull(cg, wg).forEach { part ->
+                part.beliefNotes.forEach { (seat, note) ->
+                    if (base.beliefNotes[seat] != note) mergedNotes[seat] = note
+                }
+            }
+            val finalGame = base.copy(
+                phase = if (final) Phase.DAWN_SETTLE else Phase.NIGHT_POST_WOLF,
+                tonightCharmedSeat = cg?.tonightCharmedSeat ?: base.tonightCharmedSeat,
+                witch = wg?.witch ?: base.witch,
+                beliefNotes = mergedNotes,
+            )
+            for (part in listOfNotNull(charmTable, witchTable)) {
+                part.transcript.drop(table.transcript.size).forEach { merged = merged.append(it) }
+            }
+            return merged.copy(game = finalGame)
+        }
+
+        coroutineScope {
+            val c = if (!charmDone) {
+                async {
+                    val ct = nightCharm(table.copy(game = base.copy(phase = Phase.NIGHT_CHARM)))
+                    withContext(NonCancellable) {
+                        mergeLock.withLock {
+                            charmTable = ct
+                            onTranscript(buildMerged(final = false))
+                        }
+                    }
+                    ct
+                }
+            } else null
+            val wi = if (!witchDone) {
+                async {
+                    val wt = nightWitch(table.copy(game = base.copy(phase = Phase.NIGHT_WITCH)))
+                    withContext(NonCancellable) {
+                        mergeLock.withLock {
+                            witchTable = wt
+                            onTranscript(buildMerged(final = false))
+                        }
+                    }
+                    wt
+                }
+            } else null
+            c?.await()
+            wi?.await()
         }
 
         return buildMerged(final = true)
@@ -332,6 +456,91 @@ class WerewolfDirector(
                     reasoning = combineReasoningWithNote(outcome.reasoning, outcome.value.note),
                     usage = outcome.usage,
                     audience = setOf(guard.seat),
+                )
+            )
+            .let { it.copy(game = next).syncPublicEvents(game) }
+    }
+
+    /** 摄梦人入梦：与守卫、狼队、预言家并发运行（完全盲选，不知刀口）。 */
+    suspend fun nightDream(table: WerewolfTable): WerewolfTable {
+        val game = table.game
+        if (game.phase != Phase.NIGHT_DREAM) return table
+        val weaver = game.alivePlayers.firstOrNull { it.role == WerewolfRole.DREAM_WEAVER } ?: return table
+
+        onProgress(WerewolfProgress(game.day, Phase.NIGHT_DREAM, 1, 1, seat = weaver.seat))
+        val outcome = askDream(table, weaver.seat)
+        val target = outcome.value.target
+        val next = game.dreamWeaverDream(target).withBeliefNote(weaver.seat, outcome.value.note)
+        return table
+            .append(
+                WerewolfMessage(
+                    day = game.day,
+                    phase = Phase.NIGHT_DREAM,
+                    seat = weaver.seat,
+                    kind = MessageKind.NIGHT_ACT,
+                    text = if (target == null) "今晚我先不入梦。" + outcome.value.reason
+                    else "今晚我梦游 $target 号。" + outcome.value.reason,
+                    reasoning = combineReasoningWithNote(outcome.reasoning, outcome.value.note),
+                    usage = outcome.usage,
+                    audience = setOf(weaver.seat),
+                )
+            )
+            .let { it.copy(game = next).syncPublicEvents(game) }
+    }
+
+    /** 石像鬼独狼查验（未接刀前与狼队互不可见，在波次 1 与狼队/神职并发）。 */
+    suspend fun nightGargoyle(table: WerewolfTable): WerewolfTable {
+        val game = table.game
+        if (game.phase != Phase.NIGHT_GARGOYLE) return table
+        val gargoyle = game.alivePlayers.firstOrNull { it.role == WerewolfRole.GARGOYLE } ?: return table
+        if (game.gargoyleJoinedPack()) return table
+
+        onProgress(WerewolfProgress(game.day, Phase.NIGHT_GARGOYLE, 1, 1, seat = gargoyle.seat))
+        val outcome = askGargoyle(table, gargoyle.seat)
+        val next = game.gargoyleInspect(outcome.value.target).withBeliefNote(gargoyle.seat, outcome.value.note)
+        val check = next.gargoyleChecks.last()
+        return table
+            .append(
+                WerewolfMessage(
+                    day = game.day,
+                    phase = Phase.NIGHT_GARGOYLE,
+                    seat = gargoyle.seat,
+                    kind = MessageKind.NIGHT_ACT,
+                    text = "石像鬼查验 ${check.targetSeat} 号：${check.role.displayName}。" + outcome.value.reason,
+                    reasoning = combineReasoningWithNote(outcome.reasoning, outcome.value.note),
+                    usage = outcome.usage,
+                    audience = setOf(gargoyle.seat),
+                )
+            )
+            .let { it.copy(game = next).syncPublicEvents(game) }
+    }
+
+    /** 狼美人魅惑（波次 2，知晓今晚狼刀结果，与女巫并发且互相隔离）。 */
+    suspend fun nightCharm(table: WerewolfTable): WerewolfTable {
+        val game = table.game
+        if (game.phase != Phase.NIGHT_CHARM) return table
+        val bw = game.alivePlayers.firstOrNull { it.role == WerewolfRole.BEAUTY_WOLF } ?: return table
+        if (game.charmTargets.isEmpty()) {
+            val next = game.beautyCharm(null)
+            return table.copy(game = next).syncPublicEvents(game)
+        }
+
+        onProgress(WerewolfProgress(game.day, Phase.NIGHT_CHARM, 1, 1, seat = bw.seat))
+        val outcome = askCharm(table, bw.seat)
+        val target = outcome.value.target
+        val next = game.beautyCharm(target).withBeliefNote(bw.seat, outcome.value.note)
+        return table
+            .append(
+                WerewolfMessage(
+                    day = game.day,
+                    phase = Phase.NIGHT_CHARM,
+                    seat = bw.seat,
+                    kind = MessageKind.NIGHT_ACT,
+                    text = if (target == null) "今晚我不魅惑任何人。" + outcome.value.reason
+                    else "今晚我魅惑 $target 号。" + outcome.value.reason,
+                    reasoning = combineReasoningWithNote(outcome.reasoning, outcome.value.note),
+                    usage = outcome.usage,
+                    audience = setOf(bw.seat),
                 )
             )
             .let { it.copy(game = next).syncPublicEvents(game) }
@@ -649,10 +858,16 @@ class WerewolfDirector(
         }
 
         val speakers = current.game.discussionOrder
-        // 续档：本阶段已经说过的不再问一遍。见 WerewolfGame.spokenPhaseKey。
-        val pending = speakers.filterNot { current.game.hasSpoken(it) }
+        // 续档 & 骑士决斗交徽返回讨论：同一天白天讨论已经发过言的座位不再重复叫起来说话。
+        val spokenInDiscussion = current.transcript
+            .asSequence()
+            .filter { it.day == current.game.day && it.phase == Phase.DAY_DISCUSSION && it.kind == MessageKind.SPEECH }
+            .mapNotNull { it.seat }
+            .toSet()
+        val pending = speakers.filterNot { current.game.hasSpoken(it) || it in spokenInDiscussion }
         pending.forEachIndexed { index, seat ->
             if (current.game.phase != Phase.DAY_DISCUSSION) return current
+            if (!current.game.playerAt(seat).alive) return@forEachIndexed
             onProgress(
                 WerewolfProgress(
                     day = current.game.day,
@@ -781,7 +996,7 @@ class WerewolfDirector(
     suspend fun sheriffSpeech(table: WerewolfTable): WerewolfTable {
         var current = table
         if (current.game.phase != Phase.DAY_SHERIFF_SPEECH) return current
-        val speakers = current.game.sheriffCandidates.sorted()
+        val speakers = current.game.sheriffSpeechOrder
         val pk = current.game.sheriffRound > 1
         // 续档跳过本阶段已发过言的座位（PK 会经过投票阶段再回来，key 变了会重新说）
         val pending = speakers.filterNot { current.game.hasSpoken(it) }
@@ -1057,6 +1272,7 @@ class WerewolfDirector(
             }
             current = current.copy(game = current.game.markSpoken(seat))
             val lastIdx = current.transcript.lastIndex
+            onTranscript(current)
             current = afterPublicSpeech(
                 table = current,
                 speechIdx = lastIdx,
@@ -1065,7 +1281,6 @@ class WerewolfDirector(
                 allowWatchExplode = false,
                 allowGm = gmAgent != null && (!current.game.canTransferBadge(seat) || !current.game.isSilentBadgeTransfer(seat)),
             )
-            onTranscript(current)
         }
         val beforeFinish = current.game
         val afterFinish = beforeFinish.finishLastWords()
@@ -1298,10 +1513,14 @@ class WerewolfDirector(
             // 责任链之外，规则函数（nightGuard/nightWolf/...）仍可被单测直接调用，行为不变。
             Phase.NIGHT_PENDING to ::nightPending,
             Phase.NIGHT_GUARD to ::nightPending,
+            Phase.NIGHT_DREAM to ::nightPending,
             Phase.NIGHT_WOLF_CHAT to ::nightPending,
             Phase.NIGHT_WOLF to ::nightPending,
             Phase.NIGHT_SEER to ::nightPending,
-            Phase.NIGHT_WITCH to ::nightWitch,
+            Phase.NIGHT_GARGOYLE to ::nightPending,
+            Phase.NIGHT_POST_WOLF to ::nightPostWolf,
+            Phase.NIGHT_CHARM to ::nightPostWolf,
+            Phase.NIGHT_WITCH to ::nightPostWolf,
             Phase.DAWN_SETTLE to ::dawnSettle,
             Phase.DAY_SHERIFF_SIGNUP to ::sheriffSignup,
             Phase.DAY_SHERIFF_SPEECH to ::sheriffSpeech,
@@ -1358,6 +1577,39 @@ class WerewolfDirector(
             spec = WerewolfDecisions.guardProtect(game, seat),
             fallback = { WerewolfDecisions.fallbackGuard(game, random) },
             task = "请给出你今晚要守护的人，不想守就填 null。",
+        )
+    }
+
+    private suspend fun askDream(table: WerewolfTable, seat: Int): StructuredOutcome<VoteChoice> {
+        val game = table.game
+        return ask(
+            table = table,
+            seat = seat,
+            spec = WerewolfDecisions.dreamWeaverDream(game, seat),
+            fallback = { WerewolfDecisions.fallbackDream(game, random) },
+            task = "请给出你今晚要梦游的人，不想梦就填 null（连续两夜梦同一人将致死）。",
+        )
+    }
+
+    private suspend fun askGargoyle(table: WerewolfTable, seat: Int): StructuredOutcome<SeatChoice> {
+        val game = table.game
+        return ask(
+            table = table,
+            seat = seat,
+            spec = WerewolfDecisions.gargoyleInspect(game, seat),
+            fallback = { WerewolfDecisions.fallbackGargoyleInspect(game, seat, random) },
+            task = "请给出你今晚要探查具体底牌的座位号。",
+        )
+    }
+
+    private suspend fun askCharm(table: WerewolfTable, seat: Int): StructuredOutcome<VoteChoice> {
+        val game = table.game
+        return ask(
+            table = table,
+            seat = seat,
+            spec = WerewolfDecisions.beautyCharm(game, seat),
+            fallback = { WerewolfDecisions.fallbackCharm(game, random) },
+            task = "请给出你今晚要魅惑的人，不能连魅或自魅，不魅填 null。",
         )
     }
 
@@ -1514,7 +1766,11 @@ class WerewolfDirector(
             roundBoard = RoundBoard.of(table.game, seat),
             webSearch = webSearchFor(agent),
         )
-        val thinking = pacing.thinkingAllowed(seat, agent.thinkingEnabled)
+        // 如果所在并发批（如多人投票/上警）已经被玩家「催过」一次，排队候补进来的座位直接跳过慢思考，
+        // 避免点完一次催促后，下一批排队座位又各自陷入几十秒慢思考。
+        val batchAnchor = currentCoroutineContext()[NudgeBatchAnchor]?.epoch
+        val batchAlreadyNudged = batchAnchor != null && pacing.nudgeEpoch.value > batchAnchor
+        val thinking = pacing.thinkingAllowed(seat, agent.thinkingEnabled) && !batchAlreadyNudged
         val content = StringBuilder()
         val reasoning = StringBuilder()
         // 输入用量预先算好：system prompt 很长，没必要每 80ms 重算一遍。
@@ -1538,6 +1794,8 @@ class WerewolfDirector(
         var cutReasoningByDegeneration = false
         // 玩家点了「催一下」：掐断当前思考，带着已想内容关思考直接收尾。
         var nudged = false
+        val started = System.currentTimeMillis()
+        val lastProgressAt = AtomicLong(started)
         val isHuman = agent.ai is HumanSeatAI
         val startNudge = pacing.nudgeEpoch.value
 
@@ -1553,6 +1811,7 @@ class WerewolfDirector(
             ).takeWhile { delta ->
                 if (delta.timeoutDegraded) degradedByTimeout = true
                 if (delta.content.isEmpty() && delta.reasoning.isEmpty()) return@takeWhile true
+                lastProgressAt.set(System.currentTimeMillis())
                 content.append(delta.content)
                 reasoning.append(delta.reasoning)
                 // 退化检测放在推送之前：命中就把正文截到退化起点，并掐断上游。
@@ -1610,7 +1869,6 @@ class WerewolfDirector(
         val thinkingMs = pacing.limitMs(TurnKind.DECISION)
         val speechMs = pacing.limitMs(TurnKind.SPEECH)
         val bounded = (thinkingMs > 0 || speechMs > 0) && !isHuman
-        val started = System.currentTimeMillis()
         var timedOut = false
         // 真正掐下去的那一段的上限：思考段超时和发言段超时，提示里报的秒数不一样
         var timedOutLimitMs = 0L
@@ -1622,7 +1880,7 @@ class WerewolfDirector(
                 consume()
             } else {
                 // withTimeout 表达不了「跑着跑着换一个 deadline」（吐字的时刻因模型而异），
-                // 同时还要在「不限」档位下响应玩家的「催一下」广播——统一用协程 + 监听收口。
+                // 同时还要监控流式有效增量静默卡死，并在「不限」档位下响应玩家的「催一下」广播。
                 coroutineScope {
                     val worker = launch { consume() }
                     val nudgeWatcher = launch {
@@ -1631,32 +1889,46 @@ class WerewolfDirector(
                         worker.cancel()
                     }
                     try {
-                        if (!bounded) {
-                            worker.join()
-                        } else {
-                            while (worker.isActive) {
-                                if (speechStartedAt == 0L && content.isNotEmpty()) {
-                                    speechStartedAt = System.currentTimeMillis()
-                                }
-                                val segmentMs = if (speechStartedAt > 0L) speechMs else thinkingMs
-                                if (segmentMs <= 0L) {
-                                    // 本段不限。两段都不限不会进到这里（外层已拦），
-                                    // 所以另一段必然有限：轮询等收工或等段切换，切换后换 deadline。
-                                    if (withTimeoutOrNull(SEGMENT_POLL_MS) { worker.join() } != null) break
-                                    continue
-                                }
-                                val wait = (if (speechStartedAt > 0L) speechStartedAt else started) +
-                                    segmentMs - System.currentTimeMillis()
-                                if (wait <= 0) {
+                        while (worker.isActive) {
+                            if (speechStartedAt == 0L && content.isNotEmpty()) {
+                                speechStartedAt = System.currentTimeMillis()
+                            }
+                            val now = System.currentTimeMillis()
+                            val segmentMs = if (bounded) {
+                                if (speechStartedAt > 0L) speechMs else thinkingMs
+                            } else {
+                                0L
+                            }
+                            val segmentRemaining = if (segmentMs > 0L) {
+                                (if (speechStartedAt > 0L) speechStartedAt else started) + segmentMs - now
+                            } else {
+                                0L
+                            }
+                            val startedOutput = content.isNotEmpty() || reasoning.isNotEmpty()
+                            val stallMs = pacing.streamStallMs(startedOutput = startedOutput, bounded = bounded)
+                            val stallRemaining = if (stallMs > 0L) lastProgressAt.get() + stallMs - now else 0L
+                            when (
+                                val step = resolveWatchWait(
+                                    segmentRemainingMs = segmentRemaining,
+                                    segmentLimitMs = segmentMs,
+                                    stallRemainingMs = stallRemaining,
+                                    stallLimitMs = stallMs,
+                                    pollMs = SEGMENT_POLL_MS,
+                                )
+                            ) {
+                                is WatchWait.Timeout -> {
                                     timedOut = true
-                                    timedOutLimitMs = segmentMs
-                                    // 我们掐的：取消 worker 是正常收尾，不会把异常抛给外层
+                                    timedOutLimitMs = step.limitMs
                                     worker.cancel()
                                     break
                                 }
-                                // 等 worker 收工，最多等到本段的 deadline：谁先到算谁的。
-                                // 到点没等到（返回 null）就回循环再看一眼——可能刚好吐字，时钟要换段。
-                                if (withTimeoutOrNull(wait) { worker.join() } != null) break
+                                is WatchWait.Sleep -> {
+                                    if (withTimeoutOrNull(step.ms) { worker.join() } != null) break
+                                }
+                                WatchWait.Infinite -> {
+                                    worker.join()
+                                    break
+                                }
                             }
                         }
                     } finally {
@@ -1668,9 +1940,8 @@ class WerewolfDirector(
             // 和 [ask] 同一条规矩：外层还活着说明是这次时限到了；
             // 外层已经取消（退出、暂停、换局）就照常抛
             if (!currentCoroutineContext().isActive) throw cancelled
-            if (!bounded && !nudged) throw cancelled
-            if (!nudged) {
-                timedOut = true
+            if (!timedOut && !nudged) throw cancelled
+            if (!nudged && timedOutLimitMs == 0L) {
                 timedOutLimitMs = if (speechStartedAt > 0L) speechMs else thinkingMs
             }
         } catch (error: Throwable) {
@@ -1726,12 +1997,12 @@ class WerewolfDirector(
 
         // 思考被掐（玩家催了 / 思考复读 / 带着思考超时）且正文还没吐字：
         // 不直接扔掉前面的思考，带上已想内容关掉思考收尾，几秒拿到真正的发言。
-        // 完全没吐过任何思考的超时（链路真挂住）跳过收尾，避免对着死连接再等一轮。
+        // 完全没吐过任何思考（链路真挂住 / 还没首字响应）跳过收尾，避免对着死连接再等一轮。
         val concluded = if (
-            content.isEmpty() && !isHuman &&
-            (nudged || cutReasoningByDegeneration || (timedOut && reasoning.isNotBlank()))
+            content.isEmpty() && !isHuman && reasoning.isNotBlank() &&
+            (nudged || cutReasoningByDegeneration || timedOut)
         ) {
-            concludeSpeech(agent, messages, system, reasoning.toString())?.let { reply ->
+            concludeSpeech(agent, messages, system, reasoning.toString(), nudged = nudged)?.let { reply ->
                 usage = usage.plus(reply.usage)
                 reply.text
             }
@@ -1819,7 +2090,9 @@ class WerewolfDirector(
         // 深度思考是「角色属性 + 本局运行状态」相与：超时被关掉的座位，
         // 这一局剩下的步骤都按关着走，直到玩家在设置面板里手动打开。
         // 单轮覆盖排在最前面：它是一次性的，不写回任何状态。
-        val thinking = thinkingOverride ?: pacing.thinkingAllowed(seat, agent.thinkingEnabled)
+        val batchAnchor = currentCoroutineContext()[NudgeBatchAnchor]?.epoch
+        val batchAlreadyNudged = batchAnchor != null && pacing.nudgeEpoch.value > batchAnchor
+        val thinking = (thinkingOverride ?: pacing.thinkingAllowed(seat, agent.thinkingEnabled)) && !batchAlreadyNudged
         var lastPush = 0L
         // 抢到思考框才推：并发阶段好几个人同时在响，见 [thinkingOwner]
         var holdsBubble = false
@@ -1883,9 +2156,12 @@ class WerewolfDirector(
             roundBoard = RoundBoard.of(table.game, seat),
         )
         var timedOut = false
+        var timedOutLimitMs = limitMs
         var nudged = false
         var reasoningDegenerated = false
         var latestReasoning = ""
+        val hasStreamOutput = java.util.concurrent.atomic.AtomicBoolean(false)
+        val lastProgressAt = AtomicLong(started)
 
         val outcome = try {
             suspend fun call(onReasoningCb: (suspend (String) -> Unit)?): StructuredOutcome<T> =
@@ -1898,6 +2174,10 @@ class WerewolfDirector(
                     enableThinking = thinking,
                     onReasoning = onReasoningCb,
                     webSearch = webSearchFor(agent),
+                    onProgress = {
+                        hasStreamOutput.set(true)
+                        lastProgressAt.set(System.currentTimeMillis())
+                    },
                 )
 
             if (isHuman) {
@@ -1908,6 +2188,8 @@ class WerewolfDirector(
                     lateinit var worker: Job
                     val onReasoningWrapped: (suspend (String) -> Unit)? = if (thinking) {
                         { reasoning ->
+                            hasStreamOutput.set(true)
+                            lastProgressAt.set(System.currentTimeMillis())
                             val cut = SpeechDegeneration.cutReasoningIndex(reasoning)
                             if (cut != null) {
                                 latestReasoning = reasoning.substring(0, cut).trimEnd()
@@ -1930,13 +2212,42 @@ class WerewolfDirector(
                         worker.cancel()
                     }
                     try {
-                        if (bounded) {
-                            if (withTimeoutOrNull(limitMs) { worker.join() } == null) {
-                                timedOut = true
-                                worker.cancel()
+                        while (worker.isActive) {
+                            val now = System.currentTimeMillis()
+                            val segmentMs = if (bounded) limitMs else 0L
+                            val segmentRemaining = if (segmentMs > 0L) started + segmentMs - now else 0L
+                            val stallMs = if (thinking) {
+                                pacing.streamStallMs(
+                                    startedOutput = hasStreamOutput.get() || latestReasoning.isNotEmpty(),
+                                    bounded = bounded,
+                                )
+                            } else {
+                                0L
                             }
-                        } else {
-                            worker.join()
+                            val stallRemaining = if (stallMs > 0L) lastProgressAt.get() + stallMs - now else 0L
+                            when (
+                                val step = resolveWatchWait(
+                                    segmentRemainingMs = segmentRemaining,
+                                    segmentLimitMs = segmentMs,
+                                    stallRemainingMs = stallRemaining,
+                                    stallLimitMs = stallMs,
+                                    pollMs = SEGMENT_POLL_MS,
+                                )
+                            ) {
+                                is WatchWait.Timeout -> {
+                                    timedOut = true
+                                    timedOutLimitMs = step.limitMs
+                                    worker.cancel()
+                                    break
+                                }
+                                is WatchWait.Sleep -> {
+                                    if (withTimeoutOrNull(step.ms) { worker.join() } != null) break
+                                }
+                                WatchWait.Infinite -> {
+                                    worker.join()
+                                    break
+                                }
+                            }
                         }
                     } finally {
                         nudgeWatcher.cancel()
@@ -1949,8 +2260,7 @@ class WerewolfDirector(
             // - 内层时限/催一下/思考复读取消了 worker → 外层 context 还是活的；
             // - 用户退出 / 暂停 / 换局 → 外层已经 inactive，照常往上抛，别伪装成超时。
             if (!currentCoroutineContext().isActive) throw cancelled
-            if (!bounded && !nudged && !reasoningDegenerated) throw cancelled
-            if (!nudged && !reasoningDegenerated) timedOut = true
+            if (!timedOut && !nudged && !reasoningDegenerated) throw cancelled
             null
         } catch (error: Throwable) {
             recordFailedActor(seat, table.game.playerAt(seat).name, agent)
@@ -1965,7 +2275,7 @@ class WerewolfDirector(
 
         val elapsed = System.currentTimeMillis() - started
         // 两种超时都要关思考：
-        // - timedOut：外层时限掐断了请求；
+        // - timedOut：外层时限或流式静默看门狗掐断了请求；
         // - outcome.timedOut：decide 内部超时后降级重试/兜底，正常返回了结果。
         // 玩家主动「催一下」或思考复读不算超时，不因此永久关掉该座位思考。
         if (timedOut || outcome?.timedOut == true) {
@@ -1974,7 +2284,7 @@ class WerewolfDirector(
                 TurnTimeout(
                     seat = seat,
                     kind = TurnKind.DECISION,
-                    limitMs = limitMs,
+                    limitMs = timedOutLimitMs,
                     elapsedMs = elapsed,
                     phase = phase,
                     thinkingDisabled = disabled,
@@ -1987,8 +2297,8 @@ class WerewolfDirector(
         if (outcome != null) return outcome
 
         // 思考被掐（玩家催了 / 思考复读 / 带着思考超时）：带上已想内容关思考收尾，
-        // 尽量拿到真实决定而不是直接随机兜底。完全没吐思考的超时直接兜底，不拖死连接。
-        if (!isHuman && (nudged || reasoningDegenerated || (timedOut && latestReasoning.isNotBlank()))) {
+        // 尽量拿到真实决定而不是直接随机兜底。完全没吐思考（链路卡死或本就关着思考）直接兜底，不拖死连接。
+        if (!isHuman && latestReasoning.isNotBlank() && (nudged || reasoningDegenerated || timedOut)) {
             val concluded = concludeDecision(
                 agent = agent,
                 messages = messages,
@@ -1997,6 +2307,7 @@ class WerewolfDirector(
                 fallback = fallback,
                 accumulatedReasoning = latestReasoning,
                 timedOut = timedOut,
+                nudged = nudged,
             )
             if (concluded != null) return concluded
         }
@@ -2024,29 +2335,22 @@ class WerewolfDirector(
         messages: List<ChatMessage>,
         system: String,
         accumulatedReasoning: String,
+        nudged: Boolean = false,
     ): com.core.ai.model.ChatReply? {
-        val timeoutMs = pacing.overrideConcludeMs ?: CONCLUDE_TIMEOUT_MS
         val concludeMessages = buildConcludeMessages(
             messages = messages,
             accumulatedReasoning = accumulatedReasoning,
             directive = "思考时间到此为止，不要再继续分析或纠结，请立刻直接说出你的最终发言。",
         )
-        return try {
-            withTimeoutOrNull(timeoutMs) {
-                agent.ai.chatWithUsage(
-                    messages = concludeMessages,
-                    model = agent.model,
-                    systemPrompt = system,
-                    enableThinking = false,
-                    jsonMode = false,
-                    webSearch = false,
-                )
-            }
-        } catch (cancelled: CancellationException) {
-            if (!currentCoroutineContext().isActive) throw cancelled
-            null
-        } catch (_: Throwable) {
-            null
+        return runConcludeWithNudgeWatch(nudged = nudged) {
+            agent.ai.chatWithUsage(
+                messages = concludeMessages,
+                model = agent.model,
+                systemPrompt = system,
+                enableThinking = false,
+                jsonMode = false,
+                webSearch = false,
+            )
         }
     }
 
@@ -2061,31 +2365,61 @@ class WerewolfDirector(
         fallback: () -> T,
         accumulatedReasoning: String,
         timedOut: Boolean,
+        nudged: Boolean = false,
     ): StructuredOutcome<T>? {
-        val timeoutMs = pacing.overrideConcludeMs ?: CONCLUDE_TIMEOUT_MS
         val concludeMessages = buildConcludeMessages(
             messages = messages,
             accumulatedReasoning = accumulatedReasoning,
             directive = "思考到此为止，不要再继续分析，请立刻直接输出符合要求的 JSON 决定。",
         )
+        return runConcludeWithNudgeWatch(nudged = nudged) {
+            agent.ai.decide(
+                messages = concludeMessages,
+                model = agent.model,
+                spec = spec,
+                fallback = fallback,
+                systemPrompt = system,
+                enableThinking = false,
+                maxAttempts = 2,
+                onReasoning = null,
+                webSearch = false,
+            )
+        }?.let { res ->
+            res.copy(
+                reasoning = res.reasoning.ifBlank { accumulatedReasoning },
+                timedOut = timedOut || res.timedOut,
+            )
+        }
+    }
+
+    /**
+     * 执行收尾请求：玩家主动「催一下」进来的用更短时限，且若在收尾期间再次点击「催一下」
+     * 立刻打断收尾转入兜底，杜绝连点「催一下」却还要傻等 25 秒的卡顿感。
+     */
+    private suspend fun <T> runConcludeWithNudgeWatch(
+        nudged: Boolean,
+        block: suspend () -> T,
+    ): T? {
+        val timeoutMs = pacing.overrideConcludeMs
+            ?: if (nudged) NUDGE_CONCLUDE_TIMEOUT_MS else CONCLUDE_TIMEOUT_MS
+        val startNudge = pacing.nudgeEpoch.value
         return try {
-            withTimeoutOrNull(timeoutMs) {
-                agent.ai.decide(
-                    messages = concludeMessages,
-                    model = agent.model,
-                    spec = spec,
-                    fallback = fallback,
-                    systemPrompt = system,
-                    enableThinking = false,
-                    maxAttempts = 1,
-                    onReasoning = null,
-                    webSearch = false,
-                )
-            }?.let { res ->
-                res.copy(
-                    reasoning = res.reasoning.ifBlank { accumulatedReasoning },
-                    timedOut = timedOut || res.timedOut,
-                )
+            coroutineScope {
+                var abortedByRenudge = false
+                val worker = async { block() }
+                val watcher = launch {
+                    pacing.nudgeEpoch.first { it > startNudge }
+                    abortedByRenudge = true
+                    worker.cancel()
+                }
+                try {
+                    withTimeoutOrNull(timeoutMs) { worker.await() }
+                } catch (cancelled: CancellationException) {
+                    if (!currentCoroutineContext().isActive) throw cancelled
+                    if (abortedByRenudge) null else throw cancelled
+                } finally {
+                    watcher.cancel()
+                }
             }
         } catch (cancelled: CancellationException) {
             if (!currentCoroutineContext().isActive) throw cancelled
@@ -2102,15 +2436,11 @@ class WerewolfDirector(
     ): List<ChatMessage> = buildList {
         addAll(messages)
         val tail = accumulatedReasoning.trim().takeLast(CONCLUDE_REASONING_CHARS)
-        val prompt = buildString {
-            if (tail.isNotEmpty()) {
-                append("你刚才已经思考了以下内容（节选）：\n")
-                append(tail)
-                append("\n\n")
-            }
-            append(directive)
+        // 保持 user → assistant → user 角色交替，避免部分严格校验对话交替的网关直接拒答
+        if (tail.isNotEmpty() && messages.lastOrNull()?.role != ChatMessage.ASSISTANT) {
+            add(ChatMessage.assistant(tail))
         }
-        add(ChatMessage.user(prompt))
+        add(ChatMessage.user(directive))
     }
 
     // ---------------------------------------------------------------------
@@ -2184,9 +2514,10 @@ class WerewolfDirector(
         // 所以每次请求的正文开头都钉一条，短、硬、只在本人的请求里出现。
         appendMemoryAnchor(game, seat)
         appendBeliefNote(game, seat)
-        val lines = recentlySaid(renderRecent(recent, game.day))
+        val lines = recentlySaid(renderRecent(recent, game.day, game.phase.isNight))
         if (lines.isNotEmpty()) {
-            append("【本日进程】\n")
+            val nowPeriod = if (game.phase.isNight) "第 ${game.day} 夜" else "第 ${game.day} 天"
+            append("【近期发言与投票实录（当前：$nowPeriod · ${game.phase.displayName}）】\n")
             lines.forEach { append(it).append("\n") }
             append("\n")
         }
@@ -2242,6 +2573,7 @@ class WerewolfDirector(
             .takeLast(2)
         if (notes.isEmpty()) return ""
         val game = table.game
+        val isNight = game.phase.isNight
         val role = game.playerAt(seat).role
         val guidance = when {
             role == WerewolfRole.SEER ->
@@ -2249,15 +2581,25 @@ class WerewolfDirector(
             role == WerewolfRole.WITCH && !game.witch.antidoteAvailable && !game.witch.poisonAvailable ->
                 "下面这些是你夜里的用药与判断记录：你双药已空，白天保持昼夜逻辑一致，绝不推翻自己救过的银水或亲手毒死的人；需要自证或帮好人排坑时直接公开女巫身份报清用药记录。"
             role == WerewolfRole.WITCH ->
-                "下面这些是你昨夜自己的判断：未决定起跳前别在白天泄露用药细节，但务必保持昼夜逻辑一致，用它修正你的站边和票；若决定跳女巫带队或自证，可公开报出银水与毒口。"
+                "下面这些是你此前夜里的判断：未决定起跳前别在白天泄露用药细节，但务必保持昼夜逻辑一致，用它修正你的站边和票；若决定跳女巫带队或自证，可公开报出银水与毒口。"
             else ->
-                "下面这些是你昨夜自己想的事——未决定明跳前别在白天直接说出来（尤其别泄露守人路线），但别把已经想通的结论又推翻，白天用它修正站边和票。"
+                "下面这些是你此前夜里想的事——未决定明跳前别在白天直接说出来（尤其别泄露守人路线），但别把已经想通的结论又推翻，白天用它修正站边和票。"
         }
         return buildString {
-            append("【你昨夜的判断】\n")
+            if (isNight) {
+                append("【你前几夜的判断（请按夜次区分，勿与今夜混用）】\n")
+            } else {
+                append("【你夜间做过的判断】\n")
+            }
             append(guidance).append("\n")
             notes.forEach { message ->
-                append("· ").append(message.phase.displayName).append("：")
+                val nightRel = when {
+                    isNight && message.day == today -> "今夜"
+                    (!isNight && message.day == today) || (isNight && message.day == today - 1) -> "昨夜"
+                    else -> "更早"
+                }
+                append("· 第 ").append(message.day).append(" 夜（").append(nightRel).append("） · ")
+                    .append(message.phase.displayName).append("：")
                 append(message.text.replace('\n', ' ').take(NIGHT_NOTE_CHARS))
                 if (message.text.length > NIGHT_NOTE_CHARS) append("…")
                 append("\n")
@@ -2308,11 +2650,21 @@ class WerewolfDirector(
         val player = game.playerAt(seat)
         when {
             player.role.isWerewolf -> {
-                val mates = game.wolves().filter { it.seat != seat }
-                append("【别忘了你是谁】你是 ").append(seat).append(" 号")
-                append(if (player.role == WerewolfRole.WEREWOLF_KING) "狼王" else "狼人").append("。")
+                val mates = game.visiblePackMates(seat)
+                append("【别忘了你是谁】你是 ").append(seat).append(" 号").append(player.role.displayName).append("。")
+                if (player.role == WerewolfRole.GARGOYLE && !game.gargoyleJoinedPack()) {
+                    append("你是独狼石像鬼：其余狼队友尚未出局前你不进狼群、互相不知道谁是队友。")
+                    if (game.gargoyleChecks.isNotEmpty()) {
+                        val checked = game.gargoyleChecks.joinToString("、") {
+                            "第 ${it.day} 夜 ${it.targetSeat} 号=${it.role.displayName}"
+                        }
+                        append("已探查底牌：").append(checked).append("。")
+                    }
+                    append("\n\n")
+                    return
+                }
                 if (mates.isEmpty()) {
-                    append("这一局只有你一只狼，场上再没有你的同伙。\n\n")
+                    append("这一局当前没有与你同队的其他狼同伴。\n\n")
                     return
                 }
                 append("你的狼队友是 ")
@@ -2326,8 +2678,37 @@ class WerewolfDirector(
                     }
                 )
                 append("。\n")
+                if (player.role == WerewolfRole.BEAUTY_WOLF && game.lastCharmedSeat != null) {
+                    append("昨夜你魅惑了 ${game.lastCharmedSeat} 号（今晚不能连魅）。")
+                }
                 append("白天**一个字都不能提他们**，但你自己心里必须清楚：除非明确在演倒钩战术，")
                 append("永远不要把他们写进怀疑名单，更不要把票投给他们。\n\n")
+            }
+
+            player.role == WerewolfRole.DREAM_WEAVER && game.nights.isNotEmpty() -> {
+                val summary = game.nights.joinToString("、") { night ->
+                    val act = night.dreamed?.let { "梦 $it 号" } ?: "未梦"
+                    "第 ${night.day} 夜$act"
+                }
+                append("【你的底牌与梦游】你是 ").append(seat).append(" 号摄梦人。梦游记录：")
+                    .append(summary).append("。")
+                game.lastDreamedSeat?.let {
+                    append("昨夜梦了 $it 号（今晚再梦将梦死他）。")
+                }
+                append("\n\n")
+            }
+
+            player.role == WerewolfRole.GRAVEKEEPER && game.gravekeeperChecks.isNotEmpty() -> {
+                val checks = game.gravekeeperChecks.joinToString("、") {
+                    "第 ${it.day - 1} 天放逐 ${it.exiledSeat} 号=${if (it.isWerewolf) "狼人" else "好人"}"
+                }
+                append("【你的底牌与守墓验尸】你是 ").append(seat).append(" 号守墓人。已知放逐结果：")
+                    .append(checks).append("。\n\n")
+            }
+
+            player.role == WerewolfRole.KNIGHT -> {
+                val status = if (game.knightUsed) "本局决斗已用过" else "尚未发动决斗（可在白天讨论轮到你发言时开头写【决斗 X 号】发起决斗）"
+                append("【你的底牌与技能】你是 ").append(seat).append(" 号骑士（").append(status).append("）。\n\n")
             }
 
             player.role == WerewolfRole.SEER && game.seerChecks.isNotEmpty() -> {
@@ -2373,17 +2754,82 @@ class WerewolfDirector(
         }
     }
 
+    private data class TimedLine(
+        val groupKey: String,
+        val header: String,
+        val text: String,
+    )
+
+    private fun phaseBucket(phase: Phase): Pair<String, String> = when (phase) {
+        Phase.NIGHT_GUARD,
+        Phase.NIGHT_DREAM,
+        Phase.NIGHT_WOLF_CHAT,
+        Phase.NIGHT_WOLF,
+        Phase.NIGHT_SEER,
+        Phase.NIGHT_GARGOYLE,
+        Phase.NIGHT_CHARM,
+        Phase.NIGHT_WITCH,
+        Phase.NIGHT_PENDING,
+        Phase.NIGHT_POST_WOLF,
+        -> "NIGHT" to "夜间"
+
+        Phase.DAWN_SETTLE -> "DAWN" to "天亮播报"
+        Phase.DAY_SHERIFF_SIGNUP,
+        Phase.DAY_SHERIFF_SPEECH,
+        Phase.DAY_SHERIFF_WITHDRAW,
+        Phase.DAY_SHERIFF_VOTE,
+        -> "SHERIFF" to "警长竞选"
+
+        Phase.DAY_DISCUSSION,
+        Phase.DAY_VOTE,
+        -> "DAY" to "白天讨论"
+
+        Phase.DAY_LAST_WORDS,
+        Phase.HUNTER_SHOOT,
+        -> "AFTER" to "遗言与开枪"
+
+        Phase.FINISHED -> "END" to "结束"
+    }
+
     /**
-     * 跨天渲染。昨天和今天分开标，只有一天时不留标题——白天的预算全给发言原文。
+     * 按「第几天/第几夜 × 阶段分组」渲染近期实录，并把分组标题绑定到每行上。
+     *
+     * 旧写法把标题当成普通字符串排在最前，一旦 [recentlySaid] 按字数从顶部截断，
+     * 「— 第 1 天（昨天及更早） —」就会被裁掉，导致昨天残余的发言与投票孤零零挂在最前面，
+     * 模型直接把昨天的事当成今天发生（时间幻觉）。现在先裁剪正文，再给每组第一条存活行补回标题。
      */
-    private fun renderRecent(messages: List<WerewolfMessage>, today: Int): List<String> {
-        // 判据是「有没有更早的天」，不是「分了几个组」：第 2 天早上一条发言都还没有时，
-        // 列表里只剩昨天的内容，按组数判会以为只有一天，把日期标题省掉
-        if (messages.none { it.day < today }) return renderDay(messages)
-        val out = mutableListOf<String>()
-        messages.groupBy { it.day }.toSortedMap().forEach { (day, list) ->
-            out += if (day >= today) "— 第 $day 天 —" else "— 第 $day 天（昨天及更早） —"
-            out += renderDay(list)
+    private fun renderRecent(
+        messages: List<WerewolfMessage>,
+        today: Int,
+        currentIsNight: Boolean,
+    ): List<TimedLine> {
+        if (messages.isEmpty()) return emptyList()
+        val out = mutableListOf<TimedLine>()
+        var idx = 0
+        while (idx < messages.size) {
+            val first = messages[idx]
+            val msgDay = first.day
+            val msgIsNight = first.phase.isNight
+            val (bucketKey, bucketLabel) = phaseBucket(first.phase)
+            val groupKey = "$msgDay-$msgIsNight-$bucketKey"
+            val header = if (msgIsNight) {
+                val rel = if (currentIsNight && msgDay == today) "今夜" else "昨夜及更早"
+                "— 第 $msgDay 夜（$rel） · ${first.phase.displayName} —"
+            } else {
+                val rel = if (!currentIsNight && msgDay >= today) "今天" else "昨天及更早"
+                "— 第 $msgDay 天（$rel） · $bucketLabel —"
+            }
+            val chunk = mutableListOf<WerewolfMessage>()
+            while (idx < messages.size) {
+                val m = messages[idx]
+                val (mk, _) = phaseBucket(m.phase)
+                if (m.day != msgDay || m.phase.isNight != msgIsNight || mk != bucketKey) break
+                chunk += m
+                idx++
+            }
+            renderDay(chunk).forEach { rendered ->
+                out += TimedLine(groupKey = groupKey, header = header, text = rendered)
+            }
         }
         return out
     }
@@ -2455,17 +2901,26 @@ class WerewolfDirector(
      * 最后 [MIN_CONTEXT_MESSAGES] 行无条件保留：宁可这一次略超预算，
      * 也不能把「刚说完的话」裁掉——模型会立刻开始自相矛盾。
      */
-    private fun recentlySaid(lines: List<String>): List<String> {
-        val kept = ArrayDeque<String>()
+    private fun recentlySaid(lines: List<TimedLine>): List<String> {
+        val kept = ArrayDeque<TimedLine>()
         var chars = 0
         val budget = speechLength.contextBudget
         for (line in lines.asReversed()) {
-            val size = line.length + 1
+            val size = line.text.length + 1
             if (kept.size >= MIN_CONTEXT_MESSAGES && chars + size > budget) break
             kept.addFirst(line)
             chars += size
         }
-        return kept
+        val out = mutableListOf<String>()
+        var lastGroup: String? = null
+        kept.forEach { item ->
+            if (item.groupKey != lastGroup) {
+                out += item.header
+                lastGroup = item.groupKey
+            }
+            out += item.text
+        }
+        return out
     }
 
     /**
@@ -2487,18 +2942,40 @@ class WerewolfDirector(
         usage: TokenUsage = TokenUsage.EMPTY,
     ): WerewolfTable {
         val trimmed = raw.trimStart()
+        val duelMatch = KNIGHT_DUEL_TAG.find(trimmed)
+        if (duelMatch != null && phase == Phase.DAY_DISCUSSION && game.canKnightDuel(seat)) {
+            val target = duelMatch.groupValues[1].toIntOrNull()
+            val clean = trimmed.removeRange(duelMatch.range).trim()
+                .ifEmpty { "我亮明骑士身份，决斗 ${target ?: ""} 号！" }
+            if (target != null && target in game.knightDuelTargets(seat)) {
+                return recordKnightDuel(seat, target, text = clean, reasoning = reasoning, usage = usage)
+            }
+        }
+        val wwkTakeMatch = WWK_EXPLODE_TAKE_TAG.find(trimmed)
+        if (wwkTakeMatch != null &&
+            game.playerAt(seat).role == WerewolfRole.WHITE_WOLF_KING &&
+            game.canExplode(seat)
+        ) {
+            val target = wwkTakeMatch.groupValues[1].toIntOrNull()
+            val legalTargets = if (phase == Phase.DAY_SHERIFF_SPEECH) {
+                game.sheriffEligibleSeats
+            } else {
+                game.aliveSeats
+            }
+            val validTarget = target?.takeIf { it != seat && it in legalTargets }
+            val clean = trimmed.removeRange(wwkTakeMatch.range).trim()
+            return if (validTarget != null) {
+                recordWhiteWolfExplode(seat, validTarget, text = clean, reasoning = reasoning, usage = usage)
+            } else {
+                recordExplode(seat, text = clean, reasoning = reasoning, usage = usage)
+            }
+        }
         val marker = EXPLODE_MARKERS.firstOrNull { trimmed.startsWith(it) }
         var text = if (marker != null) trimmed.removePrefix(marker).trim() else raw
-        // 受理条件只有一条：是能自爆的狼、在白天（含竞选发言）写了标记。
-        // 什么时候值得爆不由系统替狼判断——救队友、自己被点破后断掉讨论的信息流、
-        // 搅乱讨论节奏，都是合法动机，判据卡死「点名队友」反而封掉了自保型自爆。
         val exploding = marker != null && game.canExplode(seat)
         if (marker != null && !exploding && text.isBlank()) {
-            // 标记被拒、正文又是空的：留一句占位，否则牌桌上会出现一条空白发言
             text = EMPTY_SPEECH_FALLBACK
         }
-        // 自爆的记账走 recordExplode——和人类点「自爆」按钮是同一条路。
-        // 正文为空（人类按的是按钮，不出字）时它会补一句「我自爆。」。
         if (exploding) {
             return recordExplode(seat, text = text, reasoning = reasoning, usage = usage)
         }
@@ -2533,28 +3010,39 @@ class WerewolfDirector(
         val gm = gmAgent?.takeIf { allowGm && speechIdx in table.transcript.indices && speech.isNotBlank() }
         if (!allowWatchExplode && gm == null) return table
         val msgPhase = table.transcript.getOrNull(speechIdx)?.phase ?: table.game.phase
-        val outcomeAndWatch = coroutineScope {
-            val gmJob = gm?.let {
-                async { GmJudge.judgeSpeech(it, table.game, speaker, msgPhase, speech) }
+        val mutex = Mutex()
+        var latest = table
+        coroutineScope {
+            if (gm != null) {
+                launch {
+                    val gmOutcome = GmJudge.judgeSpeech(gm, table.game, speaker, msgPhase, speech)
+                    if (gmOutcome.facts != null || gmOutcome.usage.total > 0) {
+                        val snapshot = mutex.withLock {
+                            latest = latest.withSpeechGm(speechIdx, gmOutcome.facts, gmOutcome.usage)
+                            latest
+                        }
+                        onTranscript(snapshot)
+                    }
+                }
             }
-            val afterWatch = if (allowWatchExplode) {
-                table.watchExplode(speaker, speech)
-            } else {
-                table
+            if (allowWatchExplode) {
+                launch {
+                    val afterWatch = table.watchExplode(speaker, speech)
+                    if (afterWatch !== table) {
+                        val snapshot = mutex.withLock {
+                            val extraMessages = afterWatch.transcript.drop(table.transcript.size)
+                            latest = latest.copy(
+                                game = afterWatch.game,
+                                transcript = latest.transcript + extraMessages,
+                            )
+                            latest
+                        }
+                        onTranscript(snapshot)
+                    }
+                }
             }
-            val gmOutcome = gmJob?.await()
-            afterWatch to gmOutcome
         }
-        val (afterWatch, gmOutcome) = outcomeAndWatch
-        val enriched = if (gmOutcome != null) {
-            afterWatch.withSpeechGm(speechIdx, gmOutcome.facts, gmOutcome.usage)
-        } else {
-            afterWatch
-        }
-        if (enriched !== table) {
-            onTranscript(enriched)
-        }
-        return enriched
+        return latest
     }
 
     /**
@@ -2590,13 +3078,26 @@ class WerewolfDirector(
         }
         if (aiHit != null) {
             val (seat, decision) = aiHit
-            // 这笔账要跟着自爆那条记录走：插爆判断关着深度思考，没有思维链可留，
-            // 复盘里那格「思考」正好摊开它当时算的收益。
-            return recordExplode(
-                seat,
-                reasoning = explodeNote(decision.value),
-                usage = decision.usage,
-            )
+            val player = now.playerAt(seat)
+            val target = decision.value.takeTarget?.takeIf {
+                player.role == WerewolfRole.WHITE_WOLF_KING &&
+                    it != seat &&
+                    it in (if (now.phase == Phase.DAY_SHERIFF_SPEECH) now.sheriffEligibleSeats else now.aliveSeats)
+            }
+            return if (player.role == WerewolfRole.WHITE_WOLF_KING && target != null) {
+                recordWhiteWolfExplode(
+                    seat,
+                    target,
+                    reasoning = explodeNote(decision.value),
+                    usage = decision.usage,
+                )
+            } else {
+                recordExplode(
+                    seat,
+                    reasoning = explodeNote(decision.value),
+                    usage = decision.usage,
+                )
+            }
         }
         for (seat in humanCandidates) {
             val decision = askExplodeNow(this, seat, speaker, speech)
@@ -2644,11 +3145,22 @@ class WerewolfDirector(
             agent.ai.currentPhase = table.game.phase.name
             agent.ai.currentExplodeWatch = true
         }
+        val isWhiteWolfKing = table.game.playerAt(seat).role == WerewolfRole.WHITE_WOLF_KING
+        val takeTargets = if (isWhiteWolfKing) {
+            val pool = if (table.game.phase == Phase.DAY_SHERIFF_SPEECH) {
+                table.game.sheriffEligibleSeats
+            } else {
+                table.game.aliveSeats
+            }
+            pool.filter { it != seat }
+        } else {
+            emptyList()
+        }
         val runDecision: suspend () -> StructuredOutcome<ExplodeChoice> = {
             agent.ai.decide(
                 messages = listOf(ChatMessage.user("他刚说完，你来得及开口。")),
                 model = agent.model,
-                spec = WerewolfDecisions.explodeWatch(),
+                spec = WerewolfDecisions.explodeWatch(isWhiteWolfKing, takeTargets),
                 fallback = { fallback },
                 systemPrompt = WerewolfPrompt.explodeWatchBrief(
                     game = table.game,
@@ -2792,22 +3304,13 @@ class WerewolfDirector(
         val fastWindow = if (useSlowLane) (window - 1).coerceAtLeast(1) else window
         val gate = Semaphore(fastWindow)
         onTick(0, items.size, pending.toList())
+        val batchAnchor = NudgeBatchAnchor(pacing.nudgeEpoch.value)
         return coroutineScope {
-            items.map { item ->
-                async {
-                    if (useSlowLane && item == slowLane) {
-                        // 慢车道：不占 gate，独占运行
-                        val result = block(item)
-                        synchronized(lock) {
-                            done++
-                            pending.remove(item)
-                        }
-                        onTick(done, items.size, pending.toList())
-                        result
-                    } else {
-                        // 快车道：抢许可，空出补位。acquire 在 try 外，取消时不多 release。
-                        gate.acquire()
-                        try {
+            withContext(batchAnchor) {
+                items.map { item ->
+                    async {
+                        if (useSlowLane && item == slowLane) {
+                            // 慢车道：不占 gate，独占运行
                             val result = block(item)
                             synchronized(lock) {
                                 done++
@@ -2815,12 +3318,24 @@ class WerewolfDirector(
                             }
                             onTick(done, items.size, pending.toList())
                             result
-                        } finally {
-                            gate.release()
+                        } else {
+                            // 快车道：抢许可，空出补位。acquire 在 try 外，取消时不多 release。
+                            gate.acquire()
+                            try {
+                                val result = block(item)
+                                synchronized(lock) {
+                                    done++
+                                    pending.remove(item)
+                                }
+                                onTick(done, items.size, pending.toList())
+                                result
+                            } finally {
+                                gate.release()
+                            }
                         }
                     }
-                }
-            }.awaitAll()
+                }.awaitAll()
+            }
         }
     }
 
@@ -2829,6 +3344,33 @@ class WerewolfDirector(
         val timings = pacing.timings.value
         val slowest = seats.maxByOrNull { timings[it]?.averageMs ?: 0L } ?: return null
         return slowest.takeIf { (timings[slowest]?.averageMs ?: 0L) > 0L }
+    }
+
+    private sealed interface WatchWait {
+        data class Timeout(val limitMs: Long) : WatchWait
+        data class Sleep(val ms: Long) : WatchWait
+        data object Infinite : WatchWait
+    }
+
+    /**
+     * 计算下一次看门狗休眠/判定动作：兼顾段总时限与「流式无新字静默」上限。
+     */
+    private fun resolveWatchWait(
+        segmentRemainingMs: Long,
+        segmentLimitMs: Long,
+        stallRemainingMs: Long,
+        stallLimitMs: Long,
+        pollMs: Long,
+    ): WatchWait {
+        if (segmentLimitMs > 0L && segmentRemainingMs <= 0L) return WatchWait.Timeout(segmentLimitMs)
+        if (stallLimitMs > 0L && stallRemainingMs <= 0L) return WatchWait.Timeout(stallLimitMs)
+        val waits = buildList {
+            if (segmentLimitMs > 0L) add(segmentRemainingMs)
+            if (stallLimitMs > 0L) add(stallRemainingMs)
+            if (segmentLimitMs <= 0L || stallLimitMs > 0L) add(pollMs)
+        }
+        val next = waits.minOrNull() ?: return WatchWait.Infinite
+        return WatchWait.Sleep(next.coerceAtLeast(1L))
     }
 
     private companion object {
@@ -2874,6 +3416,10 @@ class WerewolfDirector(
          */
         val EXPLODE_MARKERS = listOf(EXPLODE_MARKER, "[自爆]", "（自爆）", "(自爆)")
 
+        val WWK_EXPLODE_TAKE_TAG = Regex("""^(?:【|\[|（|\()自爆(?:带走?|带|拉)\s*(\d{1,2})\s*号?(?:】|\]|）|\))""")
+
+        val KNIGHT_DUEL_TAG = Regex("""^(?:【|\[|（|\()决斗\s*(\d{1,2})\s*号?(?:】|\]|）|\))""")
+
         /** 整局的调度步数上限，防止某处状态不推进导致死循环。 */
         const val MAX_STEPS = 500
 
@@ -2891,6 +3437,9 @@ class WerewolfDirector(
         /** 「催一下」或思考被掐后的收尾请求时限（关思考发一次性请求，通常几秒回来）。 */
         const val CONCLUDE_TIMEOUT_MS = 25_000L
 
+        /** 玩家主动点「催一下」后的收尾时限：比后台超时收尾更干脆。 */
+        const val NUDGE_CONCLUDE_TIMEOUT_MS = 10_000L
+
         /** 收尾请求带回去的已思考尾部字数：留最新推理结论，不撑爆上下文。 */
         const val CONCLUDE_REASONING_CHARS = 1_500
 
@@ -2903,4 +3452,8 @@ class WerewolfDirector(
          */
         const val SILENT_SPEECH = "……我这轮先听大家的。"
     }
+}
+
+private data class NudgeBatchAnchor(val epoch: Long) : kotlin.coroutines.AbstractCoroutineContextElement(Key) {
+    companion object Key : kotlin.coroutines.CoroutineContext.Key<NudgeBatchAnchor>
 }

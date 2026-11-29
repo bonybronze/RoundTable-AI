@@ -28,10 +28,15 @@ internal object Boards {
         Standard9Board,
         Guard10Board,
         King10Board,
+        Knight10Board,
         Guard12Board,
         King12Board,
         Fool12Board,
         Bear12Board,
+        KnightGuard12Board,
+        WhiteKingKnight12Board,
+        GargoyleGrave12Board,
+        DreamCharm12Board,
     )
 
     fun of(config: WerewolfConfig): BoardProfile? = all.firstOrNull {

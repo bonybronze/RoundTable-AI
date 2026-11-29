@@ -40,6 +40,7 @@ import com.ui.common.theme.UIFriendBarRed
 import com.ui.common.theme.UIFriendBarTitleColor
 import com.ui.common.theme.UIDialogButtons
 import com.ui.common.theme.UIIosDialog
+import com.ui.common.theme.UIIsDarkTheme
 import com.ui.common.theme.UIRadiusControl
 import com.ui.werewolf.data.UIWerewolfDirection
 import com.ui.werewolf.data.UIWerewolfLive
@@ -90,12 +91,11 @@ fun UIWerewolfTableScreen(
     /** 错误条上「换人」：直接在局中替换卡住的那个 AI 座位。传 null 不显示。 */
     onSwapRetrySeat: ((Int) -> Unit)? = null,
     /**
-     * 自爆。传 null 就不画那个按钮。
-     *
-     * 能不能点由 [UIWerewolfLive.canExplode] 决定（白天发言环节 + 活着 + 是狼），
-     * 这里再弹一次确认：它是唯一不可撤销的操作。
+     * 自爆（普通狼传 null；白狼王传被带走目标座位或 null 表示纯自爆）。
      */
-    onExplode: (() -> Unit)? = null,
+    onExplode: ((Int?) -> Unit)? = null,
+    /** 骑士在白天讨论期间发起决斗（传入目标座位号）。 */
+    onKnightDuel: ((Int) -> Unit)? = null,
     /** 长按思考气泡：本局隐藏这个座位的思考气泡。不传就不响应长按。 */
     onHideThinkingBubble: ((seat: Int) -> Unit)? = null,
     /** 催一下：向全体正在思考的 AI 广播收尾指令。传 null 不显示入口。 */
@@ -108,56 +108,79 @@ fun UIWerewolfTableScreen(
     onReplaySpeed: () -> Unit = {},
     /** 演出页里切上帝视角：时间线重摊、从头再放。 */
     onReplayGodView: (Boolean) -> Unit = {},
+    /** 外置托管的白天/夜间草稿（传非 null 时与 ViewModel / DataStore 实时同步，不传则退回组件内状态）。 */
+    dayDraft: String? = null,
+    nightDraft: String? = null,
+    onDayDraftChange: ((String) -> Unit)? = null,
+    onNightDraftChange: ((String) -> Unit)? = null,
+    /** 当前对局唯一 ID：用于隔离不同局的本地记号，同时保证同局热换人时保留记号。 */
+    gameId: String? = null,
 ) {
     val replay = live.replay
-    val night = live.night && !live.finished
+    val isGameNight = live.night && !live.finished
+    val appDark = UIIsDarkTheme
+    // 夜间模式下牌桌白昼阶段同样进入暗夜质感（暖铜暮色画布 + 深色气泡与控件），避免刺眼亮底；
+    // 只有标题「第 N 天/夜」、天体过场与草稿分桶仍严格跟随局内昼夜 [isGameNight]。
+    val night = isGameNight || appDark
     val textColor by animateColorAsState(
-        targetValue = if (night) NightText else UIFriendBarTitleColor,
-        animationSpec = tween(DAY_NIGHT_MS / 2),
+        targetValue = if (night) NightText else DayText,
+        animationSpec = tween(DAY_NIGHT_MS),
         label = "text"
     )
     val dimColor by animateColorAsState(
-        targetValue = if (night) NightDim else UIFriendBarItemSubtitleColor,
-        animationSpec = tween(DAY_NIGHT_MS / 2),
+        targetValue = if (night) NightDim else DayDim,
+        animationSpec = tween(DAY_NIGHT_MS),
         label = "dim"
     )
     val surface by animateColorAsState(
         targetValue = if (night) NightGlassSurface else DayGlassSurface,
-        animationSpec = tween(DAY_NIGHT_MS / 2),
+        animationSpec = tween(DAY_NIGHT_MS),
         label = "surface"
     )
 
-    // 背景整体按昼夜插值：白天图层乘 dayness、夜里图层乘 (1-dayness)。
-    // 用的是和文字、卡片同一段时长，天一黑是整片一起黑，不会出现
-    // 「字已经白了、天还亮着」那种半截状态。
+    // 背景整体按局内昼夜插值：与天体过场保持同一时长（DAY_NIGHT_MS），
+    // 白天入夜和夜里天亮都能匀速过渡，不会半途突然黑掉。
     val dayness by animateFloatAsState(
-        targetValue = if (night) 0f else 1f,
-        animationSpec = tween(DAY_NIGHT_MS / 2),
+        targetValue = if (isGameNight) 0f else 1f,
+        animationSpec = tween(DAY_NIGHT_MS),
         label = "dayness"
     )
 
     // 座位头像在窗口里的位置。思考气泡要挂在头像头顶，得知道它在哪。
     val seatAnchors = remember { mutableStateMapOf<Int, Offset>() }
 
-    // 游玩模式下玩家手动给座位贴的私密身份记号：按本局座位名单做 key，换局自动清空，局内昼夜切换保留
-    val seatRosterKey = remember(live.seats) { live.seats.map { it.seat to it.name } }
+    // 游玩模式下玩家手动给座位贴的私密身份记号：有 gameId 时按局锁定，局内热换人不清记号
+    val seatRosterKey = remember(gameId, live.seats.size, live.selfSeat) {
+        gameId ?: (live.seats.map { it.seat } to live.selfSeat)
+    }
     val manualMarks = remember(seatRosterKey) { mutableStateMapOf<Int, UIWerewolfPlayerMark>() }
     // 游玩模式下等待期预写的发言草稿：白天与夜间狼聊严格分桶，防止误把夜聊草稿发到白天（或反之）
-    var dayDraft by remember(seatRosterKey) { mutableStateOf("") }
-    var nightDraft by remember(seatRosterKey) { mutableStateOf("") }
+    var localDayDraft by remember(seatRosterKey) { mutableStateOf("") }
+    var localNightDraft by remember(seatRosterKey) { mutableStateOf("") }
+    val activeDayDraft = dayDraft ?: localDayDraft
+    val activeNightDraft = nightDraft ?: localNightDraft
+    val setDayDraft: (String) -> Unit = { updated ->
+        if (onDayDraftChange != null) onDayDraftChange(updated) else localDayDraft = updated
+    }
+    val setNightDraft: (String) -> Unit = { updated ->
+        if (onNightDraftChange != null) onNightDraftChange(updated) else localNightDraft = updated
+    }
     var draftExpanded by remember(seatRosterKey) { mutableStateOf(false) }
     // 点击侧边座位头像查看档案与历史发言
     var inspectingSeat by remember { mutableStateOf<Int?>(null) }
     // 顶栏「台账」一键速查弹窗
     var showLedger by remember { mutableStateOf(false) }
 
-    // 自爆确认。不可撤销，点一下不直接执行。
+    // 自爆与骑士决斗确认。不可撤销，点一下不直接执行。
     val explodeAction = onExplode?.takeIf { live.canExplode }
+    val duelAction = onKnightDuel?.takeIf { live.canKnightDuel }
     var confirmExplode by remember { mutableStateOf(false) }
+    var pickWhiteWolfTarget by remember { mutableStateOf(false) }
+    var pickKnightTarget by remember { mutableStateOf(false) }
 
     Box(modifier = Modifier.fillMaxSize()) {
         // 背景铺满整屏（含状态栏后面），内容再按安全区往里缩
-        TableBackdrop(dayness = dayness)
+        TableBackdrop(dayness = dayness, darkTheme = appDark)
 
         Column(modifier = Modifier.fillMaxSize().pageInsetsTop()) {
             TableTopBar(
@@ -171,11 +194,11 @@ fun UIWerewolfTableScreen(
                     replay != null -> "复盘演出"
                     // 结束时胜负最重要：原来它挤在底下那条状态条里，现在直接当标题
                     live.finished -> live.winnerLabel ?: "对局结束"
-                    night -> "第 ${live.day} 夜"
+                    isGameNight -> "第 ${live.day} 夜"
                     else -> "第 ${live.day} 天"
                 },
                 subtitle = when {
-                    replay != null -> "第 ${live.day} ${if (night) "夜" else "天"} · ${live.phaseLabel}"
+                    replay != null -> "第 ${live.day} ${if (isGameNight) "夜" else "天"} · ${live.phaseLabel}"
                     live.finished -> null
                     // 进度还没轮到（准备中、或是舞台还停在上一段朗读里）就只报阶段，
                     // 不编一个「0/8」出来
@@ -200,8 +223,8 @@ fun UIWerewolfTableScreen(
                 // 观战也允许调时限：等多久是所有人的事，和看不看思考无关。
                 // 但演出和已结束的局不给：改一个不会再跑的档位只会让人以为能重打
                 onOpenSettings = onOpenSettings?.takeIf { replay == null && !live.finished },
-                // 自爆：只在能爆的白天发言环节出现，演出和观战一律没有
                 onExplode = explodeAction?.let { { confirmExplode = true } },
+                onDuel = duelAction?.let { { pickKnightTarget = true } },
                 onToggleSpeak = onToggleSpeak,
                 onBack = onExit
             )
@@ -236,6 +259,12 @@ fun UIWerewolfTableScreen(
                 night = night,
                 textColor = textColor,
                 dimColor = dimColor
+            )
+            PrivateNoteBar(
+                live = live,
+                night = night,
+                textColor = textColor,
+                dimColor = dimColor,
             )
 
             // 开着思考就是作弊：这一条必须一直挂在桌上，不能只在点开那一下闪一句。
@@ -330,14 +359,15 @@ fun UIWerewolfTableScreen(
                     turn = turn,
                     day = live.day,
                     night = night,
+                    isGameNight = turn.isNight,
                     textColor = textColor,
                     dimColor = dimColor,
                     surface = surface,
                     seats = live.seats,
                     manualMarks = if (!live.spectating && !live.finished) manualMarks else emptyMap(),
-                    draftText = if (night) nightDraft else dayDraft,
+                    draftText = if (turn.isNight) activeNightDraft else activeDayDraft,
                     onDraftChange = { updated ->
-                        if (night) nightDraft = updated else dayDraft = updated
+                        if (turn.isNight) setNightDraft(updated) else setDayDraft(updated)
                     },
                     onSpeech = onSpeech,
                     onVote = onVote,
@@ -350,11 +380,12 @@ fun UIWerewolfTableScreen(
                 )
 
                 canDraft -> SpeechDraftDock(
-                    draft = dayDraft,
-                    onDraftChange = { dayDraft = it },
+                    draft = activeDayDraft,
+                    onDraftChange = setDayDraft,
                     expanded = draftExpanded,
                     onToggleExpanded = { draftExpanded = !draftExpanded },
                     night = night,
+                    isGameNight = isGameNight,
                     isWolfSelf = live.selfFactionLabel == "狼人",
                     seats = live.seats,
                     selfSeat = live.selfSeat,
@@ -450,24 +481,90 @@ fun UIWerewolfTableScreen(
         // 自爆确认画在过场之上：万一正好在天黑转场那 1.4 秒里点了，也不能被盖掉
         if (confirmExplode) {
             UIIosDialog(
-                title = "现在就自爆？",
-                // 先写收益再写代价：点这个按钮的人多半是「今天顶不住了」，
-                // 让他看清这一下到底换到了什么，别把自爆当成认输。
-                subtitle = "收益：今天立刻结束，没有人被投出去，队友保住了。\n" +
-                    "代价：你当场出局，这一局少一个狼、夜里少一票。\n" +
-                    "今晚的商议和定刀你还能开口，明天起不再说话——这一下不能撤销。",
+                title = if (live.canWhiteWolfTake) "白狼王自爆" else "现在就自爆？",
+                subtitle = if (live.canWhiteWolfTake) {
+                    "你可在自爆时选择带走一名在场玩家（竞选期爆带人将直接吞掉警徽并入夜），或仅自爆不带人。"
+                } else {
+                    "收益：今天立刻结束，没有人被投出去，队友保住了。\n" +
+                        "代价：你当场出局，这一局少一个狼、夜里少一票。\n" +
+                        "今晚的商议和定刀你还能开口，明天起不再说话——这一下不能撤销。"
+                },
                 onDismiss = { confirmExplode = false },
                 actions = {
-                    UIDialogButtons(
-                        confirmText = "自爆",
-                        confirmColor = UIFriendBarRed,
-                        onConfirm = {
-                            confirmExplode = false
-                            explodeAction?.invoke()
-                        },
-                        onCancel = { confirmExplode = false },
-                    )
+                    if (live.canWhiteWolfTake) {
+                        UIDialogButtons(
+                            confirmText = "自爆带人",
+                            confirmColor = UIFriendBarRed,
+                            onConfirm = {
+                                confirmExplode = false
+                                pickWhiteWolfTarget = true
+                            },
+                            onCancel = {
+                                confirmExplode = false
+                                explodeAction?.invoke(null)
+                            },
+                            cancelText = "仅自爆",
+                        )
+                    } else {
+                        UIDialogButtons(
+                            confirmText = "自爆",
+                            confirmColor = UIFriendBarRed,
+                            onConfirm = {
+                                confirmExplode = false
+                                explodeAction?.invoke(null)
+                            },
+                            onCancel = { confirmExplode = false },
+                        )
+                    }
                 },
+            )
+        }
+
+        if (pickWhiteWolfTarget) {
+            val pickable = live.seats
+                .filter { (it.alive || it.sheriffCandidate) && !it.isSelf }
+                .map { it.seat }
+                .toSet()
+            TargetPickDialog(
+                title = "白狼王自爆带走谁",
+                hint = "选定后你与目标一同出局，立刻进入黑夜（被带者无遗言且不能开枪）",
+                seats = live.seats,
+                pickable = pickable,
+                textColor = textColor,
+                dimColor = dimColor,
+                night = night,
+                manualMarks = manualMarks,
+                onPick = { target ->
+                    pickWhiteWolfTarget = false
+                    explodeAction?.invoke(target)
+                },
+                abstainLabel = null,
+                onAbstain = null,
+                onDismiss = { pickWhiteWolfTarget = false },
+            )
+        }
+
+        if (pickKnightTarget) {
+            val pickable = live.seats
+                .filter { it.alive && !it.isSelf }
+                .map { it.seat }
+                .toSet()
+            TargetPickDialog(
+                title = "骑士翻牌决斗",
+                hint = "命中狼人则对方出局并直接入夜；命中好人则你以死谢罪，白天继续",
+                seats = live.seats,
+                pickable = pickable,
+                textColor = textColor,
+                dimColor = dimColor,
+                night = night,
+                manualMarks = manualMarks,
+                onPick = { target ->
+                    pickKnightTarget = false
+                    duelAction?.invoke(target)
+                },
+                abstainLabel = null,
+                onAbstain = null,
+                onDismiss = { pickKnightTarget = false },
             )
         }
     }
@@ -589,7 +686,7 @@ internal fun RetryStrip(
                     text = "放弃这一步",
                     fontSize = FsMeta,
                     fontWeight = FontWeight.Medium,
-                    color = if (night) Color(0xFFFFD8D6) else UIFriendBarItemSubtitleColor,
+                    color = if (night) Color(0xFFFFD8D6) else DayDim,
                     modifier = Modifier
                         .clip(RoundedCornerShape(50))
                         .background(if (night) NightControlFill else Color(0xCCFFFFFF))

@@ -27,8 +27,10 @@ import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -53,12 +55,16 @@ import com.ui.common.theme.UIFriendBarTagTextBlue
 import com.ui.common.theme.UIFriendBarTitleColor
 import com.ui.common.theme.UIGlassStroke
 import com.ui.common.theme.UIGlassSurfaceStrong
+import com.ui.common.theme.UIGradientMid
 import com.ui.common.theme.UIIosDialog
+import com.ui.common.theme.UIIsDarkTheme
 import com.ui.common.theme.UIRadiusCard
 import com.ui.common.theme.UIRadiusControl
 import com.ui.common.theme.UIRadiusSheet
 import com.ui.common.theme.UISeparator
 import com.ui.common.theme.UIShadowSoft
+import com.ui.common.theme.UIUnderlineTabItem
+import com.ui.common.theme.UIUnderlineTabs
 import com.ui.werewolf.data.UIWerewolfPace
 import com.ui.werewolf.data.UIWerewolfRecastCandidate
 import com.ui.werewolf.data.UIWerewolfSeatPace
@@ -111,7 +117,7 @@ fun UIWerewolfPaceSheet(
                 .fillMaxWidth()
                 .heightIn(max = 640.dp)
                 .clip(sheetShape)
-                .background(Color(0xFFF5F0E7))
+                .background(UIGradientMid)
                 .border(
                     width = 1.dp,
                     color = UIGlassStroke,
@@ -139,8 +145,10 @@ fun UIWerewolfPaceSheet(
                     .padding(bottom = 10.dp)
                     .size(width = 36.dp, height = 4.dp)
                     .clip(CircleShape)
-                    .background(Color(0x2E241C14))
+                    .background(if (UIIsDarkTheme) Color(0x38F5E8D8) else Color(0x2E241C14))
             )
+
+            var tabIndex by rememberSaveable { mutableIntStateOf(0) }
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -149,7 +157,7 @@ fun UIWerewolfPaceSheet(
                 Box(modifier = Modifier.weight(1f)) {
                     AtelierDialogHeader(
                         title = "对局设置",
-                        subtitle = if (pace.running) "改完立刻生效，不用重开这一局" else "这一局已经结束，设置只作记录",
+                        subtitle = if (pace.running) "修改即时生效" else "对局已结束",
                     )
                 }
                 Spacer(Modifier.width(10.dp))
@@ -171,184 +179,155 @@ fun UIWerewolfPaceSheet(
                 }
             }
 
-            Spacer(Modifier.height(14.dp))
+            Spacer(Modifier.height(10.dp))
+            UIUnderlineTabs(
+                tabs = listOf(
+                    UIUnderlineTabItem("0", "常规"),
+                    UIUnderlineTabItem("1", "座位", count = pace.seats.size),
+                ),
+                selectedKey = tabIndex.toString(),
+                onSelect = { tabIndex = it.toIntOrNull() ?: 0 },
+                horizontalSpacing = 22.dp,
+            )
+            Spacer(Modifier.height(12.dp))
 
-            // 全局开关收进同一张白色分组卡，和下面的时限卡、座位账本形成清晰层次
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(16.dp))
-                    .background(UIGlassSurfaceStrong)
-                    .border(0.7.dp, UIGlassStroke, RoundedCornerShape(16.dp))
-                    .padding(horizontal = 14.dp, vertical = 12.dp),
-            ) {
-                // 朗读开关放在这里：顶栏不再放喇叭，设置面板是对局里唯一的朗读入口。
-                // 和开局页改的是同一个值（ViewModel 的 autoSpeak，落在 DataStore 里），不会各说各话。
-                Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "朗读发言",
-                            fontSize = 13.5.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = UIFriendBarTitleColor,
-                        )
-                        Text(
-                            text = if (speechReady) {
-                                "只念说出口的话，思考和内心活动不念；音色在各座位上配"
-                            } else {
-                                "语音引擎还没就绪，打开时会重试一次绑定"
-                            },
-                            fontSize = 11.5.sp,
-                            lineHeight = 16.sp,
-                            color = UIFriendBarItemSubtitleColor,
-                        )
-                    }
-                    Spacer(Modifier.width(10.dp))
-                    Switch(
-                        checked = speechOn,
-                        onCheckedChange = onSpeechChange,
-                        colors = SwitchDefaults.colors(
-                            checkedThumbColor = Color.White,
-                            checkedTrackColor = UIFriendBarTagTextBlue,
-                        ),
-                    )
-                }
-
-                Box(
+            if (tabIndex == 0) {
+                Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(vertical = 10.dp)
-                        .height(0.6.dp)
-                        .background(UISeparator)
-                )
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(UIGlassSurfaceStrong)
+                        .border(0.7.dp, UIGlassStroke, RoundedCornerShape(16.dp))
+                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                ) {
+                    Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "朗读发言",
+                                fontSize = 13.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = UIFriendBarTitleColor,
+                            )
+                            Text(
+                                text = if (speechReady) "仅朗读公开发言" else "语音引擎未就绪，打开将重试",
+                                fontSize = 11.5.sp,
+                                color = UIFriendBarItemSubtitleColor,
+                            )
+                        }
+                        Spacer(Modifier.width(10.dp))
+                        Switch(
+                            checked = speechOn,
+                            onCheckedChange = onSpeechChange,
+                            colors = SwitchDefaults.colors(
+                                checkedThumbColor = Color.White,
+                                checkedTrackColor = UIFriendBarTagTextBlue,
+                            ),
+                        )
+                    }
 
-                // 思考气泡的全局开关：和顶栏胶囊同一个值，想找「文字开关」的人在这里读得到。
-                // 单个座位的开关在下面的座位行里，长按气泡也能藏掉它。
-                Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Column(modifier = Modifier.weight(1f)) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 10.dp)
+                            .height(0.6.dp)
+                            .background(UISeparator)
+                    )
+
+                    Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "思考气泡",
+                                fontSize = 13.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = UIFriendBarTitleColor,
+                            )
+                            Text(
+                                text = "显示 AI 内心想法（长按气泡可隐藏）",
+                                fontSize = 11.5.sp,
+                                color = UIFriendBarItemSubtitleColor,
+                            )
+                        }
+                        Spacer(Modifier.width(10.dp))
+                        Switch(
+                            checked = bubbleOn,
+                            onCheckedChange = onBubbleChange,
+                            colors = SwitchDefaults.colors(
+                                checkedThumbColor = Color.White,
+                                checkedTrackColor = UIFriendBarOnlineGreen,
+                            ),
+                        )
+                    }
+                }
+
+                Spacer(Modifier.height(14.dp))
+
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(UIGlassSurfaceStrong)
+                        .border(0.7.dp, UIGlassStroke, RoundedCornerShape(16.dp))
+                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(
-                            text = "思考气泡",
+                            text = "思考时限",
                             fontSize = 13.5.sp,
                             fontWeight = FontWeight.SemiBold,
                             color = UIFriendBarTitleColor,
                         )
-                        Text(
-                            text = "显示 AI 的内心活动；参与局里打开等于作弊。" +
-                                "长按某个气泡可以单独藏掉它",
-                            fontSize = 11.5.sp,
-                            lineHeight = 16.sp,
-                            color = UIFriendBarItemSubtitleColor,
-                        )
+                        Spacer(Modifier.width(8.dp))
+                        if (pace.totalTimeouts > 0) {
+                            Text(
+                                text = "超时 ${pace.totalTimeouts} 次",
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = UIFriendBarRed,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(50))
+                                    .background(UIFriendBarRed.copy(alpha = 0.10f))
+                                    .padding(horizontal = 8.dp, vertical = 2.dp),
+                            )
+                        }
                     }
-                    Spacer(Modifier.width(10.dp))
-                    Switch(
-                        checked = bubbleOn,
-                        onCheckedChange = onBubbleChange,
-                        colors = SwitchDefaults.colors(
-                            checkedThumbColor = Color.White,
-                            // 和座位的「思考气泡」开关同色：绿色＝显示控制，蓝色＝朗读/深度思考。
-                            checkedTrackColor = UIFriendBarOnlineGreen,
-                        ),
-                    )
-                }
-            }
-
-            Spacer(Modifier.height(14.dp))
-
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(16.dp))
-                    .background(UIGlassSurfaceStrong)
-                    .border(0.7.dp, UIGlassStroke, RoundedCornerShape(16.dp))
-                    .padding(horizontal = 14.dp, vertical = 12.dp),
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Spacer(Modifier.height(9.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        UIWerewolfTurnLimit.entries.forEach { limit ->
+                            LimitChip(
+                                limit = limit,
+                                selected = limit == pace.limit,
+                                enabled = pace.running,
+                                modifier = Modifier.weight(1f),
+                                onClick = { onLimitChange(limit) },
+                            )
+                        }
+                    }
+                    Spacer(Modifier.height(8.dp))
                     Text(
-                        text = "思考时限",
-                        fontSize = 13.5.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = UIFriendBarTitleColor,
+                        text = pace.limit.consequence,
+                        fontSize = 11.5.sp,
+                        lineHeight = 16.sp,
+                        color = UIFriendBarItemSubtitleColor,
                     )
-                    Spacer(Modifier.width(8.dp))
-                    if (pace.totalTimeouts > 0) {
-                        Text(
-                            text = "本局已超时 ${pace.totalTimeouts} 次",
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Medium,
-                            color = UIFriendBarRed,
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(50))
-                                .background(UIFriendBarRed.copy(alpha = 0.10f))
-                                .padding(horizontal = 8.dp, vertical = 2.dp),
-                        )
-                    }
                 }
-                Spacer(Modifier.height(9.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    UIWerewolfTurnLimit.entries.forEach { limit ->
-                        LimitChip(
-                            limit = limit,
-                            selected = limit == pace.limit,
+            } else {
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    pace.seats.forEach { seat ->
+                        SeatPaceRow(
+                            seat = seat,
                             enabled = pace.running,
-                            modifier = Modifier.weight(1f),
-                            onClick = { onLimitChange(limit) },
+                            onToggle = { on -> onToggleThinking(seat.seat, on) },
+                            onSeatBubble = { on -> onSeatBubbleChange(seat.seat, on) },
+                            onSwap = if (pace.running && !seat.eliminated && !seat.isHuman && onRequestSwapSeat != null) {
+                                { onRequestSwapSeat(seat.seat) }
+                            } else {
+                                null
+                            },
                         )
                     }
-                }
-                Spacer(Modifier.height(8.dp))
-                Text(
-                    text = pace.limit.consequence,
-                    fontSize = 11.5.sp,
-                    lineHeight = 16.sp,
-                    color = UIFriendBarItemSubtitleColor,
-                )
-            }
-
-            Spacer(Modifier.height(16.dp))
-            Text(
-                text = "每个人的用时",
-                fontSize = 13.sp,
-                fontWeight = FontWeight.SemiBold,
-                color = UIFriendBarTitleColor,
-            )
-            Spacer(Modifier.height(2.dp))
-            Text(
-                text = "每个座位有两个开关：蓝色「深度思考」管 AI 想得深不深，" +
-                    "绿色「思考气泡」管你看不看得见它想的内容——这是两回事，别弄混。",
-                fontSize = 11.5.sp,
-                lineHeight = 16.sp,
-                color = UIFriendBarItemSubtitleColor,
-            )
-            Spacer(Modifier.height(2.dp))
-            Text(
-                text = "超时的那一步会按兜底继续；同一座位连续两次超时会自动关闭本局深度思考。" +
-                    "想改回来就打开蓝色开关。",
-                fontSize = 11.5.sp,
-                lineHeight = 16.sp,
-                color = UIFriendBarItemSubtitleColor,
-            )
-
-            Spacer(Modifier.height(10.dp))
-            // 座位列表不再自己滚：滚动已经上移到整个面板，这里只管把卡片排开。
-            // 12 个座位全展开也没关系，面板的 max 高度会把超出的部分交给父容器滚。
-            Column(
-                modifier = Modifier.fillMaxWidth(),
-                // 每行是独立卡片，留一点缝把它们分开
-                verticalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                pace.seats.forEach { seat ->
-                    SeatPaceRow(
-                        seat = seat,
-                        enabled = pace.running,
-                        onToggle = { on -> onToggleThinking(seat.seat, on) },
-                        onSeatBubble = { on -> onSeatBubbleChange(seat.seat, on) },
-                        onSwap = if (pace.running && !seat.eliminated && !seat.isHuman && onRequestSwapSeat != null) {
-                            { onRequestSwapSeat(seat.seat) }
-                        } else {
-                            null
-                        },
-                    )
                 }
             }
         }

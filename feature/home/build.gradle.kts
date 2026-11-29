@@ -19,6 +19,7 @@ dependencies {
     implementation(project(":feature:agent"))
     implementation(project(":feature:room"))
     implementation(project(":feature:werewolf"))
+    implementation(project(":feature:undercover"))
     implementation(project(":ui:common"))
     implementation(project(":ui:agent"))
     implementation(project(":ui:room"))

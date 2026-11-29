@@ -10,7 +10,11 @@ sealed class DomainException(
 ) : Exception(message, cause) {
     object UnauthorizedException : DomainException("API Key 无效或已过期，请检查配置")
     object NotFoundException : DomainException("接口或模型不存在（404），请检查模型 ID 或开通状态")
-    class ServerException(val code: Int) : DomainException("请求失败（$code）")
+    class ServerException(val code: Int, detail: String? = null) :
+        DomainException(
+            message = "请求失败（$code）",
+            cause = detail?.takeIf { it.isNotBlank() }?.let { RuntimeException(it) },
+        )
 
     /**
      * 传输层失败。

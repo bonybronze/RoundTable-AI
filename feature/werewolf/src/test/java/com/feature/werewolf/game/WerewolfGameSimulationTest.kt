@@ -1,5 +1,6 @@
 package com.feature.werewolf.game
 
+import com.feature.werewolf.game.WerewolfRole.GARGOYLE
 import com.feature.werewolf.game.WerewolfRole.SEER
 import com.feature.werewolf.game.WerewolfRole.WITCH
 import org.junit.Assert.assertEquals
@@ -135,6 +136,15 @@ class WerewolfGameSimulationTest {
             game.guardProtect(if (rng.nextInt(3) == 0) null else game.guardTargets.random(rng))
         }
 
+        Phase.NIGHT_DREAM -> game.dreamWeaverDream(game.dreamTargets.random(rng))
+
+        Phase.NIGHT_GARGOYLE -> {
+            val g = game.alivePlayers.first { it.role == GARGOYLE }
+            game.gargoyleInspect(game.aliveSeats.filter { it != g.seat }.random(rng))
+        }
+
+        Phase.NIGHT_CHARM -> game.beautyCharm(game.charmTargets.random(rng))
+
         // 商议阶段不改局面，只管往下走；真正的分歧留给下刀那一步
         Phase.NIGHT_WOLF_CHAT -> game.beginWolfVote()
 
@@ -216,7 +226,7 @@ class WerewolfGameSimulationTest {
 
         Phase.FINISHED -> game
         // R3 才会从 NIGHT_PENDING 入夜；R1 阶段模拟不到，占位保证穷举
-        Phase.NIGHT_PENDING -> error("三路并发尚未接入模拟测试")
+        Phase.NIGHT_PENDING, Phase.NIGHT_POST_WOLF -> error("多路并发尚未接入模拟测试")
         Phase.DAWN_SETTLE -> game.settlePendingNight()
     }
 

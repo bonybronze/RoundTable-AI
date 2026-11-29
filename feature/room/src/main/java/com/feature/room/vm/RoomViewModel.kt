@@ -191,13 +191,17 @@ class RoomViewModel(application: Application) : BaseViewModel(application) {
     fun openRoom(roomId: String) {
         // 离开原来的房间就不要再让那个房间继续自动接话
         autoChatJobs.keys.filter { it != roomId }.forEach { cancelAutoChat(it) }
+        val activePending = roomJobs.entries
+            .filter { (k, job) -> k.startsWith("$roomId:") && job.isActive }
+            .map { it.key.substringAfter(':') }
+            .toSet()
         // 已经有好友数据时直接切，避免「activeRoomId 先变、成员后到」的中间帧
         _uiState.update {
             it.copy(
                 activeRoomId = roomId,
                 roomInput = "",
                 roomMentionIds = emptySet(),
-                roomPending = emptySet(),
+                roomPending = activePending,
                 roomErrors = emptyMap()
             )
         }
@@ -216,14 +220,13 @@ class RoomViewModel(application: Application) : BaseViewModel(application) {
             .map { it.toRoomMessage() }
         val total = runCatching { roomRepository.countMessages(roomId) }.getOrDefault(page.size)
         _uiState.update { state ->
-            val merged = (state.roomMessages + page)
-                .associateBy { it.id }
-                .values
+            // 以数据库最新页为准替换当前房间消息，避免被删除好友的残余消息在内存里复活
+            val merged = (state.roomMessages.filterNot { it.roomId == roomId } + page)
                 .sortedWith(compareBy({ it.createdAt }, { it.seq }))
             state.copy(
                 roomMessages = merged,
                 roomMessagesLoaded = state.roomMessagesLoaded + roomId,
-                roomHasMore = if (total > merged.count { it.roomId == roomId }) {
+                roomHasMore = if (total > page.size) {
                     state.roomHasMore + roomId
                 } else {
                     state.roomHasMore - roomId
@@ -270,7 +273,18 @@ class RoomViewModel(application: Application) : BaseViewModel(application) {
     // ---------------- 发送与生成 ----------------
 
     fun updateRoomInput(text: String) {
-        _uiState.update { it.copy(roomInput = text) }
+        _uiState.update { state ->
+            val room = state.activeRoom
+            val keptMentions = if (text.isBlank() || room == null || state.roomMentionIds.isEmpty()) {
+                emptySet()
+            } else {
+                state.roomMentionIds.filter { id ->
+                    val name = state.friends.firstOrNull { it.id == id }?.name
+                    name != null && text.contains("@$name")
+                }.toSet()
+            }
+            state.copy(roomInput = text, roomMentionIds = keptMentions)
+        }
     }
 
     fun sendRoomMessage() = viewModelScope.launch {
@@ -829,6 +843,8 @@ class RoomViewModel(application: Application) : BaseViewModel(application) {
     ): Job = launchRoomRequest(roomId, friendId) {
         if (waitFor != null) {
             waitFor.join()
+            // 用户手动停止了前一位发言（cancel），后续排队成员不应再顶上来
+            if (waitFor.isCancelled) return@launchRoomRequest
             // 串行发言时后一位也要「先读一下前一位说的」，否则上一条刚上屏下一条就顶上来，像机器人刷屏
             if (gapBefore) {
                 delay(
@@ -939,7 +955,7 @@ class RoomViewModel(application: Application) : BaseViewModel(application) {
             )
 
             fun clearStreaming() {
-                if (!isRoomActive(roomId)) return
+                // 不论是否还在当前房间都必须移除流式占位，避免切出再回来时看到永久「▌」幽灵气泡
                 _uiState.update { state ->
                     state.copy(roomStreaming = state.roomStreaming.filterNot { it.id == streamingId })
                 }

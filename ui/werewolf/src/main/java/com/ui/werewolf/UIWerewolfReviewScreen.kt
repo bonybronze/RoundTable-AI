@@ -28,6 +28,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -57,6 +58,8 @@ import com.ui.common.theme.UIIsDarkTheme
 import com.ui.common.theme.UIRadiusCard
 import com.ui.common.theme.UIRadiusControl
 import com.ui.common.theme.UISeparator
+import com.ui.common.theme.UIUnderlineTabItem
+import com.ui.common.theme.UIUnderlineTabs
 import com.ui.common.theme.uiCard
 import com.ui.common.theme.uiHairlineBottom
 import com.ui.werewolf.data.UIWerewolfBallotLine
@@ -131,22 +134,23 @@ fun UIWerewolfReviewScreen(
      */
     onExportGame: (() -> Unit)? = null,
 ) {
-    // 「导出」点开之后的选择框。只有一种导出方式时不弹，直接执行——
-    // 一个只有一项的菜单比按钮本身更麻烦。
     var exportChoice by rememberSaveable { mutableStateOf(false) }
-    // 「上帝视角」默认关闭：狼人夜聊、查验这些当时只有个别人看得到的内容，
-    // 需要玩家主动打开。默认摊开的话，「原来那一夜他们商量的是这个」就没得发现了。
+    var reviewTab by rememberSaveable { mutableIntStateOf(0) }
     var godView by rememberSaveable { mutableStateOf(false) }
-    // 对话区按座位筛选（null = 全部；非空 = 只看该座位的发言与行动）
     var filterSeat by rememberSaveable { mutableStateOf<Int?>(null) }
     val allSeats = review.groups.flatMap { it.members }.sortedBy { it.seat }
-    // 这一天在当前视角+筛选下有没有可读的内容。
     val dialogueDays = review.dialogues.mapNotNull { day ->
         val base = if (godView) day.lines else day.open
         val filtered = if (filterSeat == null) base else base.filter { it.seat == filterSeat }
         if (filtered.isEmpty()) null else day to filtered
     }
     val hasSecret = review.dialogues.any { it.hasSecret }
+    val timelineRoundNumbers = (
+        review.nights.map { it.day } +
+            review.nightDetails.map { it.day } +
+            review.checks.map { it.day } +
+            review.days.map { it.day }
+        ).distinct().sorted()
 
     UIGradientBackground(modifier = Modifier.pageInsetsTop()) {
         Column(modifier = Modifier.fillMaxSize()) {
@@ -161,122 +165,155 @@ fun UIWerewolfReviewScreen(
                 onPlay = onPlay?.let { play -> { play(godView) } }
             )
 
+            UIUnderlineTabs(
+                tabs = listOf(
+                    UIUnderlineTabItem("0", "战报底牌"),
+                    UIUnderlineTabItem("1", "行动票型"),
+                    UIUnderlineTabItem("2", "逐日对话"),
+                ),
+                selectedKey = reviewTab.toString(),
+                onSelect = { reviewTab = it.toIntOrNull() ?: 0 },
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
+                horizontalSpacing = 22.dp,
+            )
+
             LazyColumn(
                 modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 2.dp, bottom = 6.dp),
+                contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 6.dp, bottom = 6.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                item { WinnerBanner(review) }
+                when (reviewTab) {
+                    0 -> {
+                        item { WinnerBanner(review) }
 
-                // token 汇总：有人关心「这局烧了多少」，但不想为它占一整屏，
-                // 默认折起来只露总量，展开才按人排开。
-                if (review.tokenBySeat.isNotEmpty()) {
-                    item {
-                        TokenSummaryCard(rows = review.tokenBySeat, total = review.tokenTotal)
-                    }
-                }
+                        if (review.tokenBySeat.isNotEmpty()) {
+                            item {
+                                TokenSummaryCard(rows = review.tokenBySeat, total = review.tokenTotal)
+                            }
+                        }
 
-                review.selfLine?.let { line ->
-                    item { SelfStrip(line = line) }
-                }
+                        review.selfLine?.let { line ->
+                            item { SelfStrip(line = line) }
+                        }
 
-                // 这一局按什么设定打的。改过设置之后旧局在设置页里就查不到了，
-                // 而「AI 今天怎么这么打」的第一嫌疑对象就是它。
-                review.customPrompt?.let { prompt ->
-                    item { PromptCard(prompt) }
-                }
+                        review.customPrompt?.let { prompt ->
+                            item { PromptCard(prompt) }
+                        }
 
-                // 第 1 夜抽到的狼队开局风向卡（终局复盘全部公开）
-                review.wolfStyleCard?.let { card ->
-                    item { WolfStyleReviewCard(card) }
-                }
+                        review.wolfStyleCard?.let { card ->
+                            item { WolfStyleReviewCard(card) }
+                        }
 
-                item { SectionTitle(title = "底牌", hint = "全部公开") }
-                review.groups.forEach { group ->
-                    item(key = "group-${group.title}") { RoleGroupCard(group) }
-                }
+                        item { SectionTitle(title = "底牌", hint = "") }
+                        review.groups.forEach { group ->
+                            item(key = "group-${group.title}") { RoleGroupCard(group) }
+                        }
 
-                if (review.days.isNotEmpty()) {
-                    item { SectionTitle(title = "逐日票型", hint = "谁把谁送走的") }
-                    review.days.forEach { day ->
-                        item(key = "day-${day.day}") { DayCard(day) }
-                    }
-                }
+                        if (review.incomplete) {
+                            item { IncompleteNote() }
+                        }
 
-                if (review.nights.isNotEmpty()) {
-                    item { SectionTitle(title = "夜间行动", hint = "当时只有上帝知道") }
-                    item { NightCard(review.nights) }
-                }
-
-                if (review.nightDetails.isNotEmpty()) {
-                    item { SectionTitle(title = "夜间明细", hint = "谁做了什么、为什么") }
-                    review.nightDetails.forEach { detail ->
-                        item(key = "night-detail-${detail.day}") { NightDetailCard(detail) }
-                    }
-                }
-
-                if (review.checks.isNotEmpty()) {
-                    item { SectionTitle(title = "预言家查验", hint = "当时只有他自己知道") }
-                    item { CheckCard(review.checks) }
-                }
-
-                if (review.dialogues.isNotEmpty()) {
-                    item {
-                        DialogueHeader(
-                            godView = godView,
-                            hasSecret = hasSecret,
-                            onToggleGodView = { godView = it },
-                        )
-                    }
-                    if (allSeats.isNotEmpty()) {
-                        item {
-                            SeatFilterRow(
-                                seats = allSeats,
-                                selectedSeat = filterSeat,
-                                onSelect = { filterSeat = it },
-                            )
+                        if (onRestart != null) {
+                            item {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(top = 6.dp)
+                                        .clip(RoundedCornerShape(UIRadiusControl))
+                                        .background(UIActionBrush)
+                                        .clickable { onRestart() }
+                                        .padding(vertical = 13.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        text = "再来一局",
+                                        fontSize = 14.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = Color.White
+                                    )
+                                }
+                            }
                         }
                     }
-                    dialogueDays.forEach { (day, filteredLines) ->
-                        item(key = "dialogue-${day.day}-${filterSeat ?: 0}") {
-                            DialogueDayCard(
-                                day = day,
-                                lines = filteredLines,
-                                showSecret = godView,
-                                defaultExpanded = filterSeat != null,
-                            )
+
+                    1 -> {
+                        if (timelineRoundNumbers.isEmpty()) {
+                            item {
+                                Text(
+                                    text = "暂无行动与投票记录",
+                                    fontSize = 13.sp,
+                                    color = ReviewDim,
+                                    modifier = Modifier.padding(vertical = 20.dp, horizontal = 4.dp)
+                                )
+                            }
+                        } else {
+                            timelineRoundNumbers.forEach { round ->
+                                val night = review.nights.firstOrNull { it.day == round }
+                                val detail = review.nightDetails.firstOrNull { it.day == round }
+                                val check = review.checks.firstOrNull { it.day == round }
+                                val day = review.days.firstOrNull { it.day == round }
+
+                                if (night != null || detail != null || check != null) {
+                                    item(key = "timeline-night-$round") {
+                                        TimelineNightCard(
+                                            round = round,
+                                            night = night,
+                                            detail = detail,
+                                            check = check,
+                                        )
+                                    }
+                                }
+                                if (day != null) {
+                                    item(key = "timeline-day-$round") {
+                                        DayCard(day)
+                                    }
+                                }
+                            }
                         }
                     }
-                }
 
-                if (review.incomplete) {
-                    item { IncompleteNote() }
-                }
-
-                if (onRestart != null) {
-                    item {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(top = 6.dp)
-                                .clip(RoundedCornerShape(UIRadiusControl))
-                                .background(UIActionBrush)
-                                .clickable { onRestart() }
-                                .padding(vertical = 13.dp),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(
-                                text = "再来一局",
-                                fontSize = 14.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = Color.White
-                            )
+                    else -> {
+                        if (review.dialogues.isEmpty()) {
+                            item {
+                                Text(
+                                    text = "暂无对话记录",
+                                    fontSize = 13.sp,
+                                    color = ReviewDim,
+                                    modifier = Modifier.padding(vertical = 20.dp, horizontal = 4.dp)
+                                )
+                            }
+                        } else {
+                            item {
+                                DialogueHeader(
+                                    godView = godView,
+                                    hasSecret = hasSecret,
+                                    onToggleGodView = { godView = it },
+                                )
+                            }
+                            if (allSeats.isNotEmpty()) {
+                                item {
+                                    SeatFilterRow(
+                                        seats = allSeats,
+                                        selectedSeat = filterSeat,
+                                        onSelect = { filterSeat = it },
+                                    )
+                                }
+                            }
+                            dialogueDays.forEach { (day, filteredLines) ->
+                                item(key = "dialogue-${day.day}-${filterSeat ?: 0}") {
+                                    DialogueDayCard(
+                                        day = day,
+                                        lines = filteredLines,
+                                        showSecret = godView,
+                                        defaultExpanded = filterSeat != null,
+                                    )
+                                }
+                            }
                         }
                     }
                 }
 
                 item {
-                    // 底部留白 + 系统栏，最后一屏不会贴着边缘
                     Spacer(modifier = Modifier.height(4.dp).pageInsetsBottom())
                 }
             }
@@ -614,7 +651,7 @@ private fun SectionTitle(title: String, hint: String? = null) {
             fontWeight = FontWeight.SemiBold,
             color = ReviewTitle
         )
-        if (hint != null) {
+        if (!hint.isNullOrBlank()) {
             Text(
                 text = "  $hint",
                 modifier = Modifier.weight(1f),
@@ -831,6 +868,156 @@ private fun BallotChip(ballot: UIWerewolfBallotLine) {
  * 下面折起来的「夜里他们说了什么」是原话，默认收起——
  * 一局十几夜，每夜好几句，全摊开复盘页就翻不动了。
  */
+/**
+ * 合并展示单夜的时间线卡片（夜间结论 + 守救同归 + 预言家查验 + 各位置行动明细与夜谈原话）。
+ */
+@Composable
+private fun TimelineNightCard(
+    round: Int,
+    night: UIWerewolfNightReport?,
+    detail: UIWerewolfNightDetail?,
+    check: UIWerewolfCheckReport?,
+) {
+    var expanded by rememberSaveable("night-$round") { mutableStateOf(false) }
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .uiCard(shape = RoundedCornerShape(UIRadiusCard), elevation = 6.dp)
+            .padding(horizontal = 14.dp, vertical = 10.dp)
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                text = "第 $round 夜",
+                fontSize = 12.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = ReviewTitle
+            )
+            if (night != null && night.deathLine.isNotBlank()) {
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    text = night.deathLine,
+                    fontSize = 11.sp,
+                    color = ReviewDim,
+                    modifier = Modifier.weight(1f)
+                )
+            } else {
+                Spacer(Modifier.weight(1f))
+            }
+            if (check != null) {
+                Text(
+                    text = "验 ${check.target}号 · ${if (check.isWolf) "狼人" else "好人"}",
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(50))
+                        .background(if (check.isWolf) Color(0x14B7312B) else Color(0x142B5FD9))
+                        .padding(horizontal = 8.dp, vertical = 3.dp),
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = if (check.isWolf) WolfRed else GodBlue
+                )
+            }
+        }
+
+        if (night?.mutualProtection == true) {
+            Text(
+                text = "守救同归",
+                modifier = Modifier.padding(top = 4.dp),
+                fontSize = 10.5.sp,
+                color = WolfRed
+            )
+        }
+
+        val detailRows = detail?.let {
+            listOfNotNull(
+                it.wolfPlan?.let { p -> "狼队" to p },
+                it.guardPlan?.let { p -> "守卫" to p },
+                it.seerPlan?.let { p -> "预言家" to p },
+                it.witchPlan?.let { p -> "女巫" to p },
+            )
+        }.orEmpty()
+
+        if (detailRows.isNotEmpty()) {
+            detailRows.forEach { (who, what) ->
+                Row(
+                    modifier = Modifier.padding(top = 4.dp),
+                    verticalAlignment = Alignment.Top
+                ) {
+                    Text(
+                        text = who,
+                        modifier = Modifier.width(44.dp),
+                        fontSize = 10.sp,
+                        color = ReviewDim
+                    )
+                    Text(
+                        text = what,
+                        fontSize = 12.sp,
+                        lineHeight = 17.sp,
+                        color = ReviewBody
+                    )
+                }
+            }
+        } else if (night != null) {
+            val summaryText = listOfNotNull(night.wolfLine, night.guardLine, night.witchLine)
+                .joinToString(" · ")
+            if (summaryText.isNotBlank()) {
+                Text(
+                    text = summaryText,
+                    modifier = Modifier.padding(top = 4.dp),
+                    fontSize = 12.sp,
+                    lineHeight = 17.sp,
+                    color = ReviewBody
+                )
+            }
+        }
+
+        val lines = detail?.lines.orEmpty()
+        if (lines.isNotEmpty()) {
+            Spacer(Modifier.height(6.dp))
+            Text(
+                text = if (expanded) "收起夜谈" else "夜间对话（${lines.size} 条）",
+                modifier = Modifier.clickable { expanded = !expanded },
+                fontSize = 10.5.sp,
+                color = GodBlue
+            )
+            if (expanded) {
+                lines.forEach { line ->
+                    val style = bubbleStyle(line.kind, night = UIIsDarkTheme)
+                    UIWerewolfBubble(
+                        style = style,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 5.dp),
+                        corner = 8.dp,
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                text = buildString {
+                                    append(line.speaker)
+                                    line.roleLabel?.let { append("（").append(it).append("）") }
+                                },
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = style.accent,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Spacer(Modifier.width(5.dp))
+                            BubbleTag(text = line.label, accent = style.accent)
+                        }
+                        Text(
+                            text = line.text,
+                            modifier = Modifier.padding(top = 2.dp),
+                            fontSize = 11.sp,
+                            lineHeight = 16.sp,
+                            color = ReviewBody
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
 @Composable
 private fun NightDetailCard(detail: UIWerewolfNightDetail) {
     var expanded by rememberSaveable(detail.day) { mutableStateOf(false) }

@@ -10,6 +10,8 @@ import com.core.repository.settings.CustomGroupCodec
 import com.core.repository.settings.CustomNameDefaults
 import com.core.repository.settings.RelayStationDetector
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
@@ -173,6 +175,7 @@ class CustomProviderSettings(context: Context) {
 
     private val store = context.applicationContext.appPreferences
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
+    private val mutex = Mutex()
 
     @Volatile
     private var configs: List<CustomApiConfig> = emptyList()
@@ -196,8 +199,10 @@ class CustomProviderSettings(context: Context) {
     }
 
     /** 读盘、迁移老配置、注入目录，返回供 [AICredentials] 合并的凭证。 */
-    suspend fun load(): List<AICredential> {
-        val prefs = runCatching { store.data.first() }.getOrNull()
+    suspend fun load(): List<AICredential> = mutex.withLock {
+        val prefs = runCatching { store.data.first() }
+            .onFailure { if (it is kotlinx.coroutines.CancellationException) throw it }
+            .getOrNull()
         val raw = prefs?.get(KEY)?.orEmpty().orEmpty()
         val stored = if (raw.isBlank()) {
             emptyList()
@@ -208,7 +213,7 @@ class CustomProviderSettings(context: Context) {
         configs = stored.map { it.toConfig() }
         migrateLegacy(prefs)
         installToCatalog()
-        return configs.map { it.toCredential() }
+        configs.map { it.toCredential() }
     }
 
     /** 旧版本只有一条 id="custom" 的配置，透明升级成列表里的第一项。 */
@@ -242,7 +247,7 @@ class CustomProviderSettings(context: Context) {
         }
     }
 
-    suspend fun add(name: String = CustomNameDefaults.DEFAULT_NAME): CustomApiConfig? {
+    suspend fun add(name: String = CustomNameDefaults.DEFAULT_NAME): CustomApiConfig? = mutex.withLock {
         val base = name.trim().ifBlank { CustomNameDefaults.DEFAULT_NAME }
         val occupied = configs.map { it.name }.toSet()
         val unique = RelayStationDetector.uniqueName(
@@ -254,12 +259,12 @@ class CustomProviderSettings(context: Context) {
             id = "${AIProviderCatalog.LEGACY_CUSTOM_ID}_${UUID.randomUUID().toString().take(8)}",
             name = unique,
         )
-        return if (persist(configs + config)) config else null
+        if (persist(configs + config)) config else null
     }
 
     /** 在指定自定义接口下新增一个空白分组（共享同一 Base URL，使用独立 API Key）。 */
-    suspend fun addGroup(providerId: String, preferredName: String? = null): CustomApiGroup? {
-        val current = byId(providerId) ?: return null
+    suspend fun addGroup(providerId: String, preferredName: String? = null): CustomApiGroup? = mutex.withLock {
+        val current = byId(providerId) ?: return@withLock null
         val existing = current.effectiveGroups()
         val groupName = uniqueGroupName(preferredName, existing)
         val created = CustomApiGroup(
@@ -268,41 +273,41 @@ class CustomProviderSettings(context: Context) {
         )
         val updated = normalizeConfig(current.copy(groups = existing + created))
         val next = configs.map { if (it.id == providerId) updated else it }
-        if (!persist(next)) return null
+        if (!persist(next)) return@withLock null
         AICredentials.put(updated.toCredential())
-        return created
+        created
     }
 
     /** 修改某个分组的展示名；分组 ID 不变，已创建的好友完全不受影响。 */
-    suspend fun renameGroup(providerId: String, groupId: String, newName: String): Boolean {
-        val current = byId(providerId) ?: return false
+    suspend fun renameGroup(providerId: String, groupId: String, newName: String): Boolean = mutex.withLock {
+        val current = byId(providerId) ?: return@withLock false
         val trimmed = newName.trim().take(20)
-        if (trimmed.isEmpty()) return false
+        if (trimmed.isEmpty()) return@withLock false
         val existing = current.effectiveGroups()
-        if (existing.none { it.id == groupId }) return false
-        if (existing.any { it.id != groupId && it.name.equals(trimmed, ignoreCase = true) }) return false
+        if (existing.none { it.id == groupId }) return@withLock false
+        if (existing.any { it.id != groupId && it.name.equals(trimmed, ignoreCase = true) }) return@withLock false
 
         val updatedGroups = existing.map { g -> if (g.id == groupId) g.copy(name = trimmed) else g }
         val updated = normalizeConfig(current.copy(groups = updatedGroups))
         val next = configs.map { if (it.id == providerId) updated else it }
-        if (!persist(next)) return false
+        if (!persist(next)) return@withLock false
         AICredentials.put(updated.toCredential())
-        return true
+        true
     }
 
     /** 删除一个分组（至少保留 1 个分组）。 */
-    suspend fun removeGroup(providerId: String, groupId: String): Boolean {
-        val current = byId(providerId) ?: return false
+    suspend fun removeGroup(providerId: String, groupId: String): Boolean = mutex.withLock {
+        val current = byId(providerId) ?: return@withLock false
         val existing = current.effectiveGroups()
-        if (existing.size <= 1) return false
+        if (existing.size <= 1) return@withLock false
         val remaining = existing.filterNot { it.id == groupId }
-        if (remaining.size == existing.size) return false
+        if (remaining.size == existing.size) return@withLock false
 
         val updated = normalizeConfig(current.copy(groups = remaining))
         val next = configs.map { if (it.id == providerId) updated else it }
-        if (!persist(next)) return false
+        if (!persist(next)) return@withLock false
         AICredentials.put(updated.toCredential())
-        return true
+        true
     }
 
     /** 保存某自定义接口中指定分组的 Key、模型列表以及共享 Base URL。 */
@@ -313,8 +318,8 @@ class CustomProviderSettings(context: Context) {
         apiKey: String,
         models: List<String>,
         groupName: String? = null,
-    ): Boolean {
-        val current = byId(providerId) ?: return false
+    ): Boolean = mutex.withLock {
+        val current = byId(providerId) ?: return@withLock false
         val existing = current.effectiveGroups()
         val rawModels = models.map(CustomGroupCodec::rawModelId).distinct()
         val updatedGroups = if (existing.any { it.id == groupId }) {
@@ -341,9 +346,9 @@ class CustomProviderSettings(context: Context) {
             )
         )
         val next = configs.map { if (it.id == providerId) updated else it }
-        if (!persist(next)) return false
+        if (!persist(next)) return@withLock false
         AICredentials.put(updated.toCredential())
-        return true
+        true
     }
 
     /**
@@ -358,10 +363,10 @@ class CustomProviderSettings(context: Context) {
         models: List<String>,
         preferredGroupName: String? = null,
         recordSourceAlias: Boolean = false,
-    ): CustomMergeResult? {
-        if (sourceId == targetId) return null
-        val source = byId(sourceId) ?: return null
-        val target = byId(targetId) ?: return null
+    ): CustomMergeResult? = mutex.withLock {
+        if (sourceId == targetId) return@withLock null
+        val source = byId(sourceId) ?: return@withLock null
+        val target = byId(targetId) ?: return@withLock null
         val rawModels = models.map(CustomGroupCodec::rawModelId).distinct()
         val existing = target.effectiveGroups()
 
@@ -416,39 +421,48 @@ class CustomProviderSettings(context: Context) {
      * 首次连接测试自动命名时可传 `recordAlias = false`，避免未用过的默认占位名污染别名表。
      * @return 旧名字；失败（撞名 / 写盘失败）返回 null。
      */
-    suspend fun rename(id: String, newName: String, recordAlias: Boolean = true): String? {
-        val current = byId(id) ?: return null
-        val name = newName.trim().ifBlank { return null }
-        if (name == current.name) return current.name
+    suspend fun rename(id: String, newName: String, recordAlias: Boolean = true): String? = mutex.withLock {
+        val current = byId(id) ?: return@withLock null
+        val name = newName.trim().ifBlank { return@withLock null }
+        if (name == current.name) return@withLock current.name
+        if (AIProviderCatalog.builtin.any { it.name.equals(name, ignoreCase = true) }) return@withLock null
+        if (configs.any {
+                it.id != id &&
+                    (it.name.equals(name, ignoreCase = true) ||
+                        it.aliases.any { alias -> alias.equals(name, ignoreCase = true) })
+            }
+        ) {
+            return@withLock null
+        }
 
         val next = configs.map { config ->
             if (config.id == id) {
-                val updatedAliases = if (recordAlias) {
+                val baseAliases = if (recordAlias) {
                     (config.aliases + config.name).distinct()
                 } else {
                     config.aliases
                 }
+                val updatedAliases = baseAliases.filterNot { it.equals(name, ignoreCase = true) }
                 config.copy(name = name, aliases = updatedAliases)
             } else {
                 config
             }
         }
-        // 两条自定义接口同名会让「按品牌名找厂商」产生歧义。
-        if (next.map { it.name }.distinct().size != next.size) return null
-        return if (persist(next)) current.name else null
+        if (next.map { it.name.lowercase() }.distinct().size != next.size) return@withLock null
+        if (persist(next)) current.name else null
     }
 
-    suspend fun remove(id: String): Boolean {
+    suspend fun remove(id: String): Boolean = mutex.withLock {
         val next = configs.filterNot { it.id == id }
-        if (next.size == configs.size) return false
-        if (!persist(next)) return false
+        if (next.size == configs.size) return@withLock false
+        if (!persist(next)) return@withLock false
         AICredentials.remove(id)
-        return true
+        true
     }
 
     /** 保存单分组 / 默认分组的 Key 与地址。UI 上的「测试并保存」走这里或 [saveGroupCredential]。 */
-    suspend fun saveCredential(credential: AICredential): Boolean {
-        val current = byId(credential.providerId) ?: return false
+    suspend fun saveCredential(credential: AICredential): Boolean = mutex.withLock {
+        val current = byId(credential.providerId) ?: return@withLock false
         val existing = current.effectiveGroups()
         val firstId = existing.first().id
         val updatedGroups = existing.map { g ->
@@ -462,18 +476,18 @@ class CustomProviderSettings(context: Context) {
             )
         )
         val next = configs.map { if (it.id == credential.providerId) updated else it }
-        if (!persist(next)) return false
+        if (!persist(next)) return@withLock false
         AICredentials.put(updated.toCredential())
-        return true
+        true
     }
 
-    /** 清空某个分组的 Key；如果是唯一分组则同时清空顶层 Key/Base URL（与旧版兼容）。 */
-    suspend fun clearGroupKey(providerId: String, groupId: String) {
-        val current = byId(providerId) ?: return
+    /** 清空某个分组的 Key；如果是唯一分组则清空 Key 但保留 Base URL。 */
+    suspend fun clearGroupKey(providerId: String, groupId: String) = mutex.withLock {
+        val current = byId(providerId) ?: return@withLock
         val existing = current.effectiveGroups()
         if (existing.size <= 1) {
-            clearCredential(providerId)
-            return
+            clearCredentialLocked(providerId)
+            return@withLock
         }
         val updatedGroups = existing.map { g ->
             if (g.id == groupId) g.copy(apiKey = "", models = emptyList()) else g
@@ -483,25 +497,32 @@ class CustomProviderSettings(context: Context) {
         if (persist(next)) AICredentials.put(updated.toCredential())
     }
 
-    /** 只清 Key，保留这条接口和它的条目。 */
-    suspend fun clearCredential(id: String) {
+    /** 只清 Key，保留这条接口、地址和它的条目。 */
+    suspend fun clearCredential(id: String) = mutex.withLock {
+        clearCredentialLocked(id)
+    }
+
+    private suspend fun clearCredentialLocked(id: String) {
         val next = configs.map { config ->
             if (config.id == id) {
-                config.copy(
-                    apiKey = "",
-                    baseUrl = "",
-                    models = emptyList(),
-                    groups = emptyList(),
-                )
+                val clearedGroups = config.effectiveGroups().map { it.copy(apiKey = "", models = emptyList()) }
+                normalizeConfig(config.copy(apiKey = "", models = emptyList(), groups = clearedGroups))
             } else {
                 config
             }
         }
-        if (persist(next)) AICredentials.remove(id)
+        if (persist(next)) {
+            val updated = next.firstOrNull { it.id == id }
+            if (updated == null || updated.baseUrl.isBlank()) {
+                AICredentials.remove(id)
+            } else {
+                AICredentials.put(updated.toCredential())
+            }
+        }
     }
 
-    suspend fun saveModels(id: String, models: List<String>) {
-        val current = byId(id) ?: return
+    suspend fun saveModels(id: String, models: List<String>) = mutex.withLock {
+        val current = byId(id) ?: return@withLock
         val existing = current.effectiveGroups()
         val firstId = existing.first().id
         val raw = models.map(CustomGroupCodec::rawModelId).distinct()
@@ -512,7 +533,7 @@ class CustomProviderSettings(context: Context) {
         }
     }
 
-    suspend fun saveSelectedModel(id: String, model: String) {
+    suspend fun saveSelectedModel(id: String, model: String) = mutex.withLock {
         persist(configs.map { config ->
             if (config.id == id) config.copy(selectedModel = model) else config
         })

@@ -69,7 +69,9 @@ class TTSProviderSettings(context: Context) {
     private val store = context.applicationContext.appPreferences
 
     suspend fun load(): List<TTSCredential> {
-        val prefs = runCatching { store.data.first() }.getOrNull() ?: return emptyList()
+        val prefs = runCatching { store.data.first() }
+            .onFailure { if (it is kotlinx.coroutines.CancellationException) throw it }
+            .getOrNull() ?: return emptyList()
         val credentials = TTSProviderCatalog.all.mapNotNull { provider ->
             val key = decrypt(prefs[keyName(provider.id)].orEmpty())
             val secret = decrypt(prefs[secretName(provider.id)].orEmpty())
@@ -96,8 +98,7 @@ class TTSProviderSettings(context: Context) {
         val encryptedSecret = runCatching { SecretCipher.encrypt(credential.apiSecret) }.getOrNull()
         if (credential.apiKey.isNotBlank() && encryptedKey == null) return false
         if (credential.apiSecret.isNotBlank() && encryptedSecret == null) return false
-        TTSCredentials.put(credential)
-        return runCatching {
+        val saved = runCatching {
             store.edit { prefs ->
                 writeEncrypted(prefs, keyName(credential.providerId), encryptedKey)
                 writeEncrypted(prefs, secretName(credential.providerId), encryptedSecret)
@@ -109,19 +110,26 @@ class TTSProviderSettings(context: Context) {
                 prefs[baseUrlName(credential.providerId)] = credential.baseUrl
             }
             true
+        }.onFailure {
+            if (it is kotlinx.coroutines.CancellationException) throw it
         }.getOrDefault(false)
+        if (saved) TTSCredentials.put(credential)
+        return saved
     }
 
     suspend fun clear(providerId: String) {
-        TTSCredentials.remove(providerId)
-        runCatching {
+        val cleared = runCatching {
             store.edit { prefs ->
                 prefs.remove(keyName(providerId))
                 prefs.remove(secretName(providerId))
                 prefs.remove(appIdName(providerId))
                 prefs.remove(baseUrlName(providerId))
             }
-        }
+            true
+        }.onFailure {
+            if (it is kotlinx.coroutines.CancellationException) throw it
+        }.getOrDefault(false)
+        if (cleared) TTSCredentials.remove(providerId)
     }
 
     private fun decrypt(raw: String): String = when {

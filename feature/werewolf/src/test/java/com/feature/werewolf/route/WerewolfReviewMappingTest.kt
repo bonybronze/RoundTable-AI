@@ -43,6 +43,15 @@ class WerewolfReviewMappingTest {
                     if (rng.nextInt(4) == 0) null else game.guardTargets.random(rng),
                 )
 
+                Phase.NIGHT_DREAM -> game.dreamWeaverDream(game.dreamTargets.random(rng))
+
+                Phase.NIGHT_GARGOYLE -> {
+                    val g = game.alivePlayers.first { it.role == WerewolfRole.GARGOYLE }
+                    game.gargoyleInspect(game.aliveSeats.filter { it != g.seat }.random(rng))
+                }
+
+                Phase.NIGHT_CHARM -> game.beautyCharm(game.charmTargets.random(rng))
+
                 Phase.NIGHT_WOLF_CHAT -> game.beginWolfVote()
 
                 Phase.NIGHT_WOLF -> {
@@ -109,7 +118,7 @@ class WerewolfReviewMappingTest {
                 Phase.HUNTER_SHOOT -> game.hunterShoot(game.aliveSeats.randomOrNull(rng))
 
                 Phase.FINISHED -> game
-                Phase.NIGHT_PENDING -> error("三路并发尚未接入模拟测试")
+                Phase.NIGHT_PENDING, Phase.NIGHT_POST_WOLF -> error("多路并发尚未接入模拟测试")
                 Phase.DAWN_SETTLE -> game.settlePendingNight()
             }
         }

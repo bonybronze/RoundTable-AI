@@ -6,10 +6,11 @@ import org.junit.Test
 class AppThemeModeTest {
 
     @Test
-    fun `fromId 正确映射三档模式且未知值回退到跟随系统`() {
+    fun `fromId 正确映射四档模式且未知值回退到跟随系统`() {
         assertEquals(AppThemeMode.SYSTEM, AppThemeMode.fromId("system"))
         assertEquals(AppThemeMode.LIGHT, AppThemeMode.fromId("light"))
         assertEquals(AppThemeMode.DARK, AppThemeMode.fromId("dark"))
+        assertEquals(AppThemeMode.STARRY, AppThemeMode.fromId("starry"))
         assertEquals(AppThemeMode.SYSTEM, AppThemeMode.fromId(null))
         assertEquals(AppThemeMode.SYSTEM, AppThemeMode.fromId("unknown"))
     }
@@ -20,6 +21,8 @@ class AppThemeModeTest {
         try {
             AppThemeController.setMode(AppThemeMode.DARK)
             assertEquals(AppThemeMode.DARK, AppThemeController.mode.value)
+            AppThemeController.setMode(AppThemeMode.STARRY)
+            assertEquals(AppThemeMode.STARRY, AppThemeController.mode.value)
             AppThemeController.setMode(AppThemeMode.LIGHT)
             assertEquals(AppThemeMode.LIGHT, AppThemeController.mode.value)
         } finally {

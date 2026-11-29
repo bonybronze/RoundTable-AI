@@ -1,5 +1,6 @@
 package com.ui.werewolf
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.clickable
@@ -30,12 +31,14 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.ui.common.theme.UIActionBrush
+import com.ui.common.theme.UIDialogButtons
 import com.ui.common.theme.UIFieldFill
 import com.ui.common.theme.UIFriendBarItemMetaColor
 import com.ui.common.theme.UIFriendBarTagTextBlue
 import com.ui.common.theme.UIFriendBarTitleColor
 import com.ui.common.theme.UIGlassSurfaceStrong
 import com.ui.common.theme.UIGradientBackground
+import com.ui.common.theme.UIIosDialog
 import com.ui.common.theme.UIRadiusCard
 import com.ui.common.theme.UIRadiusControl
 import com.ui.common.theme.UITopBar
@@ -66,17 +69,38 @@ fun UIWerewolfPromptSettingsScreen(
 ) {
     var global by rememberSaveable(state.boardKey) { mutableStateOf(state.global) }
     var board by rememberSaveable(state.boardKey) { mutableStateOf(state.board) }
+    var showDiscardConfirm by remember { mutableStateOf(false) }
 
     val dirty = global != state.global || board != state.board
+    val requestBack = { if (dirty) showDiscardConfirm = true else onBack() }
+    BackHandler(enabled = dirty) { showDiscardConfirm = true }
+
+    if (showDiscardConfirm) {
+        UIIosDialog(
+            title = "放弃未保存的修改？",
+            onDismiss = { showDiscardConfirm = false },
+            actions = {
+                UIDialogButtons(
+                    confirmText = "保存",
+                    onConfirm = {
+                        showDiscardConfirm = false
+                        onSave(global, board)
+                    },
+                    cancelText = "放弃",
+                    onCancel = {
+                        showDiscardConfirm = false
+                        onBack()
+                    }
+                )
+            }
+        )
+    }
 
     UIGradientBackground(modifier = Modifier.pageInsets()) {
         Column(modifier = Modifier.fillMaxSize()) {
             UITopBar(
                 title = "提示词微调",
-                onBack = {
-                    // 有没保存的改动就别直接走——改了半天一按返回全丢
-                    if (dirty) onBack() else onBack()
-                },
+                onBack = requestBack,
             ) {
                 Text(
                     text = "保存",
@@ -105,30 +129,27 @@ fun UIWerewolfPromptSettingsScreen(
             ) {
                 PromptSection(
                     title = "当前板子专属（${state.boardTitle}）",
-                    hint = "只对这张板子生效。写「这一局狼人要更凶」「预言家每天必须报两个验人」这类要求。",
+                    hint = "仅对当前板子生效",
                     value = board,
                     onValueChange = { board = it },
-                    placeholder = "例如：\n· 狼人白天要互相留怀疑，不要全员统一口径\n· 预言家每天开口必须报验人，并且给一条警徽流",
+                    placeholder = "例如：预言家首日必须报验人并留警徽流",
                     onClear = onClearBoard,
                     canClear = state.hasBoard,
                 )
 
                 PromptSection(
                     title = "全局（所有板子）",
-                    hint = "每一局都生效。适合写「大家都用简短中文发言，不要长篇大论」这种通用要求。",
+                    hint = "对所有对局生效",
                     value = global,
                     onValueChange = { global = it },
-                    placeholder = "例如：\n· 发言不超过三句话\n· 不要复述别人说过的话",
+                    placeholder = "例如：简短中文发言，不要复述他人",
                     onClear = onClearGlobal,
                     canClear = state.hasGlobal,
                 )
 
                 Text(
-                    text = "这段话会加在每位 AI 的系统提示词最后，优先级高于内置打法。" +
-                        "它只影响 AI 怎么打，不会出现在牌桌上——写「让 3 号当预言家」这类内容没有意义。\n" +
-                        "保存后从下一局生效；已经开局的对局要先「暂停」再「继续」，才会用上新写的这段。",
+                    text = "保存后下一局生效；进行中对局暂停再继续即应用。",
                     fontSize = 12.sp,
-                    lineHeight = 17.sp,
                     color = UIFriendBarItemMetaColor,
                     modifier = Modifier.padding(horizontal = 4.dp),
                 )

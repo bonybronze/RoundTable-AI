@@ -70,12 +70,18 @@ data class WerewolfConfig(
         // 两个守卫的守护怎么叠加也说不清。所以这一组身份一律最多 1 名。
         listOf(
             WerewolfRole.WEREWOLF_KING,
+            WerewolfRole.WHITE_WOLF_KING,
+            WerewolfRole.BEAUTY_WOLF,
+            WerewolfRole.GARGOYLE,
             WerewolfRole.SEER,
             WerewolfRole.WITCH,
             WerewolfRole.HUNTER,
             WerewolfRole.GUARD,
             WerewolfRole.IDIOT,
             WerewolfRole.BEAR,
+            WerewolfRole.KNIGHT,
+            WerewolfRole.GRAVEKEEPER,
+            WerewolfRole.DREAM_WEAVER,
         ).forEach { role ->
             require((composition[role] ?: 0) <= 1) { "${role.displayName} 最多 1 名" }
         }
@@ -201,6 +207,59 @@ data class WerewolfConfig(
             WerewolfRole.IDIOT to 1,
             WerewolfRole.BEAR to 1,
             WerewolfRole.VILLAGER to 3,
+        )
+
+        /** 10 人骑士局：3 狼 + 预女猎骑 + 3 民。快速体验骑士白天决斗翻牌验证的节奏。 */
+        val Knight10: Map<WerewolfRole, Int> = mapOf(
+            WerewolfRole.WEREWOLF to 3,
+            WerewolfRole.SEER to 1,
+            WerewolfRole.WITCH to 1,
+            WerewolfRole.HUNTER to 1,
+            WerewolfRole.KNIGHT to 1,
+            WerewolfRole.VILLAGER to 3,
+        )
+
+        /** 12 人守卫骑士局：4 狼 + 预女骑守 + 4 民（警长）。守卫防刀与骑士决斗打穿狼队伪装并存。 */
+        val KnightGuard12: Map<WerewolfRole, Int> = mapOf(
+            WerewolfRole.WEREWOLF to 4,
+            WerewolfRole.SEER to 1,
+            WerewolfRole.WITCH to 1,
+            WerewolfRole.KNIGHT to 1,
+            WerewolfRole.GUARD to 1,
+            WerewolfRole.VILLAGER to 4,
+        )
+
+        /** 12 人白狼王骑士局：白狼王 + 3 狼 + 预女守骑 + 4 民（警长）。快节奏强对抗经典竞技局。 */
+        val WhiteKingKnight12: Map<WerewolfRole, Int> = mapOf(
+            WerewolfRole.WHITE_WOLF_KING to 1,
+            WerewolfRole.WEREWOLF to 3,
+            WerewolfRole.SEER to 1,
+            WerewolfRole.WITCH to 1,
+            WerewolfRole.GUARD to 1,
+            WerewolfRole.KNIGHT to 1,
+            WerewolfRole.VILLAGER to 4,
+        )
+
+        /** 12 人石像鬼守墓局：石像鬼 + 3 狼 + 预女猎墓 + 4 民（警长）。独狼找神与放逐验牌信息博弈。 */
+        val GargoyleGrave12: Map<WerewolfRole, Int> = mapOf(
+            WerewolfRole.GARGOYLE to 1,
+            WerewolfRole.WEREWOLF to 3,
+            WerewolfRole.SEER to 1,
+            WerewolfRole.WITCH to 1,
+            WerewolfRole.HUNTER to 1,
+            WerewolfRole.GRAVEKEEPER to 1,
+            WerewolfRole.VILLAGER to 4,
+        )
+
+        /** 12 人摄梦狼美局：狼美人 + 3 狼 + 预女猎梦 + 4 民（警长）。梦游免死与魅惑殉情双线连带。 */
+        val DreamCharm12: Map<WerewolfRole, Int> = mapOf(
+            WerewolfRole.BEAUTY_WOLF to 1,
+            WerewolfRole.WEREWOLF to 3,
+            WerewolfRole.SEER to 1,
+            WerewolfRole.WITCH to 1,
+            WerewolfRole.HUNTER to 1,
+            WerewolfRole.DREAM_WEAVER to 1,
+            WerewolfRole.VILLAGER to 4,
         )
     }
 }

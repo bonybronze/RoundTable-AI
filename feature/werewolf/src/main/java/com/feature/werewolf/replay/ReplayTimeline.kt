@@ -54,6 +54,9 @@ object ReplayTimeline {
                 is GameEvent.Dawn -> dead = dead + event.deadSeats
                 is GameEvent.Exiled -> dead = dead + event.seat
                 is GameEvent.WolfExploded -> dead = dead + event.seat
+                is GameEvent.WhiteWolfExploded -> dead = dead + listOfNotNull(event.seat, event.targetSeat)
+                is GameEvent.KnightDuel -> dead = dead + (if (event.hitWolf) event.targetSeat else event.knightSeat)
+                is GameEvent.LinkedDeath -> dead = dead + event.deadSeats
                 is GameEvent.HunterShot -> event.targetSeat?.let { dead = dead + it }
                 is GameEvent.SheriffSignup -> sheriffCandidates = event.runners.toSet()
                 is GameEvent.SheriffWithdrawn -> sheriffCandidates = sheriffCandidates - event.seats.toSet()
@@ -120,13 +123,14 @@ object ReplayTimeline {
     private fun stageRank(day: Int, phase: Phase): Int = day * 100 + phaseOrder(phase)
 
     private fun phaseOrder(phase: Phase): Int = when (phase) {
-        Phase.NIGHT_GUARD -> 0
+        Phase.NIGHT_GUARD, Phase.NIGHT_DREAM -> 0
         Phase.NIGHT_WOLF_CHAT -> 1
         Phase.NIGHT_WOLF -> 2
-        Phase.NIGHT_SEER -> 3
-        Phase.NIGHT_WITCH -> 4
+        Phase.NIGHT_SEER, Phase.NIGHT_GARGOYLE -> 3
+        Phase.NIGHT_POST_WOLF, Phase.NIGHT_CHARM -> 4
+        Phase.NIGHT_WITCH -> 5
         Phase.NIGHT_PENDING -> 0 // 夜间汇聚，与夜间开始同级（消息本身仍带各自 phase）
-        Phase.DAWN_SETTLE -> 5 // 夜间结算，在女巫之后、白天之前
+        Phase.DAWN_SETTLE -> 6 // 夜间结算，在女巫/狼美人之后、白天之前
         Phase.DAY_SHERIFF_SIGNUP -> 10
         Phase.DAY_SHERIFF_SPEECH -> 11
         Phase.DAY_SHERIFF_WITHDRAW -> 12
@@ -150,9 +154,9 @@ object ReplayTimeline {
         is GameEvent.SheriffSignup -> 10
         is GameEvent.SheriffPk, is GameEvent.SheriffElected, is GameEvent.SheriffVacant,
         is GameEvent.SheriffPostponed, is GameEvent.SheriffWithdrawn -> 13
-        // 警长定方向发生在讨论发言之前，和讨论同段（14），排在当轮发言记录前面
-        is GameEvent.SpeechDirectionChosen -> 14
-        is GameEvent.WolfExploded, is GameEvent.Exiled,
+        // 警长定方向与白天决斗/连带死发生在讨论时段（14）
+        is GameEvent.SpeechDirectionChosen, is GameEvent.KnightDuel, is GameEvent.LinkedDeath -> 14
+        is GameEvent.WolfExploded, is GameEvent.WhiteWolfExploded, is GameEvent.Exiled,
         is GameEvent.NoExile, is GameEvent.IdiotRevealed -> 15
         is GameEvent.SheriffBadgePassed -> 16
         is GameEvent.HunterShot -> 17

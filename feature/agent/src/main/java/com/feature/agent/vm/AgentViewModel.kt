@@ -65,8 +65,11 @@ class AgentViewModel(application: Application) : BaseViewModel(application) {
 
     private val ais = mutableMapOf<String, IAI>()
 
-    /** 正在生成的那条回复。停止、重试都要能掐掉它。 */
-    private var replyJob: Job? = null
+    /** 按 friendId 隔离正在生成的回复任务，切换聊天不会互相顶掉或错清状态。 */
+    private val replyJobs = mutableMapOf<String, Job>()
+    private val sendingFriends = mutableSetOf<String>()
+    private val streamingByFriend = mutableMapOf<String, ChatMessage>()
+    private val errorsByFriend = mutableMapOf<String, String>()
 
     private val modelCache = mutableMapOf<String, List<String>>()
 
@@ -109,6 +112,9 @@ class AgentViewModel(application: Application) : BaseViewModel(application) {
      * 只有比对出变化才重新拉模型，免得每次返回都白跑一次网络请求。
      */
     private var configuredProviders: List<String> = emptyList()
+
+    /** 编辑页在服务商列表尚未加载完成前先记下目标「品牌 + 模型」，等 [refreshProviders] 完成后再应用。 */
+    private var pendingModelSelection: Pair<String, String>? = null
 
     /**
      * 正在查额度的那个好友的品牌名。
@@ -195,6 +201,11 @@ class AgentViewModel(application: Application) : BaseViewModel(application) {
      * 必须藏起来 —— 列出来用户选中之后既拉不到模型也聊不了，
      * 只会让人以为是 App 坏了。想用哪个就先去设置页配好。
      */
+    private fun usableProviderSignature(provider: com.core.repository.settings.AIProvider): String =
+        "${provider.id}|${provider.name}|${AICredentials.baseUrlOf(provider)}|" +
+            "${AICredentials.apiKeyOf(provider.id)}|${AICredentials.groupsOf(provider.id).size}|" +
+            provider.fallbackModels.joinToString(",")
+
     private fun refreshProviders() {
         val usable = AIProviderCatalog.all.filter { provider ->
             if (provider.requiresKey) {
@@ -204,7 +215,7 @@ class AgentViewModel(application: Application) : BaseViewModel(application) {
                 AICredentials.baseUrlOf(provider).isNotBlank()
             }
         }
-        configuredProviders = usable.map { it.id }
+        configuredProviders = usable.map(::usableProviderSignature)
 
         val available = DEFAULT_PROVIDERS.filter { provider ->
             usable.any { it.name == provider.brand }
@@ -222,31 +233,60 @@ class AgentViewModel(application: Application) : BaseViewModel(application) {
             )
         }
 
+        val pending = pendingModelSelection
+        pendingModelSelection = null
+
         _uiState.update { state ->
-            val brand = state.selectedBrand
-                .takeIf { name -> available.any { it.brand == name } }
-                ?: available.firstOrNull()?.brand
-                ?: state.selectedBrand
-            val switched = brand != state.selectedBrand
-            val provider = available.firstOrNull { it.brand == brand }
-            state.copy(
-                providers = available,
-                selectedBrand = brand,
-                selectedModel = if (!switched) {
-                    state.selectedModel
-                } else {
-                    provider?.defaultModel.orEmpty()
-                },
-                models = if (switched) emptyList() else state.models,
-                // 换厂商时价格必须跟着换，否则会显示上一个平台的价
-                isGateway = provider?.isGateway == true,
-                gatewayModels = if (switched) emptyList() else state.gatewayModels,
-                priceIsSnapshot = false,
-                priceSnapshotDate = null
-            )
+            if (pending != null) {
+                val (pendingBrand, pendingModel) = pending
+                val pendingProvider = available.firstOrNull { it.brand == pendingBrand }
+                val catalogId = AIProviderCatalog.all.firstOrNull { it.name == pendingBrand }?.id
+                val cached = modelCache[pendingBrand]
+                val cachedDetail = modelDetailCache[pendingBrand]
+                state.copy(
+                    providers = available,
+                    selectedBrand = pendingBrand,
+                    selectedModel = pendingModel.ifBlank { pendingProvider?.defaultModel.orEmpty() },
+                    models = if (pendingProvider != null) cached.orEmpty() else emptyList(),
+                    isLoadingModels = pendingProvider != null && cached.isNullOrEmpty(),
+                    isGateway = pendingProvider?.isGateway == true,
+                    gatewayModels = if (pendingProvider != null) cachedDetail.orEmpty() else emptyList(),
+                    priceCurrency = catalogId?.let { id -> ModelPrices.currencyOf(id) } ?: ModelPrice.USD,
+                    priceIsSnapshot = pendingProvider != null &&
+                        catalogId != null &&
+                        cachedDetail.orEmpty().any { model -> model.price != null } &&
+                        ModelPrices.isSnapshot(catalogId),
+                    priceSnapshotDate = catalogId?.let { ModelPrices.snapshotDate(it) }
+                )
+            } else {
+                val brand = state.selectedBrand
+                    .takeIf { name -> available.any { it.brand == name } }
+                    ?: available.firstOrNull()?.brand
+                    ?: state.selectedBrand
+                val switched = brand != state.selectedBrand
+                val provider = available.firstOrNull { it.brand == brand }
+                state.copy(
+                    providers = available,
+                    selectedBrand = brand,
+                    selectedModel = if (!switched) {
+                        state.selectedModel
+                    } else {
+                        provider?.defaultModel.orEmpty()
+                    },
+                    models = if (switched) emptyList() else state.models,
+                    // 换厂商时价格必须跟着换，否则会显示上一个平台的价
+                    isGateway = provider?.isGateway == true,
+                    gatewayModels = if (switched) emptyList() else state.gatewayModels,
+                    priceIsSnapshot = false,
+                    priceSnapshotDate = null
+                )
+            }
         }
         // 一家都没配时不发请求，创建页会显示引导去设置页
-        if (available.isNotEmpty()) loadModelsFor(_uiState.value.selectedBrand)
+        val activeBrand = _uiState.value.selectedBrand
+        if (available.any { it.brand == activeBrand }) {
+            loadModelsFor(activeBrand, preserveModel = _uiState.value.selectedModel.takeIf { pending != null })
+        }
     }
 
     /**
@@ -275,9 +315,20 @@ class AgentViewModel(application: Application) : BaseViewModel(application) {
             runCatching { ttsSettings.load() }
             syncReadyTts()
             val now = AIProviderCatalog.all
-                .filter { it.requiresKey.not() || AICredentials.apiKeyOf(it.id).isNotBlank() }
-                .map { it.id }
-            if (now != configuredProviders) refreshProviders()
+                .filter { provider ->
+                    if (provider.requiresKey) {
+                        AICredentials.apiKeyOf(provider.id).isNotBlank()
+                    } else {
+                        AICredentials.baseUrlOf(provider).isNotBlank()
+                    }
+                }
+                .map(::usableProviderSignature)
+            if (now != configuredProviders) {
+                ais.clear()
+                modelCache.clear()
+                modelDetailCache.clear()
+                refreshProviders()
+            }
         }
     }
 
@@ -341,19 +392,73 @@ class AgentViewModel(application: Application) : BaseViewModel(application) {
         }
     }
 
-    fun selectBrand(brand: String) {
+    fun prepareCreate() {
+        pendingModelSelection = null
         val state = _uiState.value
-        if (brand == state.selectedBrand) return
-        val provider = state.providers.firstOrNull { it.brand == brand } ?: return
+        val first = state.providers.firstOrNull() ?: return
+        if (state.selectedProvider == null || state.selectedModel.isBlank()) {
+            applyBrandSelection(first.brand)
+        }
+    }
+
+    fun prepareEdit(brand: String, model: String) {
+        val state = _uiState.value
+        if (state.providers.isEmpty() && configuredProviders.isEmpty()) {
+            pendingModelSelection = brand to model
+            _uiState.update {
+                it.copy(
+                    selectedBrand = brand,
+                    selectedModel = model,
+                    models = emptyList(),
+                    gatewayModels = emptyList(),
+                    isGateway = false,
+                    isLoadingModels = false,
+                    error = null
+                )
+            }
+            return
+        }
+        pendingModelSelection = null
+        applyBrandSelection(brand, preferredModel = model)
+    }
+
+    fun selectBrand(brand: String) {
+        pendingModelSelection = null
+        val state = _uiState.value
+        if (brand == state.selectedBrand && state.selectedProvider != null) return
+        if (state.providers.none { it.brand == brand }) return
+        applyBrandSelection(brand)
+    }
+
+    private fun applyBrandSelection(brand: String, preferredModel: String? = null) {
+        val state = _uiState.value
+        val provider = state.providers.firstOrNull { it.brand == brand }
+        if (provider == null) {
+            _uiState.update {
+                it.copy(
+                    selectedBrand = brand,
+                    models = emptyList(),
+                    selectedModel = preferredModel.orEmpty(),
+                    isLoadingModels = false,
+                    error = null,
+                    gatewayModels = emptyList(),
+                    isGateway = false,
+                    priceIsSnapshot = false,
+                    priceSnapshotDate = null
+                )
+            }
+            return
+        }
 
         val cached = modelCache[brand]
         val cachedDetail = modelDetailCache[brand]
         val catalogId = AIProviderCatalog.all.firstOrNull { it.name == brand }?.id
+        val targetModel = preferredModel?.takeIf { it.isNotBlank() } ?: provider.defaultModel
         _uiState.update {
             it.copy(
                 selectedBrand = brand,
                 models = cached.orEmpty(),
-                selectedModel = provider.defaultModel,
+                selectedModel = targetModel,
                 isLoadingModels = cached.isNullOrEmpty(),
                 error = null,
                 // 切厂商时用该平台自己的缓存，没有就清空，避免串台显示
@@ -367,16 +472,34 @@ class AgentViewModel(application: Application) : BaseViewModel(application) {
             )
         }
         if (cached.isNullOrEmpty()) {
-            loadModelsFor(brand)
+            loadModelsFor(brand, preserveModel = preferredModel)
         }
     }
 
     fun selectModel(model: String) {
+        pendingModelSelection = null
         _uiState.update { it.copy(selectedModel = model) }
     }
 
     fun openChat(friendId: String) {
-        _uiState.update { it.copy(activeFriendId = friendId, input = "", error = null) }
+        _uiState.update {
+            it.copy(
+                activeFriendId = friendId,
+                input = "",
+                isSending = friendId in sendingFriends,
+                streaming = streamingByFriend[friendId],
+                error = errorsByFriend[friendId],
+            )
+        }
+    }
+
+    fun stopVoicePreview() {
+        previewPlayer.stop()
+    }
+
+    override fun onCleared() {
+        previewPlayer.stop()
+        super.onCleared()
     }
 
     fun updateInput(text: String) {
@@ -579,6 +702,8 @@ class AgentViewModel(application: Application) : BaseViewModel(application) {
         thinkingEnabled: Boolean,
         voiceId: String?,
         ttsConfigId: String?,
+        brand: String,
+        model: String,
     ) {
         val trimmedName = name.trim()
         if (trimmedName.isEmpty()) return
@@ -587,10 +712,21 @@ class AgentViewModel(application: Application) : BaseViewModel(application) {
             state.copy(
                 friends = state.friends.map { friend ->
                     if (friend.id == friendId) {
+                        val (resolvedBrand, resolvedCompany, resolvedModel) = resolveEditedModel(
+                            currentBrand = friend.brand,
+                            currentCompany = friend.company,
+                            currentModel = friend.model,
+                            targetBrand = brand,
+                            targetModel = model,
+                            providers = state.providers
+                        )
                         friend.copy(
                             name = trimmedName,
                             role = role.trim(),
                             prompt = prompt.trim(),
+                            brand = resolvedBrand,
+                            company = resolvedCompany,
+                            model = resolvedModel,
                             thinkingEnabled = thinkingEnabled,
                             voiceId = voiceId,
                             ttsConfigId = ttsConfigId
@@ -647,10 +783,13 @@ class AgentViewModel(application: Application) : BaseViewModel(application) {
         val state = _uiState.value
         val friend = state.activeFriend ?: return
         val text = state.input.trim()
-        if (text.isEmpty() || state.isSending) return
+        if (text.isEmpty() || friend.id in sendingFriends) return
 
         val history = friend.messages + ChatMessage.user(text)
         appendMessage(friend.id, ChatMessage.user(text))
+        sendingFriends += friend.id
+        errorsByFriend.remove(friend.id)
+        streamingByFriend.remove(friend.id)
         _uiState.update { it.copy(input = "", isSending = true, error = null, streaming = null) }
         startReply(friend.id, friend, history)
     }
@@ -658,8 +797,11 @@ class AgentViewModel(application: Application) : BaseViewModel(application) {
     fun retry() {
         val state = _uiState.value
         val friend = state.activeFriend ?: return
-        if (state.isSending || friend.messages.isEmpty()) return
+        if (friend.id in sendingFriends || friend.messages.isEmpty()) return
 
+        sendingFriends += friend.id
+        errorsByFriend.remove(friend.id)
+        streamingByFriend.remove(friend.id)
         _uiState.update { it.copy(isSending = true, error = null, streaming = null) }
         startReply(friend.id, friend, friend.messages)
     }
@@ -672,10 +814,11 @@ class AgentViewModel(application: Application) : BaseViewModel(application) {
      * 不满意可以直接接着让他重说。
      */
     fun stopReply() {
-        replyJob?.cancel()
+        val activeId = _uiState.value.activeFriendId ?: return
+        replyJobs[activeId]?.cancel()
     }
 
-    private fun loadModelsFor(brand: String) = viewModelScope.launch {
+    private fun loadModelsFor(brand: String, preserveModel: String? = null) = viewModelScope.launch {
         val provider = _uiState.value.providers.firstOrNull { it.brand == brand } ?: return@launch
         val ai = aiFor(brand) ?: run {
             _uiState.update { it.copy(isLoadingModels = false) }
@@ -701,10 +844,12 @@ class AgentViewModel(application: Application) : BaseViewModel(application) {
                     isLoadingModels = false,
                     models = available,
                     // 列表可能为空（网关挂了又没兜底模型），不能直接 first()
-                    selectedModel = state.selectedModel
-                        .takeIf { it in available }
-                        ?: provider.defaultModel.takeIf { it in available }
-                        ?: available.firstOrNull().orEmpty(),
+                    selectedModel = pickLoadedModel(
+                        currentSelection = state.selectedModel,
+                        available = available,
+                        defaultModel = provider.defaultModel,
+                        preserveModel = preserveModel
+                    ),
                     gatewayModels = detailed,
                     isGateway = ai.isGateway,
                     priceCurrency = ai.priceCurrency,
@@ -719,8 +864,9 @@ class AgentViewModel(application: Application) : BaseViewModel(application) {
 
     /** 起一轮回复。重试和首次发送走同一条路，避免两边对「取消旧请求」的处理不一致。 */
     private fun startReply(friendId: String, friend: Friend, history: List<ChatMessage>) {
-        replyJob?.cancel()
-        replyJob = viewModelScope.launch { requestReply(friendId, friend, history) }
+        replyJobs.remove(friendId)?.cancel()
+        val job = viewModelScope.launch { requestReply(friendId, friend, history) }
+        replyJobs[friendId] = job
     }
 
     private suspend fun requestReply(
@@ -728,6 +874,7 @@ class AgentViewModel(application: Application) : BaseViewModel(application) {
         friend: Friend,
         history: List<ChatMessage>
     ) {
+        val currentJob = kotlin.coroutines.coroutineContext[Job]
         // 累加器放在 try 外面：被取消时 catch 里还要用它们把半句话存下来
         val content = StringBuilder()
         val reasoning = StringBuilder()
@@ -779,22 +926,34 @@ class AgentViewModel(application: Application) : BaseViewModel(application) {
             commitReply(friendId, content.toString(), reasoning.toString(), currentUsage())
             throw cancelled
         } catch (t: MissingKeyException) {
-            _uiState.update {
-                it.copy(error = "还没有填 ${t.providerName} 的 API Key，去设置页填一把就能继续聊。")
+            val msg = "还没有填 ${t.providerName} 的 API Key，去设置页填一把就能继续聊。"
+            errorsByFriend[friendId] = msg
+            if (_uiState.value.activeFriendId == friendId) {
+                _uiState.update { it.copy(error = msg) }
             }
         } catch (t: Throwable) {
-            _uiState.update { it.copy(error = t.readableMessage(friend.brand, friend.model)) }
+            val msg = t.readableMessage(friend.brand, friend.model)
+            errorsByFriend[friendId] = msg
+            if (_uiState.value.activeFriendId == friendId) {
+                _uiState.update { it.copy(error = msg) }
+            }
         } finally {
-            _uiState.update { it.copy(isSending = false, streaming = null) }
-            replyJob = null
+            if (replyJobs[friendId] === currentJob) {
+                replyJobs.remove(friendId)
+                sendingFriends.remove(friendId)
+                streamingByFriend.remove(friendId)
+                if (_uiState.value.activeFriendId == friendId) {
+                    _uiState.update { it.copy(isSending = false, streaming = null) }
+                }
+            }
         }
     }
 
     /**
      * 把正在生成的内容推给界面。
      *
-     * 只推给当前正在看的那个好友：用户切到别人那儿以后，这里的重组没有意义，
-     * 但请求本身要继续跑完——切回来还能看到完整结果。
+     * 请求按 friendId 各自缓存；只有当前正在看的那个好友才刷新 uiState，
+     * 切回来时 `openChat` 会立刻把未落库的流式快照接回界面。
      */
     private fun pushStreaming(
         friendId: String,
@@ -802,16 +961,14 @@ class AgentViewModel(application: Application) : BaseViewModel(application) {
         reasoning: StringBuilder,
         usage: TokenUsage = TokenUsage.EMPTY,
     ) {
+        val snapshot = ChatMessage.assistant(
+            content.toString(),
+            reasoning.ifNotBlank(),
+            usage.takeIf { it.total > 0 },
+        )
+        streamingByFriend[friendId] = snapshot
         if (_uiState.value.activeFriendId != friendId) return
-        _uiState.update {
-            it.copy(
-                streaming = ChatMessage.assistant(
-                    content.toString(),
-                    reasoning.ifNotBlank(),
-                    usage.takeIf { it.total > 0 },
-                )
-            )
-        }
+        _uiState.update { it.copy(streaming = snapshot) }
     }
 
     /**
@@ -825,7 +982,10 @@ class AgentViewModel(application: Application) : BaseViewModel(application) {
         reasoning: String,
         usage: TokenUsage = TokenUsage.EMPTY,
     ) {
-        _uiState.update { it.copy(streaming = null) }
+        streamingByFriend.remove(friendId)
+        if (_uiState.value.activeFriendId == friendId) {
+            _uiState.update { it.copy(streaming = null) }
+        }
         if (content.isBlank()) return
         if (_uiState.value.friends.none { it.id == friendId }) return
         appendMessage(
@@ -905,3 +1065,48 @@ class AgentViewModel(application: Application) : BaseViewModel(application) {
  * 要告诉用户「去哪里做什么」，而不是把 401 原文丢给他。
  */
 private class MissingKeyException(val providerName: String) : Exception()
+
+internal data class ResolvedFriendModel(
+    val brand: String,
+    val company: String,
+    val model: String
+)
+
+/**
+ * 解析编辑好友保存后的厂商、展示名与模型：
+ * 若目标厂商仍在已配置列表里则同步更新 `company`；否则保留原配置避免信息丢失。
+ */
+internal fun resolveEditedModel(
+    currentBrand: String,
+    currentCompany: String,
+    currentModel: String,
+    targetBrand: String,
+    targetModel: String,
+    providers: List<Provider>
+): ResolvedFriendModel {
+    val resolvedBrand = targetBrand.trim().ifBlank { currentBrand }
+    val provider = providers.firstOrNull { it.brand == resolvedBrand }
+    val resolvedCompany = provider?.company
+        ?: if (resolvedBrand == currentBrand) currentCompany else resolvedBrand
+    val resolvedModel = targetModel.trim().ifBlank {
+        if (resolvedBrand == currentBrand) currentModel else provider?.defaultModel.orEmpty()
+    }
+    return ResolvedFriendModel(
+        brand = resolvedBrand,
+        company = resolvedCompany,
+        model = resolvedModel
+    )
+}
+
+/**
+ * 拉取模型列表后决定选中项：优先保留已有或编辑态预置的原模型，其次默认模型或首项。
+ */
+internal fun pickLoadedModel(
+    currentSelection: String,
+    available: List<String>,
+    defaultModel: String,
+    preserveModel: String? = null
+): String =
+    currentSelection.takeIf { it.isNotBlank() && (it in available || it == preserveModel) }
+        ?: defaultModel.takeIf { it in available }
+        ?: available.firstOrNull().orEmpty()

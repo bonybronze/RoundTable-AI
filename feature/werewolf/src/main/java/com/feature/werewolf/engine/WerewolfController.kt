@@ -295,11 +295,39 @@ class WerewolfController(
      * 返回 false 表示这一步不合法（不在白天发言环节、已出局、不是狼），
      * 或者手里根本没有局——上层据此决定要不要重启对局。
      */
-    suspend fun explodeNow(seat: Int): Boolean {
+    suspend fun explodeNow(seat: Int, targetSeat: Int? = null): Boolean {
         val id = gameId ?: return false
         val table = _state.value.table ?: return false
         if (!table.game.canExplode(seat)) return false
-        val next = table.recordExplode(seat)
+        val next = if (targetSeat != null &&
+            table.game.playerAt(seat).role == com.feature.werewolf.game.WerewolfRole.WHITE_WOLF_KING
+        ) {
+            table.recordWhiteWolfExplode(seat, targetSeat)
+        } else {
+            table.recordExplode(seat)
+        }
+        _state.update {
+            it.copy(
+                table = next,
+                finished = next.game.isFinished,
+                live = null,
+                progress = null,
+                error = null,
+            )
+        }
+        store.save(
+            id, next, createdAt, customPrompt,
+            pacing.currentLimit, pacing.allThinkingOff, speechLength,
+        )
+        return true
+    }
+
+    suspend fun knightDuelNow(seat: Int, targetSeat: Int): Boolean {
+        val id = gameId ?: return false
+        val table = _state.value.table ?: return false
+        if (!table.game.canKnightDuel(seat)) return false
+        if (targetSeat !in table.game.knightDuelTargets(seat)) return false
+        val next = table.recordKnightDuel(seat, targetSeat)
         _state.update {
             it.copy(
                 table = next,

@@ -62,6 +62,8 @@ import com.ui.common.theme.UIFriendBarCreateButtonText
 import com.ui.common.theme.UIFriendBarItemSubtitleColor
 import com.ui.common.theme.UIFriendBarRed
 import com.ui.common.theme.UIFriendBarSubtitleColor
+import com.ui.common.theme.UIFriendBarTabSelectedBg
+import com.ui.common.theme.UIFriendBarTabSelectedText
 import com.ui.common.theme.UIFriendBarTabUnselectedBg
 import com.ui.common.theme.UIFriendBarTabUnselectedText
 import com.ui.common.theme.UIFriendBarTagTextBlue
@@ -74,6 +76,8 @@ import com.ui.common.theme.UIRadiusCard
 import com.ui.common.theme.UIRadiusControl
 import com.ui.common.theme.UIRadiusTab
 import com.ui.common.theme.UITopBar
+import com.ui.common.theme.UIUnderlineTabItem
+import com.ui.common.theme.UIUnderlineTabs
 import com.ui.common.theme.uiCard
 import com.ui.common.theme.uiControl
 import com.ui.werewolf.data.UI_PLAYER_STYLES
@@ -186,6 +190,16 @@ fun UIWerewolfSetupScreen(
     var setupTab by rememberSaveable { mutableStateOf(0) }
     // 牌手风格的手动指定列表默认收起。
     var styleListExpanded by rememberSaveable { mutableStateOf(false) }
+    var gmPickerOpen by remember { mutableStateOf(false) }
+    var pendingStartWithoutGm by remember { mutableStateOf<(() -> Unit)?>(null) }
+    val gmConfigured = gmBrand.isNotBlank() && gmModel.isNotBlank()
+    val launchWithGmCheck: (() -> Unit) -> Unit = { action ->
+        if (gmConfigured) {
+            action()
+        } else {
+            pendingStartWithoutGm = action
+        }
+    }
     val visibleFriends = if (search.isBlank()) {
         friends
     } else {
@@ -231,10 +245,8 @@ fun UIWerewolfSetupScreen(
                 Text(
                     text = when {
                         !canStart -> "差 $missing 位"
-                        failedCount > 0 -> "$failedCount 个要处理"
-                        // 第一页只是搭好了局，开局要到第二页配完打法、验过连接
-                        setupTab == 0 -> "人数齐了"
-                        else -> "可以开局"
+                        failedCount > 0 -> "$failedCount 个异常"
+                        else -> "已就绪"
                     },
                     modifier = Modifier.padding(end = 12.dp),
                     fontSize = 13.sp,
@@ -248,21 +260,15 @@ fun UIWerewolfSetupScreen(
                 )
             }
 
-            SetupTabRow(
-                selected = setupTab,
-                onSelect = { setupTab = it },
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)
-            )
-
-            Text(
-                text = if (setupTab == 0) {
-                    "谁上桌、坐哪、用什么板子——先把这一局的骨架搭好"
-                } else {
-                    "想多久、说多少、要不要联网——调 AI 的发挥，顺手验一遍连接"
-                },
-                fontSize = 11.5.sp,
-                color = UIFriendBarItemSubtitleColor,
-                modifier = Modifier.padding(horizontal = 18.dp, vertical = 2.dp)
+            UIUnderlineTabs(
+                tabs = listOf(
+                    UIUnderlineTabItem("0", "组局"),
+                    UIUnderlineTabItem("1", "AI 与规则"),
+                ),
+                selectedKey = setupTab.toString(),
+                onSelect = { setupTab = it.toIntOrNull() ?: 0 },
+                modifier = Modifier.padding(horizontal = 18.dp, vertical = 8.dp),
+                horizontalSpacing = 24.dp,
             )
 
             Column(
@@ -280,7 +286,7 @@ fun UIWerewolfSetupScreen(
                 if (setupTab == 0) {
                     SectionTitle(
                         title = "怎么玩",
-                        subtitle = "自己占一个座位，还是纯粹看着 AI 自己打"
+                        subtitle = ""
                     )
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         UIWerewolfMode.entries.forEach { item ->
@@ -294,14 +300,13 @@ fun UIWerewolfSetupScreen(
                     }
                     SectionTitle(
                         title = "板子",
-                        subtitle = "身份构成固定，开局时随机发牌。挑一个：人数决定要凑几个好友"
+                        subtitle = ""
                     )
                     PresetGrid(
                         presets = presets,
                         presetKey = presetKey,
                         onPresetChange = onPresetChange
                     )
-                    // 座位条：这是整页的主视觉，把「还差几位」变成几个空位
                     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -309,25 +314,23 @@ fun UIWerewolfSetupScreen(
                             verticalAlignment = Alignment.Bottom
                         ) {
                             Text(
-                                text = "本局 ${seats.size} 个位置",
+                                text = "本局 ${seats.size} 席",
                                 fontSize = 15.sp,
                                 fontWeight = FontWeight.SemiBold,
                                 color = UIFriendBarTitleColor
                             )
                             Text(
-                                text = "座位号开局时随机",
+                                text = "座位开局随机",
                                 fontSize = 11.sp,
                                 color = UIFriendBarItemSubtitleColor
                             )
                         }
                         SeatStrip(seats = seats)
                     }
-                    // 参与局先定「我是谁」，放在选人之前：先定自己这张牌，再挑对手。
-                    // 只改自己那一席，其他座位照常随机——直接铺开成三列网格一键切换，不必弹窗再翻列表。
                     if (mode == UIWerewolfMode.PLAY) {
                         SectionTitle(
                             title = "我的身份",
-                            subtitle = "只影响你自己这一席，其他座位照常随机发；再点一次可改回随机"
+                            subtitle = "再点一次改回随机"
                         )
                         MyRolePicker(
                             selectedKey = myRole,
@@ -345,11 +348,9 @@ fun UIWerewolfSetupScreen(
                             subtitle = if (needFriends > 0) {
                                 "已选 ${selectedIds.size} / $needFriends 位"
                             } else {
-                                "还没有可选的板子"
+                                "暂无可选板子"
                             }
                         )
-                        // 检测放在这一行的右边而不是另起一块：它测的就是「上面选的这批人」，
-                        // 隔开一段距离会让人以为是个全局设置
                         CheckApiButton(
                             checking = checking,
                             enabled = selectedCheckable,
@@ -365,7 +366,7 @@ fun UIWerewolfSetupScreen(
 
                     when {
                         friends.isEmpty() -> Text(
-                            text = "还没有 AI 好友。先去首页创建一个，再来开局。",
+                            text = "还没有 AI 好友",
                             fontSize = 13.sp,
                             color = UIFriendBarSubtitleColor
                         )
@@ -386,37 +387,26 @@ fun UIWerewolfSetupScreen(
                         ) {
                             visibleFriends.forEach { friend ->
                                 val checked = friend.id in selectedIds
-                                // 选满之后仍允许取消，否则想换人得先取消一个再找
                                 val enabled = checked || selectedIds.size < needFriends
                                 FriendRow(
                                     friend = friend,
                                     checked = checked,
                                     enabled = enabled,
-                                    // 所有好友都展示已有探活结论（含首页刚探完的共享缓存），
-                                    // 选人前一眼就能看清哪些活着、哪些挂了，不必盲选后再撞墙
                                     check = apiChecks[friend.id],
-                                    // 联网能力是静态的，选不选他都得说：这行标记不随检测结果消失，
-                                    // 所以用户不必等自检跑完才知道自家模型搜不了
                                     showNoSearch = searchStyle && !friend.supportsWebSearch,
                                     onClick = { onToggleFriend(friend.id) }
                                 )
                             }
                         }
                     }
-                    // 指定身份只在纯观战局开放：参与的局自己挑身份等于作弊。
-                    // 放在选人列表后面：先确定谁上桌，再给上桌的人派身份
                     if (mode == UIWerewolfMode.SPECTATE && selectedIds.isNotEmpty()) {
                         SectionTitle(
                             title = "指定身份",
-                            subtitle = "给每个座位指定身份，看一场按你剧本演的局；没指定的随机发"
+                            subtitle = "未指定座位随机发牌"
                         )
                         SetupSwitchRow(
                             title = "导演模式",
-                            subtitle = if (assignRoles) {
-                                "点每个名字旁的身份改派，改回随机也行；座位号开局仍然随机"
-                            } else {
-                                "打开后可以指定谁当狼、谁当预言家，其余随机"
-                            },
+                            subtitle = if (assignRoles) "点下方名字调整身份" else "自定谁狼谁神",
                             checked = assignRoles,
                             onCheckedChange = onAssignRolesChange,
                         )
@@ -440,16 +430,9 @@ fun UIWerewolfSetupScreen(
                     }
                 }
                 if (setupTab == 1) {
-                    // 自检放在这一页最前面：打法一改，检查的**前提**就变了。
-                    // 搜索式要的是「带着联网也能回话」，和普通探活不是同一道题，
-                    // 所以每次进这一页、每次换打法都重新验一遍
                     SectionTitle(
                         title = "连接自检",
-                        subtitle = if (searchStyle) {
-                            "搜索式要求每个座位真的能联网检索；连得上但不会查，同样算不合格"
-                        } else {
-                            "开局前确认每个人背后的模型能回话"
-                        }
+                        subtitle = if (searchStyle) "需验证联网检索可用" else "验证所选模型连通性"
                     )
                     SetupCheckCard(
                         searchStyle = searchStyle,
@@ -462,13 +445,9 @@ fun UIWerewolfSetupScreen(
                         enabled = selectedCheckable,
                         onCheck = onCheckApi,
                     )
-                    // 提示词风格决定 AI「按什么打」：引导式有内置打法兜底，自由式把它放出去，
-                    // 搜索式连规则细节都放出去（模型自己回忆或联网查，只留版型与胜负）。
-                    // 放在开局而不是设置页，是因为这是「这一局想看什么」的取舍——
-                    // 想看小模型也能像样对局就用引导式，想看强模型自己推理就用自由式。
                     SectionTitle(
                         title = "AI 打法",
-                        subtitle = "引导式内置读人和战术；自由式只给身份与局势；搜索式连规则都不给，让模型联网自己查"
+                        subtitle = ""
                     )
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -489,44 +468,33 @@ fun UIWerewolfSetupScreen(
                     }
                     SectionTitle(
                         title = "裁判 / GM",
-                        subtitle = "可选一个小/免费/本地模型旁听发言并整理公开台账，不用正则硬抠；消耗记入复盘 Token 汇总"
+                        subtitle = "默认需添加一个小模型整理公开台账；未添加时退回本地正则"
                     )
                     GmSettingCard(
                         gmBrand = gmBrand,
                         gmModel = gmModel,
                         gmCheck = gmCheck,
-                        gmFriendOptions = gmFriendOptions,
-                        gmProviders = gmProviders,
-                        onOpenPicker = onOpenGmPicker,
-                        onSelect = onGmModelChange,
-                        onLoadProviderModels = onLoadGmProviderModels,
+                        onOpenPicker = {
+                            onOpenGmPicker()
+                            gmPickerOpen = true
+                        },
                         onCheck = onCheckGm,
                     )
-                    // 牌手风格：给每个 AI 一份「在牌桌上是什么牌手」的画像。
-                    // 和陪伴人设分工——陪伴人设管怎么说（猫娘、傲娇），这里管怎么想
-                    // （多疑、强攻、盘逻辑）。实测只有陪伴人设时，AI 把脑力花在口头禅上，
-                    // 满场都是记账式发言，几乎没人去想「对手在打什么算盘」。
                     SectionTitle(
                         title = "牌手风格",
-                        subtitle = "给 AI 一个博弈的性格：它信什么、疑谁、怎么下判断"
+                        subtitle = ""
                     )
                     SetupSwitchRow(
                         title = "启用牌手风格",
-                        subtitle = "每个 AI 自动分到不同牌风，同桌才有几种打法碰撞；关掉则只用陪伴人设",
+                        subtitle = "自动分配不同博弈性格，关闭则仅用人设",
                         checked = playerStyleOn,
                         onCheckedChange = onPlayerStyleOnChange,
                     )
                 if (playerStyleOn) {
-                    // 手动指定默认折叠：一桌 8 个人就意味着 8 行「自动」，
-                    // 全是默认值等于没信息，白白把这一页撑长。真要改的人点开就行。
                     val pinned = styleByFriend.count { it.value.isNotBlank() }
                     SetupFoldRow(
                         title = "手动指定",
-                        subtitle = if (pinned > 0) {
-                            "已指定 $pinned 位。点名字改风格，改回自动也行"
-                        } else {
-                            "默认自动分配，同桌尽量不重样。想固定某个人用某种牌风再点这里"
-                        },
+                        subtitle = if (pinned > 0) "已指定 $pinned 位" else "默认自动不重样",
                         expanded = styleListExpanded,
                         onToggle = { styleListExpanded = !styleListExpanded },
                     )
@@ -549,16 +517,14 @@ fun UIWerewolfSetupScreen(
                 }
                     SectionTitle(
                         title = "提示词微调",
-                        subtitle = "嫌 AI 打得太套路？给这张板子写几句自己的要求"
+                        subtitle = ""
                     )
                     PromptEntryCard(
                         onClick = onOpenPromptSettings
                     )
-                    // 思考时限放在开局这里而不是藏进设置：它直接决定「这一局要打多久」，
-                    // 而用户是带着「我等不等得起」这个问题来开局的
                     SectionTitle(
                         title = "思考时限",
-                        subtitle = "每一步最多等多久。超时按兜底继续，并关掉那个座位本局的深度思考"
+                        subtitle = ""
                     )
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -572,16 +538,14 @@ fun UIWerewolfSetupScreen(
                             }
                         }
                         Text(
-                            text = turnLimit.consequence + "。开局后在牌桌上点右上角齿轮也能改。",
+                            text = turnLimit.consequence,
                             fontSize = 11.sp,
                             color = UIFriendBarItemSubtitleColor
                         )
                     }
-                    // 发言长度决定「AI 说多少」：只影响观感不影响公平，放开局这里
-                    // 和朗读、时限同一个理由——一局的体验要在开局前定下来
                     SectionTitle(
                         title = "发言长度",
-                        subtitle = "AI 每句公开发言的目标字数。说太长的会被引擎在句末裁掉"
+                        subtitle = ""
                     )
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -600,20 +564,13 @@ fun UIWerewolfSetupScreen(
                             color = UIFriendBarItemSubtitleColor
                         )
                     }
-                    // 朗读放在开局这里决定：一局可能打半小时，半夜躺在床上不想听、
-                    // 通勤路上想听，都得在「开局之前」定下来。
-                    // 进牌桌后想改，去齿轮里的对局设置——那里有同一份开关，不再顶栏放喇叭。
                     SectionTitle(
                         title = "朗读",
-                        subtitle = "把 AI 的发言念出来。音色属于每个座位自己，不在这里配"
+                        subtitle = ""
                     )
                     SetupSwitchRow(
                         title = "自动朗读",
-                        subtitle = when {
-                            !speechReady -> "语音引擎还没就绪。先打开，进牌桌后在设置面板里再拨一次即可重试"
-                            speechOn -> "只念说出口的话，思考和内心活动不念"
-                            else -> "关着也能随时在牌桌的对局设置里打开"
-                        },
+                        subtitle = if (speechReady) "仅朗读公开发言" else "语音引擎未就绪",
                         checked = speechOn,
                         onCheckedChange = onSpeechChange,
                     )
@@ -628,14 +585,47 @@ fun UIWerewolfSetupScreen(
                 checking = checking,
                 failedCount = failedCount,
                 unsupportedCount = unsupportedCount,
-                // 第一页只负责搭局，开局必须发生在第二页：打法是开局条件的一部分，
-                // 而连接自检要按打法验——两件事不能分在两道门后面
-                nextStep = setupTab == 0,
+                nextStep = false,
                 onNext = { setupTab = 1 },
-                onStart = onStart,
-                onStartAnyway = onStartAnyway
+                onStart = { launchWithGmCheck(onStart) },
+                onStartAnyway = { launchWithGmCheck(onStartAnyway) }
             )
         }
+    }
+
+    pendingStartWithoutGm?.let { startAction ->
+        com.ui.common.theme.UIIosDialog(
+            title = "还未添加裁判 / GM 小模型",
+            subtitle = "默认需要添加一个轻量小模型旁听并整理公开台账，可减少假设句和跨天时间误判。若不添加，将退回纯本地正则匹配。",
+            onDismiss = { pendingStartWithoutGm = null },
+            actions = {
+                com.ui.common.theme.UIDialogButtons(
+                    confirmText = "去添加小模型",
+                    cancelText = "不添加，用正则",
+                    onCancel = {
+                        pendingStartWithoutGm = null
+                        startAction()
+                    },
+                    onConfirm = {
+                        pendingStartWithoutGm = null
+                        onOpenGmPicker()
+                        gmPickerOpen = true
+                    }
+                )
+            }
+        )
+    }
+
+    if (gmPickerOpen) {
+        GmPickerDialog(
+            gmBrand = gmBrand,
+            gmModel = gmModel,
+            gmFriendOptions = gmFriendOptions,
+            gmProviders = gmProviders,
+            onSelect = onGmModelChange,
+            onLoadProviderModels = onLoadGmProviderModels,
+            onDismiss = { gmPickerOpen = false },
+        )
     }
 }
 
@@ -801,7 +791,7 @@ private fun SetupTabRow(
                     .clip(RoundedCornerShape(UIRadiusTab - 3.dp))
                     .then(
                         if (isSelected) {
-                            Modifier.background(UIAtelierInk)
+                            Modifier.background(UIFriendBarTabSelectedBg)
                         } else {
                             Modifier
                         }
@@ -815,7 +805,7 @@ private fun SetupTabRow(
                     style = TextStyle(
                         fontSize = 13.sp,
                         fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
-                        color = if (isSelected) UIGlassSurfaceStrong else UIFriendBarTabUnselectedText,
+                        color = if (isSelected) UIFriendBarTabSelectedText else UIFriendBarTabUnselectedText,
                     )
                 )
             }
@@ -832,11 +822,13 @@ private fun SectionTitle(title: String, subtitle: String, modifier: Modifier = M
             fontWeight = FontWeight.SemiBold,
             color = UIFriendBarTitleColor
         )
-        Text(
-            text = subtitle,
-            fontSize = 12.sp,
-            color = UIFriendBarItemSubtitleColor
-        )
+        if (subtitle.isNotBlank()) {
+            Text(
+                text = subtitle,
+                fontSize = 12.sp,
+                color = UIFriendBarItemSubtitleColor
+            )
+        }
     }
 }
 
@@ -1523,7 +1515,7 @@ private fun SetupStyleChip(
                 shape = RoundedCornerShape(UIRadiusControl)
             )
             .clickable(onClick = onClick)
-            .padding(vertical = 8.dp, horizontal = 6.dp),
+            .padding(vertical = 10.dp, horizontal = 6.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Text(
@@ -1531,11 +1523,6 @@ private fun SetupStyleChip(
             fontSize = 13.sp,
             fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
             color = if (selected) UIFriendBarTagTextBlue else UIFriendBarTitleColor
-        )
-        Text(
-            text = style.name,
-            fontSize = 9.5.sp,
-            color = UIFriendBarItemSubtitleColor
         )
     }
 }
@@ -2089,40 +2076,31 @@ private fun GmSettingCard(
     gmBrand: String,
     gmModel: String,
     gmCheck: UIWerewolfApiCheck?,
-    gmFriendOptions: List<UIWerewolfGmFriendOption>,
-    gmProviders: List<UIWerewolfGmProvider>,
     onOpenPicker: () -> Unit,
-    onSelect: (brand: String, model: String) -> Unit,
-    onLoadProviderModels: (String) -> Unit,
     onCheck: () -> Unit,
 ) {
-    var pickerOpen by remember { mutableStateOf(false) }
-    var expandedBrand by remember { mutableStateOf<String?>(null) }
     val enabled = gmBrand.isNotBlank() && gmModel.isNotBlank()
 
     Column(
         modifier = Modifier
             .fillMaxWidth()
             .uiCard(shape = RoundedCornerShape(UIRadiusCard))
-            .clickable {
-                onOpenPicker()
-                pickerOpen = true
-            }
+            .clickable { onOpenPicker() }
             .padding(horizontal = 14.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp)
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(
-                    text = if (enabled) gmModel else "不使用（纯本地规则）",
+                    text = if (enabled) gmModel else "尚未添加小模型（点击选择）",
                     fontSize = 14.sp,
                     fontWeight = FontWeight.Medium,
-                    color = UIFriendBarTitleColor,
+                    color = if (enabled) UIFriendBarTitleColor else UIFriendBarCreateButtonText,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
                 Text(
-                    text = if (enabled) "$gmBrand · 仅旁听提取台账，不带好友性格" else "零额外消耗；复杂条件句或口语可能漏抓",
+                    text = if (enabled) "$gmBrand · 仅旁听提取台账，不带好友性格" else "默认需要小模型当裁判；未添加时退回纯本地正则",
                     fontSize = 11.sp,
                     color = UIFriendBarItemSubtitleColor,
                     maxLines = 1,
@@ -2148,11 +2126,15 @@ private fun GmSettingCard(
                         .padding(horizontal = 10.dp, vertical = 4.dp)
                 )
             } else {
-                Icon(
-                    imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                    contentDescription = "选择裁判模型",
-                    tint = UIFriendBarTagTextBlue,
-                    modifier = Modifier.size(18.dp)
+                Text(
+                    text = "去添加",
+                    fontSize = 11.5.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = UIFriendBarCreateButtonText,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(50))
+                        .border(1.dp, UIFriendBarCreateButtonText.copy(alpha = 0.35f), RoundedCornerShape(50))
+                        .padding(horizontal = 10.dp, vertical = 4.dp)
                 )
             }
         }
@@ -2165,118 +2147,130 @@ private fun GmSettingCard(
             )
         }
     }
+}
 
-    if (pickerOpen) {
-        com.ui.common.theme.UIIosDialog(
-            title = "选择裁判 / GM 模型",
-            subtitle = "推荐选免费、本地 Ollama 或低延迟轻量模型",
-            onDismiss = { pickerOpen = false },
-            actions = {
-                com.ui.common.theme.UIDialogDismissButton(
-                    text = "关闭",
-                    onClick = { pickerOpen = false }
-                )
-            }
+@Composable
+private fun GmPickerDialog(
+    gmBrand: String,
+    gmModel: String,
+    gmFriendOptions: List<UIWerewolfGmFriendOption>,
+    gmProviders: List<UIWerewolfGmProvider>,
+    onSelect: (brand: String, model: String) -> Unit,
+    onLoadProviderModels: (String) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    var expandedBrand by remember { mutableStateOf<String?>(null) }
+    val enabled = gmBrand.isNotBlank() && gmModel.isNotBlank()
+
+    com.ui.common.theme.UIIosDialog(
+        title = "选择裁判 / GM 小模型",
+        subtitle = "推荐选免费、本地 Ollama 或低延迟轻量模型；不添加将退回本地正则",
+        onDismiss = onDismiss,
+        actions = {
+            com.ui.common.theme.UIDialogDismissButton(
+                text = "关闭",
+                onClick = onDismiss
+            )
+        }
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(max = 400.dp)
+                .verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(max = 400.dp)
-                    .verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                SetupPickerOptionRow(
-                    title = "不使用（纯本地规则）",
-                    subtitle = "完全离线确定性正则，零 Token 与耗时开销",
-                    selected = !enabled,
-                    enabled = true,
-                    onClick = {
-                        pickerOpen = false
-                        onSelect("", "")
-                    }
+            if (gmFriendOptions.isNotEmpty()) {
+                Text(
+                    text = "从已建好友模型快速选用（只借用模型，不带性格）",
+                    fontSize = 11.5.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = UIFriendBarItemSubtitleColor,
+                    modifier = Modifier.padding(start = 2.dp, end = 2.dp, top = 2.dp)
                 )
-                if (gmFriendOptions.isNotEmpty()) {
-                    Text(
-                        text = "从已建好友模型快速选用（只借用模型，不带性格）",
-                        fontSize = 11.5.sp,
-                        fontWeight = FontWeight.Medium,
-                        color = UIFriendBarItemSubtitleColor,
-                        modifier = Modifier.padding(start = 2.dp, end = 2.dp, top = 4.dp)
+                gmFriendOptions.forEach { opt ->
+                    val selected = gmBrand == opt.brand && gmModel == opt.model
+                    SetupPickerOptionRow(
+                        title = opt.model,
+                        subtitle = "${opt.brand} · 好友「${opt.friendNames}」在用",
+                        selected = selected,
+                        enabled = true,
+                        onClick = {
+                            onDismiss()
+                            onSelect(opt.brand, opt.model)
+                        }
                     )
-                    gmFriendOptions.forEach { opt ->
-                        val selected = gmBrand == opt.brand && gmModel == opt.model
-                        SetupPickerOptionRow(
-                            title = opt.model,
-                            subtitle = "${opt.brand} · 好友「${opt.friendNames}」在用",
-                            selected = selected,
-                            enabled = true,
-                            onClick = {
-                                pickerOpen = false
-                                onSelect(opt.brand, opt.model)
-                            }
-                        )
-                    }
                 }
-                if (gmProviders.isNotEmpty()) {
-                    Text(
-                        text = "从已配厂商 / 本地服务选用",
-                        fontSize = 11.5.sp,
-                        fontWeight = FontWeight.Medium,
-                        color = UIFriendBarItemSubtitleColor,
-                        modifier = Modifier.padding(start = 2.dp, end = 2.dp, top = 6.dp)
-                    )
-                    gmProviders.forEach { provider ->
-                        val isExpanded = expandedBrand == provider.brand
-                        SetupFoldRow(
-                            title = provider.brand,
-                            subtitle = if (provider.loading) {
-                                "正在拉取可用模型…"
+            }
+            if (gmProviders.isNotEmpty()) {
+                Text(
+                    text = "从已配厂商 / 本地服务选用",
+                    fontSize = 11.5.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = UIFriendBarItemSubtitleColor,
+                    modifier = Modifier.padding(start = 2.dp, end = 2.dp, top = 6.dp)
+                )
+                gmProviders.forEach { provider ->
+                    val isExpanded = expandedBrand == provider.brand
+                    SetupFoldRow(
+                        title = provider.brand,
+                        subtitle = if (provider.loading) {
+                            "正在拉取可用模型…"
+                        } else {
+                            provider.description.ifBlank { "${provider.models.size} 个可用模型" }
+                        },
+                        expanded = isExpanded,
+                        onToggle = {
+                            if (isExpanded) {
+                                expandedBrand = null
                             } else {
-                                provider.description.ifBlank { "${provider.models.size} 个可用模型" }
-                            },
-                            expanded = isExpanded,
-                            onToggle = {
-                                if (isExpanded) {
-                                    expandedBrand = null
-                                } else {
-                                    expandedBrand = provider.brand
-                                    onLoadProviderModels(provider.brand)
-                                }
-                            },
-                        )
-                        if (isExpanded) {
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(start = 10.dp),
-                                verticalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                if (provider.models.isEmpty()) {
-                                    Text(
-                                        text = if (provider.loading) "加载中…" else "暂未拉到模型列表，请先在设置页测试连接或用好友模型",
-                                        fontSize = 11.sp,
-                                        color = UIFriendBarItemSubtitleColor,
-                                        modifier = Modifier.padding(horizontal = 4.dp, vertical = 4.dp)
+                                expandedBrand = provider.brand
+                                onLoadProviderModels(provider.brand)
+                            }
+                        },
+                    )
+                    if (isExpanded) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(start = 10.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            if (provider.models.isEmpty()) {
+                                Text(
+                                    text = if (provider.loading) "加载中…" else "暂未拉到模型列表，请先在设置页测试连接或用好友模型",
+                                    fontSize = 11.sp,
+                                    color = UIFriendBarItemSubtitleColor,
+                                    modifier = Modifier.padding(horizontal = 4.dp, vertical = 4.dp)
+                                )
+                            } else {
+                                provider.models.forEach { modelName ->
+                                    SetupPickerOptionRow(
+                                        title = modelName,
+                                        subtitle = provider.brand,
+                                        selected = gmBrand == provider.brand && gmModel == modelName,
+                                        enabled = true,
+                                        onClick = {
+                                            onDismiss()
+                                            onSelect(provider.brand, modelName)
+                                        }
                                     )
-                                } else {
-                                    provider.models.forEach { modelName ->
-                                        SetupPickerOptionRow(
-                                            title = modelName,
-                                            subtitle = provider.brand,
-                                            selected = gmBrand == provider.brand && gmModel == modelName,
-                                            enabled = true,
-                                            onClick = {
-                                                pickerOpen = false
-                                                onSelect(provider.brand, modelName)
-                                            }
-                                        )
-                                    }
                                 }
                             }
                         }
                     }
                 }
             }
+            SetupPickerOptionRow(
+                title = "不添加裁判模型（退回本地正则）",
+                subtitle = "零额外 Token 与耗时开销；复杂条件句或口语可能漏抓/误判",
+                selected = !enabled,
+                enabled = true,
+                onClick = {
+                    onDismiss()
+                    onSelect("", "")
+                }
+            )
         }
     }
 }

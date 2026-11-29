@@ -253,6 +253,7 @@ class WerewolfPromptTest {
         assertTrue(guardPrompt.contains("守救同归"))
         assertTrue(guardPrompt.contains("上警只是举手报名"))
         assertTrue(guardPrompt.contains("双爆"))
+        assertTrue("硬规则需说明单爆顺延后次日不再重新上警，直接退水与警下投票", guardPrompt.contains("次日不再重新上警"))
         assertTrue(guardPrompt.contains("不能投自己"))
         assertTrue(guardPrompt.contains("PK 发言后不再退水"))
         assertTrue(guardPrompt.contains("先遗言、再开枪"))
@@ -367,6 +368,12 @@ class WerewolfPromptTest {
 
         val seerWithdraw = WerewolfPrompt.task(sheriffGame.copy(phase = Phase.DAY_SHERIFF_WITHDRAW), seat = 3)
         assertTrue("真预言家退水阶段应坚定争徽", seerWithdraw.contains("不要退水"))
+
+        val postponedWithdraw = WerewolfPrompt.task(
+            sheriffGame.copy(day = 2, phase = Phase.DAY_SHERIFF_WITHDRAW, sheriffElectionVoids = 1),
+            seat = 3,
+        )
+        assertTrue("顺延次日退水应说明昨天被自爆打断、跳过上警直接退水", postponedWithdraw.contains("不再重新上警"))
     }
 
     @Test
@@ -711,5 +718,33 @@ class WerewolfPromptTest {
         // 3: 守卫白天面临抗推或残局必须拍身份报逐夜守护记录
         assertTrue(guardPrompt.contains("必须立刻拍明守卫身份并报出完整的逐夜守护记录"))
         assertTrue(guardPrompt.contains("必须果断拍明守卫身份并报出完整的逐夜守护记录"))
+    }
+
+    @Test
+    fun `夜间局势明确写第X夜，上警报名无历史时不误报这是第一夜`() {
+        val night2 = standardGame().copy(day = 2, phase = Phase.NIGHT_SEER)
+        val sitNight2 = WerewolfPrompt.publicSituation(night2)
+        assertTrue("第 2 夜开头必须写第 2 夜而非第 2 天：$sitNight2", sitNight2.startsWith("【当前局势】第 2 夜"))
+
+        val signup1 = standardGame().copy(day = 1, phase = Phase.DAY_SHERIFF_SIGNUP, history = emptyList())
+        val sitSignup = WerewolfPrompt.publicSituation(signup1)
+        assertTrue("上警报名阶段应标明第 1 天：$sitSignup", sitSignup.startsWith("【当前局势】第 1 天"))
+        assertFalse("白天上警阶段绝不能说「这是第一夜」：$sitSignup", sitSignup.contains("这是第一夜"))
+    }
+
+    @Test
+    fun `第2天白天狼人私有简报引用的昨夜刀口必须是第2夜而非第1夜`() {
+        val day2 = standardGame().copy(
+            day = 2,
+            phase = Phase.DAY_DISCUSSION,
+            wolfPlan = "今晚刀 6 号，1 号继续悍跳报 6 金水。",
+            nights = listOf(
+                NightRecord(day = 1, wolfTarget = 8, deaths = emptyList()),
+                NightRecord(day = 2, wolfTarget = 6, deaths = listOf(6)),
+            ),
+        )
+        val wolfPrompt = WerewolfPrompt.systemPrompt(day2, seat = 1)
+        assertTrue("第 2 天应引用第 2 夜刀口 6 号：$wolfPrompt", wolfPrompt.contains("昨夜（第 2 夜）你们定了刀 6 号"))
+        assertFalse("第 2 天绝不能把第 1 夜刀口 8 号当成上一夜：$wolfPrompt", wolfPrompt.contains("定了刀 8 号"))
     }
 }

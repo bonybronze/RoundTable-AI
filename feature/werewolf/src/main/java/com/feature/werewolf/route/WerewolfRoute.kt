@@ -69,6 +69,12 @@ import com.ui.werewolf.data.formatSpent
 fun WerewolfRoute(
     onExit: () -> Unit,
     viewModel: WerewolfViewModel = viewModel(),
+    embeddedInHome: Boolean = false,
+    hideTopBar: Boolean = false,
+    userAvatarPath: String? = null,
+    onPickUserAvatar: () -> Unit = {},
+    launchSetupSignal: Int = 0,
+    onSubPageChange: (Boolean) -> Unit = {},
 ) {
     val friends by viewModel.friends.collectAsState()
     val summaries by viewModel.summaries.collectAsState()
@@ -96,6 +102,8 @@ fun WerewolfRoute(
     val speechBusy by viewModel.speechBusy.collectAsState()
     val speakingSeat by viewModel.speakingSeat.collectAsState()
     val notice by viewModel.notice.collectAsState()
+    val dayDraft by viewModel.dayDraft.collectAsState()
+    val nightDraft by viewModel.nightDraft.collectAsState()
     // 续档连不上时的换人面板数据。null = 不需要换人。
     val recast by viewModel.recast.collectAsState()
     // 某一步请求失败、正挂着等人重发。它不属于 controller.state（引擎根本不知道断过），
@@ -173,6 +181,21 @@ fun WerewolfRoute(
 
     LaunchedEffect(Unit) { viewModel.refresh() }
 
+    LaunchedEffect(launchSetupSignal) {
+        if (launchSetupSignal > 0) {
+            screen = WerewolfScreen.Setup
+        }
+    }
+
+    val inHistoryRoot = screen == WerewolfScreen.History &&
+        replayState == null &&
+        replaySetup == null &&
+        recordView == null
+
+    LaunchedEffect(inHistoryRoot) {
+        onSubPageChange(!inHistoryRoot)
+    }
+
     // 真正开始跑了才进对局页。
     //
     // 判断条件里带 running 而不是只看 table 非空：续档要先探活，这一步可能来回几秒，
@@ -209,8 +232,8 @@ fun WerewolfRoute(
         )
     }
 
-    // 返回键逐层退：演出 → 补替身页 → 列表翻开的复盘 → 牌桌上的复盘 → 牌桌 → 配置页 → 列表 → 退出
-    BackHandler {
+    // 返回键逐层退：演出 → 补替身页 → 列表翻开的复盘 → 牌桌上的复盘 → 牌桌 → 提示词 → 配置页 → 列表 → 退出
+    BackHandler(enabled = !embeddedInHome || !inHistoryRoot) {
         when {
             replayState != null -> viewModel.closeReplay()
             replaySetup != null -> viewModel.cancelReplaySetup()
@@ -223,6 +246,7 @@ fun WerewolfRoute(
                 viewModel.pause()
                 screen = WerewolfScreen.History
             }
+            screen == WerewolfScreen.PromptSettings -> screen = WerewolfScreen.Setup
             screen == WerewolfScreen.Setup -> screen = WerewolfScreen.History
             else -> onExit()
         }
@@ -454,6 +478,10 @@ fun WerewolfRoute(
                 recast?.gameId?.let { viewModel.swapSeatsAndResume(it, swaps) }
             },
             onDismissRecast = viewModel::clearRecast,
+            embeddedInHome = embeddedInHome,
+            hideTopBar = hideTopBar,
+            userAvatarPath = userAvatarPath,
+            onPickUserAvatar = onPickUserAvatar,
         )
 
         WerewolfScreen.Setup -> UIWerewolfSetupScreen(
@@ -700,9 +728,13 @@ fun WerewolfRoute(
                     onRetry = viewModel::retryFailedStep,
                     onGiveUpStep = viewModel::giveUpFailedStep,
                     onSwapRetrySeat = { seat -> swappingSeat = seat },
-                    // 自爆：能不能点由 live.canExplode 决定（牌桌内部再 gate 一次），
-                    // 这里只负责把动作交下去
-                    onExplode = viewModel::explodeNow,
+                    onExplode = { target -> viewModel.explodeNow(target) },
+                    onKnightDuel = { target -> viewModel.knightDuelNow(target) },
+                    dayDraft = dayDraft,
+                    nightDraft = nightDraft,
+                    onDayDraftChange = { viewModel.updateDraft(night = false, text = it) },
+                    onNightDraftChange = { viewModel.updateDraft(night = true, text = it) },
+                    gameId = state.gameId,
                 )
                 if (showPaceSheet) {
                     UIWerewolfPaceSheet(

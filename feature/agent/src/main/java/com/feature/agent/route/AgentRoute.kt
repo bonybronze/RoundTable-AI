@@ -2,6 +2,7 @@ package com.feature.agent.route
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -11,9 +12,12 @@ import androidx.compose.runtime.setValue
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.core.persona.PersonaCatalog
 import com.core.ai.model.ModelPrices
+import com.core.ai.model.VoiceCatalog
 import com.core.repository.settings.AIProviderCatalog
 import com.feature.agent.contract.AgentScreen
+import com.feature.agent.contract.AgentUiState
 import com.feature.agent.data.toUIModelGroups
+import com.feature.agent.model.Provider
 import com.feature.agent.vm.AgentViewModel
 import com.ui.agent.UIFriendChatPage
 import com.ui.agent.UIFriendCreateScreen
@@ -32,6 +36,10 @@ fun AgentRoute(
 
     LaunchedEffect(Unit) {
         if (state.loaded) viewModel.refresh()
+    }
+
+    DisposableEffect(Unit) {
+        onDispose { viewModel.stopVoicePreview() }
     }
 
     LaunchedEffect(screen) {
@@ -54,15 +62,11 @@ fun AgentRoute(
 
     when (val current = screen) {
         AgentScreen.Create -> {
-            // 只含配了 Key 的厂商：批量创建也只能在这些里面随机
-            val uiProviders = state.providers.map {
-                UIProvider(
-                    brand = it.brand,
-                    company = it.company,
-                    thinkingSwitchable = it.thinkingSwitchable,
-                    isGateway = it.isGateway
-                )
+            LaunchedEffect(Unit) {
+                viewModel.prepareCreate()
             }
+            // 只含配了 Key 的厂商：批量创建也只能在这些里面随机
+            val uiProviders = state.providers.toUIProviders()
             UIFriendCreateScreen(
                 providers = uiProviders,
                 selectedBrand = state.selectedBrand,
@@ -78,12 +82,7 @@ fun AgentRoute(
                 modelGroups = state.gatewayModels.toUIModelGroups(state.priceCurrency),
                 priceIsSnapshot = state.priceIsSnapshot,
                 priceSnapshotDate = state.priceSnapshotDate,
-                // 只有能抓定价页的平台才显示刷新按钮（硅基流动），
-                // OpenRouter 的价格跟着模型列表一起回来，没有可刷的东西
-                canRefreshPrice = state.isGateway && state.selectedProvider?.let { provider ->
-                    AIProviderCatalog.all.firstOrNull { it.name == provider.brand }
-                        ?.let { ModelPrices.canRefresh(it.id) } == true
-                } == true,
+                canRefreshPrice = canRefreshGatewayPrice(state),
                 isRefreshingPrice = state.isRefreshingPrice,
                 onRefreshPrice = viewModel::refreshPrice,
                 onPreviewVoice = viewModel::previewVoice,
@@ -166,7 +165,7 @@ fun AgentRoute(
             } else {
                 // 进详情页就查一次额度：余额见底、套餐窗口用光、方舟上的模型没开通，
                 // 这些只有在这一页才看得见，而它们直接决定「这个好友还能不能聊」。
-                LaunchedEffect(friend.id) {
+                LaunchedEffect(friend.id, friend.brand, friend.model) {
                     viewModel.loadBalance(friend.brand, friend.model)
                 }
                 UIFriendInfoScreen(
@@ -183,7 +182,8 @@ fun AgentRoute(
                     onBack = { screen = AgentScreen.Chat(friend.id) },
                     onChangeAvatar = { bytes -> viewModel.setFriendAvatar(friend.id, bytes) },
                     onRefreshBalance = { viewModel.loadBalance(friend.brand, friend.model) },
-                    onEdit = { screen = AgentScreen.Edit(friend.id) }
+                    onEdit = { screen = AgentScreen.Edit(friend.id) },
+                    voiceLabel = VoiceCatalog.labelOf(friend.ttsConfigId, friend.voiceId),
                 )
             }
         }
@@ -195,23 +195,27 @@ fun AgentRoute(
             } else if (friend == null) {
                 LaunchedEffect(Unit) { onExit() }
             } else {
-                val provider = state.providers.firstOrNull { it.brand == friend.brand }
+                LaunchedEffect(friend.id) {
+                    viewModel.prepareEdit(friend.brand, friend.model)
+                }
+                val returnFromEdit = {
+                    if (initial is AgentScreen.Edit) {
+                        onExit()
+                    } else {
+                        screen = AgentScreen.Info(friend.id)
+                    }
+                }
+                val selectedBrand = state.selectedBrand.ifBlank { friend.brand }
+                val selectedModel = state.selectedModel.ifBlank { friend.model }
                 UIFriendCreateScreen(
-                    providers = state.providers.map {
-                        UIProvider(
-                            brand = it.brand,
-                            company = it.company,
-                            thinkingSwitchable = it.thinkingSwitchable,
-                            isGateway = it.isGateway
-                        )
-                    },
-                    selectedBrand = friend.brand,
-                    onBrandSelect = {},
+                    providers = state.providers.toUIProviders(),
+                    selectedBrand = selectedBrand,
+                    onBrandSelect = viewModel::selectBrand,
                     models = state.models,
-                    selectedModel = friend.model,
-                    isLoadingModels = false,
-                    onModelSelect = {},
-                    onCancel = onExit,
+                    selectedModel = selectedModel,
+                    isLoadingModels = state.isLoadingModels,
+                    onModelSelect = viewModel::selectModel,
+                    onCancel = returnFromEdit,
                     onSubmit = { name, role, prompt, avatarBytes, thinking, voiceId, ttsConfigId ->
                         viewModel.saveFriendEdits(
                             friendId = friend.id,
@@ -221,9 +225,11 @@ fun AgentRoute(
                             avatarBytes = avatarBytes,
                             thinkingEnabled = thinking,
                             voiceId = voiceId,
-                            ttsConfigId = ttsConfigId
+                            ttsConfigId = ttsConfigId,
+                            brand = selectedBrand,
+                            model = selectedModel
                         )
-                        onExit()
+                        returnFromEdit()
                     },
                     title = "编辑 AI 好友",
                     submitLabel = "保存",
@@ -236,9 +242,15 @@ fun AgentRoute(
                     initialTtsConfigId = friend.ttsConfigId,
                     editing = true,
                     modelLabel = "${friend.brand} · ${friend.model}",
-                    thinkingSwitchable = provider?.thinkingSwitchable ?: true,
                     personas = PersonaCatalog.all,
                     personaToggleLabel = "换成内置模板",
+                    isGateway = state.isGateway,
+                    modelGroups = state.gatewayModels.toUIModelGroups(state.priceCurrency),
+                    priceIsSnapshot = state.priceIsSnapshot,
+                    priceSnapshotDate = state.priceSnapshotDate,
+                    canRefreshPrice = canRefreshGatewayPrice(state),
+                    isRefreshingPrice = state.isRefreshingPrice,
+                    onRefreshPrice = viewModel::refreshPrice,
                     onPreviewVoice = viewModel::previewVoice,
                     isPreviewingVoice = state.previewingVoice,
                     previewingVoiceId = state.previewingVoiceId,
@@ -250,3 +262,19 @@ fun AgentRoute(
         }
     }
 }
+
+private fun List<Provider>.toUIProviders(): List<UIProvider> = map {
+    UIProvider(
+        brand = it.brand,
+        company = it.company,
+        thinkingSwitchable = it.thinkingSwitchable,
+        isGateway = it.isGateway
+    )
+}
+
+/** 只有能抓定价页的聚合平台才显示刷新价格按钮（例如硅基流动；OpenRouter 随列表自带报价）。 */
+private fun canRefreshGatewayPrice(state: AgentUiState): Boolean =
+    state.isGateway && state.selectedProvider?.let { provider ->
+        AIProviderCatalog.all.firstOrNull { it.name == provider.brand }
+            ?.let { ModelPrices.canRefresh(it.id) } == true
+    } == true

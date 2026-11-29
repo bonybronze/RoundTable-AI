@@ -30,8 +30,15 @@ internal object WolfKillBrief {
         // 每条都**不带**「· 」前缀：privateBriefing 会统一加，自己再加一遍会变成「· ·」。
         if (!game.config.has(WerewolfRole.GUARD)) {
             val lines = mutableListOf<String>()
+            if (game.config.has(WerewolfRole.DREAM_WEAVER)) {
+                lines += "【本局有摄梦人】每夜被摄梦人梦游的玩家当晚免疫狼刀与毒药；平安夜不一定只是女巫救人。"
+            }
+            if (game.config.has(WerewolfRole.GARGOYLE) && !game.gargoyleJoinedPack()) {
+                lines += "【独狼石像鬼提醒】场上的石像鬼暂时不在狼聊中且彼此不认识，刀外置位时结合发言防误刀石像鬼。"
+            }
             if (game.config.has(WerewolfRole.WITCH)) {
-                lines += "【本局没有守卫】没有任何人能挡住你们的刀。平安夜只可能是女巫用了解药，" +
+                lines += "【本局没有守卫】没有任何守卫能挡住你们的刀。平安夜只可能是女巫用了解药、" +
+                    (if (game.config.has(WerewolfRole.DREAM_WEAVER)) "摄梦人梦游挡刀，" else "") +
                     "或者你们自己那一夜空刀。"
                 lines += "如果是女巫救的，那瓶解药已经空了——今晚刀谁都不会再被救第二次。"
                 if (target != null && !killed) {

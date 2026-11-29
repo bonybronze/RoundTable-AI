@@ -117,4 +117,15 @@ class ChatStreamParserTest {
             ChatStreamParser.parse("""data: {"choices":[{"delta":{"content":""}}]}"""),
         )
     }
+
+    @Test
+    fun `同一帧同时带正文与 usage 时不吞掉正文尾部`() {
+        val event = ChatStreamParser.parse(
+            """data: {"choices":[{"delta":{"content":"}"}}],"usage":{"prompt_tokens":10,"completion_tokens":5,"total_tokens":15}}"""
+        )
+        assertEquals(
+            ChatStreamEvent.Delta(content = "}", reasoning = "", usage = TokenUsage(10, 5, false)),
+            event,
+        )
+    }
 }
