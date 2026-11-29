@@ -2,7 +2,7 @@
 
 Android 端「AI 好友 / AI 智能体团队 / AI 桌游」应用：用户创建带角色设定的 AI 好友，选择模型，与它多轮对话或拉入聊天室讨论，并在首页统一管理。另有云端朗读，以及由客户端规则引擎驱动的 **AI 狼人杀** 与 **AI 谁是卧底** 双桌游模块。
 
-当前版本 **0.0.115**（`versionCode = 115`）。
+当前版本 **0.0.116**（`versionCode = 116`）。
 
 ## 当前进度
 
@@ -72,7 +72,7 @@ Gradle toolchain 目标为 JDK 21（配置见 `gradle/gradle-daemon-jvm.properti
 ```bash
 ./gradlew :app:assembleDebug
 ./gradlew :core:ai:testDebugUnitTest            # 厂商报文、流式解析、上下文预算、联网开关，225 条
-./gradlew :feature:werewolf:testDebugUnitTest   # 规则引擎 + 双波次并发 + 提示词 + 台账 + 存档，671 条
+./gradlew :feature:werewolf:testDebugUnitTest   # 规则引擎 + 双波次并发 + 提示词 + 台账 + 存档，672 条
 ./gradlew :ui:werewolf:testDebugUnitTest        # 牌桌文案、交互状态与思考气泡，34 条
 ./gradlew :feature:undercover:testDebugUnitTest # 谁是卧底规则、编排与提示词，9 条
 ```
