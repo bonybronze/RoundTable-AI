@@ -7,5 +7,13 @@
     "subtitle": "蓝白女仆装 · 鲸尾与呆毛",
     "tags": ["蓝发", "女仆装", "鲸尾"],
     "default": true
+  },
+  {
+    "id": "gemini_star",
+    "name": "Gemini 星光双马尾",
+    "modelPath": "model_gemini_star/gemini_star.model3.json",
+    "category": "原创",
+    "subtitle": "紫色双马尾 · 星光礼裙",
+    "tags": ["紫发", "双马尾", "星星"]
   }
 ]
