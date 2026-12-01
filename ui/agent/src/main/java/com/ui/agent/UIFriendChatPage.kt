@@ -51,6 +51,7 @@ import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Stop
+import androidx.compose.material.icons.outlined.Checkroom
 import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
@@ -83,6 +84,8 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.core.ai.model.ChatMessage
+import com.core.ai.model.Live2DSkin
+import com.core.ai.model.Live2DSkinCatalog
 import com.core.ai.model.TokenUsage
 import com.core.common.emotion.EmotionDetector
 import com.ui.agent.live2d.computeHeadBubbleStackPlacement
@@ -158,7 +161,12 @@ fun UIFriendChatPage(
     onRetry: () -> Unit,
     onAvatarClick: () -> Unit,
     live2dEnabled: Boolean = true,
-    onToggleLive2d: (Boolean) -> Unit = {}
+    onToggleLive2d: (Boolean) -> Unit = {},
+    live2dSkinId: String? = null,
+    live2dSkins: List<Live2DSkin> = emptyList(),
+    defaultLive2dSkinId: String? = null,
+    onSelectLive2dSkin: (String?) -> Unit = {},
+    onSetDefaultLive2dSkin: ((String) -> Unit)? = null
 ) {
     val liveThinking = streaming?.reasoning.orEmpty()
     val streamingReply = streaming?.content.orEmpty()
@@ -195,6 +203,10 @@ fun UIFriendChatPage(
 
     var headAnchor by remember { mutableStateOf(Live2DHeadAnchor()) }
     var showThoughtDialog by remember { mutableStateOf(false) }
+    var pickingSkin by remember { mutableStateOf(false) }
+    val resolvedSkin = remember(live2dSkins, live2dSkinId, defaultLive2dSkinId) {
+        Live2DSkinCatalog.resolve(live2dSkins, live2dSkinId, defaultLive2dSkinId)
+    }
     var recallDismissed by remember { mutableStateOf(false) }
     LaunchedEffect(isSending, lastThinking) {
         if (isSending || lastThinking.isNotBlank()) {
@@ -237,6 +249,8 @@ fun UIFriendChatPage(
                     onBack = onBack,
                     onAvatarClick = onAvatarClick,
                     live2dOn = true,
+                    showSkinButton = live2dSkins.isNotEmpty(),
+                    onOpenSkinPicker = { pickingSkin = true },
                     onToggleLive2D = { onToggleLive2d(false) }
                 )
 
@@ -267,6 +281,7 @@ fun UIFriendChatPage(
                                 speaking = speaking,
                                 action = live2dAction,
                                 framing = Live2DFraming.HALF_BODY,
+                                modelPath = resolvedSkin?.modelPath,
                                 onHeadAnchor = { headAnchor = it }
                             )
                             androidx.compose.animation.AnimatedVisibility(
@@ -352,6 +367,8 @@ fun UIFriendChatPage(
                     onBack = onBack,
                     onAvatarClick = onAvatarClick,
                     live2dOn = false,
+                    showSkinButton = live2dSkins.isNotEmpty(),
+                    onOpenSkinPicker = { pickingSkin = true },
                     onToggleLive2D = { onToggleLive2d(true) }
                 )
 
@@ -410,6 +427,21 @@ fun UIFriendChatPage(
                     Text("收起")
                 }
             }
+        )
+    }
+
+    if (pickingSkin && live2dSkins.isNotEmpty()) {
+        UILive2DSkinPickerSheet(
+            skins = live2dSkins,
+            currentSkinId = live2dSkinId,
+            defaultSkinId = defaultLive2dSkinId,
+            onDismiss = { pickingSkin = false },
+            onPick = { picked ->
+                onSelectLive2dSkin(picked)
+                if (!live2dEnabled) onToggleLive2d(true)
+                pickingSkin = false
+            },
+            onSetDefault = onSetDefaultLive2dSkin
         )
     }
 }
@@ -838,6 +870,8 @@ private fun ChatTopBar(
     onBack: () -> Unit,
     onAvatarClick: () -> Unit,
     live2dOn: Boolean,
+    showSkinButton: Boolean = false,
+    onOpenSkinPicker: () -> Unit = {},
     onToggleLive2D: () -> Unit
 ) {
     Row(
@@ -908,6 +942,26 @@ private fun ChatTopBar(
                     color = UIFriendBarTagTextBlue,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+        if (showSkinButton) {
+            Spacer(Modifier.width(8.dp))
+            Box(
+                modifier = Modifier
+                    .size(36.dp)
+                    .uiControl(
+                        shape = RoundedCornerShape(10.dp),
+                        color = UIGlassSurfaceStrong
+                    )
+                    .clickable(onClick = onOpenSkinPicker),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.Checkroom,
+                    contentDescription = "更换内置皮套",
+                    tint = UIFriendBarTitleColor,
+                    modifier = Modifier.size(18.dp)
                 )
             }
         }

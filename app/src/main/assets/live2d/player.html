@@ -51,6 +51,7 @@
   var lastTick = 0;
   var blinkElapsed = 0;
   var nextBlinkWait = 2800;
+  var loadToken = 0;
   var emoCur = { eyeSmile: 0, browY: 0, browR: 0, mouthForm: 0, eyeY: 0, eyeX: 0, mouthOpen: 0 };
 
   var EMOTION_PROFILES = {
@@ -63,6 +64,49 @@
     F07: { eyeSmile: 0.45, browY: -0.1, browR: -0.1, mouthForm: 0.35, eyeY: 0, eyeX: -0.25, mouthOpen: 0 },
     F08: { eyeSmile: 0, browY: -0.45, browR: -0.45, mouthForm: -0.4, eyeY: -0.15, eyeX: 0, mouthOpen: 0 }
   };
+
+  function loadModel(url) {
+    if (!app || destroyed || !url) return Promise.resolve();
+    var live2d = window.PIXI && window.PIXI.live2d;
+    if (!live2d || !live2d.Live2DModel) {
+      fail("pixi-live2d-display 未加载");
+      return Promise.resolve();
+    }
+    var token = ++loadToken;
+    MODEL_URL = url;
+    if (model) {
+      try { app.stage.removeChild(model); } catch (e) {}
+      try { model.destroy({ children: true }); } catch (e) {}
+      model = null;
+    }
+    emoCur = { eyeSmile: 0, browY: 0, browR: 0, mouthForm: 0, eyeY: 0, eyeX: 0, mouthOpen: 0 };
+    lastTick = 0;
+
+    return live2d.Live2DModel.from(url, { autoInteract: false })
+      .then(function (m) {
+        if (destroyed || token !== loadToken) {
+          try { m.destroy(); } catch (e) {}
+          return;
+        }
+        model = m;
+        app.stage.addChild(model);
+        fitModel();
+        attachHooks();
+        if (currentExpression) {
+          var pendingExpr = currentExpression;
+          currentExpression = null;
+          window.__live2dExpression(pendingExpr);
+        }
+        log("model ready: " + url);
+        window.__live2dWasReady = true;
+        if (window.__live2dReady) window.__live2dReady();
+      })
+      .catch(function (e) {
+        if (token === loadToken) {
+          fail("加载失败: " + (e && e.message ? e.message : e));
+        }
+      });
+  }
 
   function boot() {
     try {
@@ -93,42 +137,26 @@
       host.appendChild(app.view);
       log("PIXI " + PIXI.VERSION + " type=" + (app.renderer.type === 1 ? "WebGL" : "Canvas"));
 
-      return live2d.Live2DModel.from(MODEL_URL, { autoInteract: false })
-        .then(function (m) {
-          if (destroyed) { m.destroy(); return; }
-          model = m;
-          app.stage.addChild(model);
-
-          fitModel();
-          var stageEl = document.getElementById("stage");
-          if (window.ResizeObserver && stageEl) {
-            var ro = new ResizeObserver(function () {
-              resize(Math.max(stageEl.clientWidth, 1), Math.max(stageEl.clientHeight, 1));
-            });
-            ro.observe(stageEl);
-          }
-          window.addEventListener("resize", function () {
-            var nh = document.getElementById("stage");
-            if (!nh) return;
-            resize(Math.max(nh.clientWidth, 1), Math.max(nh.clientHeight, 1));
-          });
-          app.view.addEventListener("pointerdown", function (e) {
-            window.__live2dTap(e.clientX, e.clientY);
-          });
-          app.view.addEventListener("pointermove", function (e) {
-            if (e.buttons) window.__live2dTap(e.clientX, e.clientY);
-          });
-
-          attachHooks();
-          log("model ready");
-          // 标记一下：onPageFinished 可能晚于模型就绪，
-          // 桥脚本要靠这个标记补报一次，否则宿主永远等不到 ready。
-          window.__live2dWasReady = true;
-          if (window.__live2dReady) window.__live2dReady();
-        })
-        .catch(function (e) {
-          fail("加载失败: " + (e && e.message ? e.message : e));
+      var stageEl = document.getElementById("stage");
+      if (window.ResizeObserver && stageEl) {
+        var ro = new ResizeObserver(function () {
+          resize(Math.max(stageEl.clientWidth, 1), Math.max(stageEl.clientHeight, 1));
         });
+        ro.observe(stageEl);
+      }
+      window.addEventListener("resize", function () {
+        var nh = document.getElementById("stage");
+        if (!nh) return;
+        resize(Math.max(nh.clientWidth, 1), Math.max(nh.clientHeight, 1));
+      });
+      app.view.addEventListener("pointerdown", function (e) {
+        window.__live2dTap(e.clientX, e.clientY);
+      });
+      app.view.addEventListener("pointermove", function (e) {
+        if (e.buttons) window.__live2dTap(e.clientX, e.clientY);
+      });
+
+      return loadModel(MODEL_URL);
     } catch (e) {
       fail(e && e.message ? e.message : e);
     }
@@ -462,9 +490,14 @@
     try { if (model && model.focus) model.focus(x, y); } catch (e) {}
   };
 
+  /** 热切换内置皮套模型路径（无需重建 WebView）。 */
+  window.__live2dSetModel = function (nextUrl) {
+    if (!nextUrl || nextUrl === MODEL_URL) return;
+    loadModel(nextUrl);
+  };
+
   window.__live2dReload = function () {
-    if (model) { try { model.destroy(); } catch (e) {} model = null; }
-    boot();
+    loadModel(MODEL_URL);
   };
 
   boot();

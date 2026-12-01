@@ -1,0 +1,129 @@
+package com.core.ai.model
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Test
+
+class Live2DSkinCatalogTest {
+
+    @Test
+    fun `parseCatalogJson parses manifest entries and tolerates unknown fields`() {
+        val raw = """
+            [
+              {
+                "id": "deepseek_fish",
+                "name": "DeepSeek 蓝鲸鱼娘",
+                "modelPath": "model_deepseek_fish/deepseek_fish.model3.json",
+                "category": "原创",
+                "subtitle": "蓝白女仆装",
+                "tags": ["蓝发", "鲸尾"],
+                "default": true,
+                "extraField": 42
+              },
+              {
+                "id": "",
+                "name": "",
+                "modelPath": "/skins/cat_maid/cat.model3.json"
+              }
+            ]
+        """.trimIndent()
+
+        val parsed = Live2DSkinCatalog.parseCatalogJson(raw)
+
+        assertEquals(2, parsed.size)
+        assertEquals("deepseek_fish", parsed[0].id)
+        assertEquals("原创", parsed[0].category)
+        assertEquals(listOf("蓝发", "鲸尾"), parsed[0].tags)
+        assertEquals(true, parsed[0].isDefault)
+
+        assertEquals("cat_maid", parsed[1].id)
+        assertEquals("Cat Maid", parsed[1].name)
+        assertEquals("skins/cat_maid/cat.model3.json", parsed[1].modelPath)
+    }
+
+    @Test
+    fun `mergeSkins prioritizes manifest metadata and appends discovered skins`() {
+        val manifest = listOf(
+            Live2DSkin(
+                id = "deepseek_fish",
+                name = "DeepSeek 蓝鲸鱼娘",
+                modelPath = "model_deepseek_fish/deepseek_fish.model3.json",
+                category = "原创",
+                isDefault = true
+            )
+        )
+        val discovered = listOf(
+            Live2DSkin(
+                id = "deepseek_fish",
+                name = "Deepseek Fish",
+                modelPath = "model_deepseek_fish/deepseek_fish.model3.json",
+                previewPath = "model_deepseek_fish/preview.png"
+            ),
+            Live2DSkin(
+                id = "fox_miko",
+                name = "Fox Miko",
+                modelPath = "skins/fox_miko/fox_miko.model3.json",
+                category = "和风"
+            )
+        )
+
+        val merged = Live2DSkinCatalog.mergeSkins(manifest, discovered)
+
+        assertEquals(2, merged.size)
+        assertEquals("DeepSeek 蓝鲸鱼娘", merged[0].name)
+        assertEquals("model_deepseek_fish/preview.png", merged[0].previewPath)
+        assertEquals("fox_miko", merged[1].id)
+    }
+
+    @Test
+    fun `search and categories scale across 25 built-in skins`() {
+        val skins = (1..25).map { idx ->
+            val cat = when {
+                idx <= 8 -> "萌系"
+                idx <= 16 -> "古风"
+                else -> "科幻"
+            }
+            Live2DSkin(
+                id = "skin_$idx",
+                name = "角色皮套 $idx",
+                modelPath = "skins/skin_$idx/skin_$idx.model3.json",
+                category = cat,
+                subtitle = if (idx == 22) "银发机械娘" else "内置形象 $idx",
+                tags = if (idx == 7) listOf("狐耳", "巫女") else listOf(cat),
+                isDefault = idx == 1
+            )
+        }
+
+        assertEquals(listOf("萌系", "古风", "科幻"), Live2DSkinCatalog.categoriesOf(skins))
+        assertEquals(8, Live2DSkinCatalog.search(skins, "", category = "古风").size)
+        assertEquals(listOf("skin_22"), Live2DSkinCatalog.search(skins, "机械娘").map { it.id })
+        assertEquals(listOf("skin_7"), Live2DSkinCatalog.search(skins, "巫女").map { it.id })
+    }
+
+    @Test
+    fun `resolve follows friend override then global default then catalog default`() {
+        val skins = listOf(
+            Live2DSkin(id = "a", name = "A", modelPath = "a/a.model3.json", isDefault = true),
+            Live2DSkin(id = "b", name = "B", modelPath = "b/b.model3.json"),
+            Live2DSkin(id = "c", name = "C", modelPath = "c/c.model3.json")
+        )
+
+        assertNull(Live2DSkinCatalog.resolve(emptyList(), "a", "b"))
+        assertEquals("c", Live2DSkinCatalog.resolve(skins, friendSkinId = "c", defaultSkinId = "b")?.id)
+        assertEquals("b", Live2DSkinCatalog.resolve(skins, friendSkinId = null, defaultSkinId = "b")?.id)
+        assertEquals("b", Live2DSkinCatalog.resolve(skins, friendSkinId = "missing", defaultSkinId = "b")?.id)
+        assertEquals("a", Live2DSkinCatalog.resolve(skins, friendSkinId = null, defaultSkinId = null)?.id)
+    }
+
+    @Test
+    fun `displayLabel renders clear status for default explicit and missing skins`() {
+        val skins = listOf(
+            Live2DSkin(id = "fish", name = "DeepSeek 蓝鲸鱼娘", modelPath = "m/f.model3.json", isDefault = true),
+            Live2DSkin(id = "maid", name = "女仆猫娘", modelPath = "m/m.model3.json")
+        )
+
+        assertEquals("跟随默认 · DeepSeek 蓝鲸鱼娘", Live2DSkinCatalog.displayLabel(skins, null, null))
+        assertEquals("女仆猫娘", Live2DSkinCatalog.displayLabel(skins, "maid", null))
+        assertEquals("未知皮套（已回落：DeepSeek 蓝鲸鱼娘）", Live2DSkinCatalog.displayLabel(skins, "deleted_id", null))
+    }
+}

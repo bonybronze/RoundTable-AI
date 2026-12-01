@@ -7,6 +7,7 @@ import com.core.ai.factory.AIFactory
 import com.core.ai.model.ChatMessage
 import com.core.ai.model.Friend
 import com.core.ai.model.GatewayModel
+import com.core.ai.model.Live2DSkinCatalog
 import com.core.ai.model.ModelCost
 import com.core.ai.model.ModelCosts
 import com.core.ai.model.ModelPrice
@@ -99,7 +100,17 @@ class AgentViewModel(application: Application) : BaseViewModel(application) {
             runCatching { priceRefresher.restore() }
             runCatching { priceRefresher.refreshIfNeeded() }
             val live2dEnabled = runCatching { uiPreferences.isLive2dEnabled() }.getOrDefault(true)
-            _uiState.update { it.copy(live2dEnabled = live2dEnabled) }
+            val defaultSkinId = runCatching { uiPreferences.defaultLive2dSkinId() }.getOrNull()
+            val live2dSkins = withContext(Dispatchers.IO) {
+                runCatching { Live2DSkinCatalog.all(application) }.getOrDefault(emptyList())
+            }
+            _uiState.update {
+                it.copy(
+                    live2dEnabled = live2dEnabled,
+                    live2dSkins = live2dSkins,
+                    defaultLive2dSkinId = defaultSkinId
+                )
+            }
             loadFriends()
             refreshProviders()
             // 批量创建面板要列「已经配好的语音服务」，冷启动时快照还是空的
@@ -504,6 +515,28 @@ class AgentViewModel(application: Application) : BaseViewModel(application) {
         }
     }
 
+    fun setFriendLive2dSkin(friendId: String, skinId: String?) {
+        val normalized = skinId?.takeIf { it.isNotBlank() }
+        _uiState.update { state ->
+            state.copy(
+                friends = state.friends.map { friend ->
+                    if (friend.id == friendId) friend.copy(live2dSkinId = normalized) else friend
+                }
+            )
+        }
+        viewModelScope.launch {
+            runCatching { friendRepository.updateLive2dSkin(friendId, normalized) }
+        }
+    }
+
+    fun setDefaultLive2dSkin(skinId: String?) {
+        val normalized = skinId?.takeIf { it.isNotBlank() }
+        _uiState.update { it.copy(defaultLive2dSkinId = normalized) }
+        viewModelScope.launch {
+            runCatching { uiPreferences.setDefaultLive2dSkinId(normalized) }
+        }
+    }
+
     fun stopVoicePreview() {
         previewPlayer.stop()
     }
@@ -573,6 +606,7 @@ class AgentViewModel(application: Application) : BaseViewModel(application) {
         thinkingEnabled: Boolean = false,
         voiceId: String? = null,
         ttsConfigId: String? = null,
+        live2dSkinId: String? = null,
     ): Friend? {
         val trimmedName = name.trim()
         if (trimmedName.isEmpty()) return null
@@ -589,7 +623,8 @@ class AgentViewModel(application: Application) : BaseViewModel(application) {
             model = state.selectedModel.ifBlank { provider?.defaultModel.orEmpty() },
             thinkingEnabled = thinkingEnabled,
             voiceId = voiceId,
-            ttsConfigId = ttsConfigId
+            ttsConfigId = ttsConfigId,
+            live2dSkinId = live2dSkinId?.takeIf { it.isNotBlank() }
         )
         _uiState.update {
             it.copy(
@@ -715,6 +750,7 @@ class AgentViewModel(application: Application) : BaseViewModel(application) {
         ttsConfigId: String?,
         brand: String,
         model: String,
+        live2dSkinId: String? = null,
     ) {
         val trimmedName = name.trim()
         if (trimmedName.isEmpty()) return
@@ -740,7 +776,8 @@ class AgentViewModel(application: Application) : BaseViewModel(application) {
                             model = resolvedModel,
                             thinkingEnabled = thinkingEnabled,
                             voiceId = voiceId,
-                            ttsConfigId = ttsConfigId
+                            ttsConfigId = ttsConfigId,
+                            live2dSkinId = live2dSkinId?.takeIf { it.isNotBlank() }
                         )
                     } else {
                         friend
