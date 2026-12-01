@@ -2,6 +2,7 @@ package com.ui.agent
 
 import android.annotation.SuppressLint
 import android.graphics.Color
+import android.net.Uri
 import android.os.Handler
 import android.os.Looper
 import android.view.ViewGroup
@@ -24,6 +25,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.viewinterop.AndroidView
 import com.core.common.emotion.Emotion
 import com.ui.agent.live2d.Live2DEmotionMap
+import org.json.JSONObject
 
 /**
  * Live2D 立绘播放器。
@@ -64,6 +66,7 @@ enum class Live2DAction(val jsValue: String) {
  * @param emotion 当前该显示的情绪；变化时切表情。
  * @param speaking 是否正在「说话」，为 true 时驱动张嘴口型。
  * @param framing 取景模式：默认 [Live2DFraming.HALF_BODY]（半身皮套）。
+ * @param modelPath 相对于 `assets/live2d/` 的 `.model3.json` 路径；为空时使用播放器内置默认模型。
  * @param onHeadAnchor 模型每次排版后上报头部在舞台内的归一化位置，便于把思考气泡钉在头顶附近。
  * @param onModelReady 模型加载完成时回调，便于外部知道何时可以下发表情。
  */
@@ -75,6 +78,7 @@ fun UILive2DView(
     speaking: Boolean = false,
     action: Live2DAction = if (speaking) Live2DAction.SPEAKING else Live2DAction.IDLE,
     framing: Live2DFraming = Live2DFraming.HALF_BODY,
+    modelPath: String? = null,
     onHeadAnchor: (Live2DHeadAnchor) -> Unit = {},
     onError: (String) -> Unit = {},
     onModelReady: () -> Unit = {}
@@ -88,6 +92,7 @@ fun UILive2DView(
     // 模型没加载完就 evaluateJavascript 会被静默丢掉，所以要用 ready 拦住。
     var webView by remember { mutableStateOf<WebView?>(null) }
     var ready by remember { mutableStateOf(false) }
+    var appliedModelPath by remember { mutableStateOf(modelPath) }
 
     // 桥必须捕获当前这棵 Composition 的状态，不能放文件级全局：
     // 否则同时出现两个立绘时回调会互相覆盖。
@@ -184,7 +189,12 @@ fun UILive2DView(
                     }
                 }
 
-                loadUrl(PLAYER_URL)
+                val initialUrl = if (!modelPath.isNullOrBlank()) {
+                    "$PLAYER_URL?model=${Uri.encode(modelPath)}"
+                } else {
+                    PLAYER_URL
+                }
+                loadUrl(initialUrl)
             }.also { webView = it }
         },
         onRelease = { view ->
@@ -232,6 +242,18 @@ fun UILive2DView(
         if (!ready) return@LaunchedEffect
         webView?.evaluateJavascript(
             "window.__live2dAction && window.__live2dAction('${action.jsValue}')",
+            null
+        )
+    }
+
+    // 运行期切换内置皮套（无需重建 WebView）
+    LaunchedEffect(modelPath, ready) {
+        val next = modelPath?.takeIf { it.isNotBlank() } ?: return@LaunchedEffect
+        if (!ready || next == appliedModelPath) return@LaunchedEffect
+        appliedModelPath = next
+        val quoted = JSONObject.quote(next)
+        webView?.evaluateJavascript(
+            "window.__live2dSetModel && window.__live2dSetModel($quoted)",
             null
         )
     }

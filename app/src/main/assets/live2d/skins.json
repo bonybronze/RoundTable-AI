@@ -1,0 +1,11 @@
+[
+  {
+    "id": "deepseek_fish",
+    "name": "DeepSeek 蓝鲸鱼娘",
+    "modelPath": "model_deepseek_fish/deepseek_fish.model3.json",
+    "category": "原创",
+    "subtitle": "蓝白女仆装 · 鲸尾与呆毛",
+    "tags": ["蓝发", "女仆装", "鲸尾"],
+    "default": true
+  }
+]

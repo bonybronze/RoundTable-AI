@@ -61,6 +61,8 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.core.ai.model.Live2DSkin
+import com.core.ai.model.Live2DSkinCatalog
 import com.core.persona.Persona
 import com.core.persona.PersonaCategory
 import com.ui.agent.data.UIModelGroup
@@ -106,7 +108,16 @@ fun UIFriendCreateScreen(
     isLoadingModels: Boolean,
     onModelSelect: (String) -> Unit,
     onCancel: () -> Unit,
-    onSubmit: (name: String, role: String, prompt: String, avatarBytes: ByteArray?, thinkingEnabled: Boolean, voiceId: String?, ttsConfigId: String?) -> Unit,
+    onSubmit: (
+        name: String,
+        role: String,
+        prompt: String,
+        avatarBytes: ByteArray?,
+        thinkingEnabled: Boolean,
+        voiceId: String?,
+        ttsConfigId: String?,
+        live2dSkinId: String?
+    ) -> Unit,
     title: String = "创建 AI 好友",
     submitLabel: String = "创建并开始聊天",
     initialName: String = "",
@@ -116,6 +127,9 @@ fun UIFriendCreateScreen(
     initialThinking: Boolean = false,
     initialVoiceId: String? = null,
     initialTtsConfigId: String? = null,
+    initialLive2dSkinId: String? = null,
+    live2dSkins: List<Live2DSkin> = emptyList(),
+    defaultLive2dSkinId: String? = null,
     editing: Boolean = false,
     modelLabel: String? = null,
     thinkingSwitchable: Boolean = true,
@@ -186,6 +200,7 @@ fun UIFriendCreateScreen(
     var thinking by rememberSaveable(initialThinking) { mutableStateOf(initialThinking) }
     var voiceId by rememberSaveable(initialVoiceId) { mutableStateOf(initialVoiceId) }
     var ttsConfigId by rememberSaveable(initialTtsConfigId) { mutableStateOf(initialTtsConfigId) }
+    var live2dSkinId by rememberSaveable(initialLive2dSkinId) { mutableStateOf(initialLive2dSkinId) }
     /*
      * 内置列表里没有的音色一律当「自定义」处理——旧角色存的音色、用户从控制台
      * 抄来的复刻音色都走这条。内置列表永远追不上各家音色库（克隆音色、国际站、
@@ -194,6 +209,7 @@ fun UIFriendCreateScreen(
      */
     val voiceBuiltIn = VoiceCatalog.isBuiltIn(ttsConfigId, voiceId)
     var pickingVoice by remember { mutableStateOf(false) }
+    var pickingSkin by remember { mutableStateOf(false) }
     var pickingModel by remember { mutableStateOf(false) }
     var pickingPersona by remember { mutableStateOf(false) }
     var pickingBatch by remember { mutableStateOf(false) }
@@ -502,6 +518,50 @@ fun UIFriendCreateScreen(
                             color = UIFriendBarRed
                         )
                     }
+                    if (live2dSkins.isNotEmpty()) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp)
+                                .height(0.75.dp)
+                                .background(UISeparator)
+                        )
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { pickingSkin = true }
+                                .padding(start = 16.dp, end = 12.dp, top = 11.dp, bottom = 11.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "内置皮套",
+                                    fontSize = 14.5.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    color = UIFriendBarTitleColor
+                                )
+                                Spacer(Modifier.height(2.dp))
+                                val skinLabel = Live2DSkinCatalog.displayLabel(
+                                    skins = live2dSkins,
+                                    friendSkinId = live2dSkinId,
+                                    defaultSkinId = defaultLive2dSkinId
+                                )
+                                Text(
+                                    text = "$skinLabel（共 ${live2dSkins.size} 款内置可选）",
+                                    fontSize = 12.sp,
+                                    color = UIFriendBarItemMetaColor,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            Text(
+                                text = "更换 ›",
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = UIFriendBarTagTextBlue
+                            )
+                        }
+                    }
                 }
             }
 
@@ -535,7 +595,7 @@ fun UIFriendCreateScreen(
                             }
                         )
                         .clickable(enabled = canSubmit) {
-                            onSubmit(name, role, prompt, avatarBytes, thinking, voiceId, ttsConfigId)
+                            onSubmit(name, role, prompt, avatarBytes, thinking, voiceId, ttsConfigId, live2dSkinId)
                         },
                     contentAlignment = Alignment.Center
                 ) {
@@ -606,6 +666,19 @@ fun UIFriendCreateScreen(
                     voiceId = null
                     onClearPreviewError()
                 }
+            }
+        )
+    }
+
+    if (pickingSkin) {
+        UILive2DSkinPickerSheet(
+            skins = live2dSkins,
+            currentSkinId = live2dSkinId,
+            defaultSkinId = defaultLive2dSkinId,
+            onDismiss = { pickingSkin = false },
+            onPick = { picked ->
+                live2dSkinId = picked
+                pickingSkin = false
             }
         )
     }

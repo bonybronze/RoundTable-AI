@@ -33,11 +33,16 @@ class FriendRepository(context: Context) {
             model = entity.model,
             thinkingEnabled = entity.thinkingEnabled,
             voiceId = entity.voiceId,
-            ttsConfigId = entity.ttsConfigId
+            ttsConfigId = entity.ttsConfigId,
+            live2dSkinId = entity.live2dSkinId
         )
         if (updated == 0) {
             dao.insertFriend(entity)
         }
+    }
+
+    suspend fun updateLive2dSkin(friendId: String, skinId: String?) {
+        dao.updateLive2dSkin(friendId, skinId)
     }
 
     suspend fun appendMessage(friendId: String, message: StoredMessage) {

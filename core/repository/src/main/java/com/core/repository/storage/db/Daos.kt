@@ -38,7 +38,7 @@ interface FriendDao {
         "UPDATE friends SET name = :name, role = :role, prompt = :prompt, " +
             "brand = :brand, company = :company, model = :model, " +
             "thinkingEnabled = :thinkingEnabled, voiceId = :voiceId, " +
-            "ttsConfigId = :ttsConfigId WHERE id = :id"
+            "ttsConfigId = :ttsConfigId, live2dSkinId = :live2dSkinId WHERE id = :id"
     )
     suspend fun updateProfile(
         id: String,
@@ -50,8 +50,12 @@ interface FriendDao {
         model: String,
         thinkingEnabled: Boolean,
         voiceId: String?,
-        ttsConfigId: String?
+        ttsConfigId: String?,
+        live2dSkinId: String?
     ): Int
+
+    @Query("UPDATE friends SET live2dSkinId = :skinId WHERE id = :id")
+    suspend fun updateLive2dSkin(id: String, skinId: String?)
 
     /** 新建好友时才走插入。 */
     @Insert(onConflict = OnConflictStrategy.IGNORE)

@@ -22,6 +22,8 @@ data class Friend(
     val voiceId: String? = null,
     /** 朗读用哪套 TTS 配置（TTSProvider.id）。null = 跟随默认配置。 */
     val ttsConfigId: String? = null,
+    /** 内置 Live2D 皮套 id。null = 跟随默认皮套。 */
+    val live2dSkinId: String? = null,
     val messages: List<ChatMessage> = emptyList()
 ) {
     /**

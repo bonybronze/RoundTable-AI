@@ -26,6 +26,7 @@ class FriendStoreSerializationTest {
                 model = "deepseek-flash",
                 thinkingEnabled = true,
                 avatarPath = "/data/user/0/com.yetote.aifriend/files/avatars/1_1.jpg",
+                live2dSkinId = "deepseek_fish",
                 messages = listOf(
                     StoredMessage(role = "user", content = "你好"),
                     StoredMessage(role = "assistant", content = "你好呀")
