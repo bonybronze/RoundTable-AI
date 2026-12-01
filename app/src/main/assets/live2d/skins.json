@@ -23,5 +23,13 @@
     "category": "奇幻",
     "subtitle": "蓝紫长发 · 星形发饰与猫尾",
     "tags": ["猫耳", "星星", "猫尾"]
+  },
+  {
+    "id": "claude",
+    "name": "Claude 琥珀缎带",
+    "modelPath": "model_claude/claude.model3.json",
+    "category": "洋装",
+    "subtitle": "橙色长发 · 黑金缎带与白色礼裙",
+    "tags": ["橙发", "蝴蝶结", "礼裙"]
   }
 ]
