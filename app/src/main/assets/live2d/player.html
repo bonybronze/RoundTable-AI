@@ -510,7 +510,7 @@
     var m = computeUpperBodyMetrics(im, baseW, baseH);
     var bustH = Math.max(m.hb.height * 1.55, m.upperH * 0.84);
     var halfSpan = Math.max(m.hb.width * 1.45, (m.headCenterX - m.art.minX) * 0.72, (m.art.maxX - m.headCenterX) * 0.72, 1);
-    var scale = Math.min((h * 0.90) / bustH, (w * 0.44) / halfSpan);
+    var scale = Math.min((h * 0.90) / bustH, (w * 0.47) / halfSpan);
     model.scale.set(scale);
     model.x = w * 0.5 - m.headCenterX * scale;
     model.y = h * 0.05 - m.crownY * scale;
