@@ -69,9 +69,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.TextStyle
@@ -476,7 +480,20 @@ private fun DialogueDockCard(
         MessageTimeline(
             modifier = Modifier
                 .fillMaxWidth()
-                .weight(1f),
+                .weight(1f)
+                .graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen)
+                .drawWithContent {
+                    drawContent()
+                    drawRect(
+                        brush = Brush.verticalGradient(
+                            0.0f to Color.Transparent,
+                            0.12f to Color.Black,
+                            0.94f to Color.Black,
+                            1.0f to Color.Black.copy(alpha = 0.35f)
+                        ),
+                        blendMode = BlendMode.DstIn
+                    )
+                },
             friendName = friendName,
             role = role,
             avatarPath = avatarPath,
@@ -518,9 +535,10 @@ private fun HeadBubbleStack(
     onDismissThoughtRecall: () -> Unit
 ) {
     val density = LocalDensity.current
-    val marginPx = with(density) { 10.dp.roundToPx() }
-    val gapAboveCrownPx = with(density) { 18.dp.roundToPx() }
-    val defaultStackWidthPx = with(density) { 210.dp.roundToPx() }
+    val marginPx = with(density) { 12.dp.roundToPx() }
+    val topMarginPx = with(density) { 26.dp.roundToPx() }
+    val gapAboveCrownPx = with(density) { 24.dp.roundToPx() }
+    val defaultStackWidthPx = with(density) { 196.dp.roundToPx() }
     val defaultStackHeightPx = with(density) { 56.dp.roundToPx() }
 
     var stackSize by remember { mutableStateOf(IntSize.Zero) }
@@ -530,6 +548,7 @@ private fun HeadBubbleStack(
         headAnchor,
         stackSize,
         marginPx,
+        topMarginPx,
         gapAboveCrownPx
     ) {
         computeHeadBubbleStackPlacement(
@@ -539,7 +558,8 @@ private fun HeadBubbleStack(
             stackWidthPx = if (stackSize.width > 0) stackSize.width else defaultStackWidthPx,
             stackHeightPx = if (stackSize.height > 0) stackSize.height else defaultStackHeightPx,
             marginPx = marginPx,
-            gapAboveCrownPx = gapAboveCrownPx
+            gapAboveCrownPx = gapAboveCrownPx,
+            topMarginPx = topMarginPx
         )
     }
 
@@ -599,8 +619,8 @@ private fun HeadBubbleStack(
                 .offset { animatedStackOffset }
                 .onSizeChanged { stackSize = it }
                 .heightIn(max = maxSkyDp)
-                .widthIn(min = 104.dp, max = 276.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
+                .widthIn(min = 104.dp, max = 216.dp),
+            horizontalAlignment = Alignment.Start,
             verticalArrangement = Arrangement.spacedBy(6.dp, Alignment.Bottom)
         ) {
             if (showThoughtItem) {
@@ -773,8 +793,10 @@ private fun MessageTimeline(
         state = listState,
         modifier = modifier.onSizeChanged { listHeight = it.height },
         contentPadding = PaddingValues(
-            horizontal = if (compactMode) 12.dp else 16.dp,
-            vertical = if (compactMode) 8.dp else 16.dp
+            start = if (compactMode) 12.dp else 16.dp,
+            end = if (compactMode) 12.dp else 16.dp,
+            top = if (compactMode) 18.dp else 16.dp,
+            bottom = if (compactMode) 10.dp else 16.dp
         ),
         verticalArrangement = Arrangement.spacedBy(if (compactMode) 10.dp else 12.dp)
     ) {
