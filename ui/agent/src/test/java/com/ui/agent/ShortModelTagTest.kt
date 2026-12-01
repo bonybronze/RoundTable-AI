@@ -36,6 +36,12 @@ class ShortModelTagTest {
     }
 
     @Test
+    fun `聚合网关带渠道前缀时去掉渠道号`() {
+        assertEquals("gpt-5.6", shortModelTag("@g_d33504::gpt-5.6"))
+        assertEquals("DeepSeek-R1", shortModelTag("@g_01::deepseek-ai/DeepSeek-R1"))
+    }
+
+    @Test
     fun `空值和纯空白返回空串`() {
         assertEquals("", shortModelTag(""))
         assertEquals("", shortModelTag("   "))

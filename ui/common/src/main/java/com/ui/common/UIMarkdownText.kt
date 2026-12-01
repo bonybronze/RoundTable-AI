@@ -33,6 +33,7 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.ParagraphStyle
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -308,6 +309,8 @@ fun UIMarkdownText(
     modifier: Modifier = Modifier,
     trailing: String = "",
     enableCodeBlocks: Boolean = true,
+    maxLines: Int = Int.MAX_VALUE,
+    overflow: TextOverflow = TextOverflow.Clip,
 ) {
     val blocks = remember(text, enableCodeBlocks) {
         if (enableCodeBlocks && text.contains("```")) {
@@ -327,6 +330,8 @@ fun UIMarkdownText(
             fontSize = baseSize,
             lineHeight = baseLineHeight,
             color = color,
+            maxLines = maxLines,
+            overflow = overflow,
         )
         return
     }

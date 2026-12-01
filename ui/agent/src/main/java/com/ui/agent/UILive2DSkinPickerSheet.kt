@@ -83,6 +83,7 @@ import com.ui.common.theme.UIFriendBarTagTextBlue
 import com.ui.common.theme.UIFriendBarTitleColor
 import com.ui.common.theme.UIGlassStroke
 import com.ui.common.theme.UIGlassSurfaceStrong
+import com.ui.common.theme.UIIsDarkTheme
 import com.ui.common.theme.UIRadiusControl
 import com.ui.common.theme.UISeparator
 import com.ui.common.theme.UISheetDialog
@@ -372,7 +373,8 @@ private fun BuiltInSkinGridCard(
     onClick: () -> Unit,
     onSetDefault: (() -> Unit)?
 ) {
-    val accentColors = remember(skin.id) { cardTintFor(skin.id) }
+    val isDark = UIIsDarkTheme
+    val accentColors = remember(skin.id, isDark) { cardTintFor(skin.id, isDark) }
     val previewBitmap = rememberSkinPreviewBitmap(skin.previewPath, cachedFilePath)
 
     Column(
@@ -419,7 +421,10 @@ private fun BuiltInSkinGridCard(
                         .align(Alignment.TopStart)
                         .padding(6.dp)
                         .clip(RoundedCornerShape(6.dp))
-                        .background(Color.White.copy(alpha = 0.86f))
+                        .background(
+                            if (isDark) Color(0xCC161829) else Color.White.copy(alpha = 0.88f)
+                        )
+                        .border(0.6.dp, UIGlassStroke, RoundedCornerShape(6.dp))
                         .padding(horizontal = 6.dp, vertical = 2.dp)
                 ) {
                     Text(
@@ -679,14 +684,24 @@ private const val PREVIEW_BRIDGE_JS = """
 })();
 """
 
-private fun cardTintFor(id: String): List<Color> {
-    val palette = listOf(
-        listOf(Color(0xFFE7F0FF), Color(0xFFD5E4FF)),
-        listOf(Color(0xFFEAF6EE), Color(0xFFD6ECD9)),
-        listOf(Color(0xFFFFF1E6), Color(0xFFFFE1CA)),
-        listOf(Color(0xFFF3ECFF), Color(0xFFE4D8FF)),
-        listOf(Color(0xFFE6F6F8), Color(0xFFCDECEF))
-    )
+private fun cardTintFor(id: String, isDark: Boolean): List<Color> {
+    val palette = if (isDark) {
+        listOf(
+            listOf(Color(0xFF212642), Color(0xFF171B30)),
+            listOf(Color(0xFF1E2B3A), Color(0xFF151E2B)),
+            listOf(Color(0xFF2B223C), Color(0xFF1D162B)),
+            listOf(Color(0xFF262442), Color(0xFF1A182E)),
+            listOf(Color(0xFF1C2C38), Color(0xFF142029))
+        )
+    } else {
+        listOf(
+            listOf(Color(0xFFE7F0FF), Color(0xFFD5E4FF)),
+            listOf(Color(0xFFEAF6EE), Color(0xFFD6ECD9)),
+            listOf(Color(0xFFFFF1E6), Color(0xFFFFE1CA)),
+            listOf(Color(0xFFF3ECFF), Color(0xFFE4D8FF)),
+            listOf(Color(0xFFE6F6F8), Color(0xFFCDECEF))
+        )
+    }
     val idx = (id.hashCode() and 0x7fffffff) % palette.size
     return palette[idx]
 }
