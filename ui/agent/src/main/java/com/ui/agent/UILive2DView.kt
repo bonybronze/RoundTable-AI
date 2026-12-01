@@ -40,8 +40,8 @@ import org.json.JSONObject
  * 由 [shouldInterceptRequest] 自己从 assets 读，给页面一个正常的同源环境。
  * 没有用 androidx.webkit 的 WebViewAssetLoader，是为了不引入新的离线依赖。
  */
-private const val ASSET_HOST = "appassets.androidplatform.net"
-private const val PLAYER_URL = "https://$ASSET_HOST/live2d/player.html"
+internal const val LIVE2D_ASSET_HOST = "appassets.androidplatform.net"
+internal const val LIVE2D_PLAYER_URL = "https://$LIVE2D_ASSET_HOST/live2d/player.html"
 private const val TAG = "Live2D"
 
 /** Live2D 模型头部在舞台容器内的归一化锚点 `[0f..1f]`。 */
@@ -159,8 +159,8 @@ fun UILive2DView(
                         request: WebResourceRequest
                     ): WebResourceResponse? {
                         val url = request.url
-                        if (url.host != ASSET_HOST) return null
-                        return readAsset(context, url.path)
+                        if (url.host != LIVE2D_ASSET_HOST) return null
+                        return readLive2DAsset(context, url.path)
                     }
 
                     override fun onPageFinished(view: WebView, url: String?) {
@@ -190,9 +190,9 @@ fun UILive2DView(
                 }
 
                 val initialUrl = if (!modelPath.isNullOrBlank()) {
-                    "$PLAYER_URL?model=${Uri.encode(modelPath)}"
+                    "$LIVE2D_PLAYER_URL?model=${Uri.encode(modelPath)}"
                 } else {
-                    PLAYER_URL
+                    LIVE2D_PLAYER_URL
                 }
                 loadUrl(initialUrl)
             }.also { webView = it }
@@ -294,7 +294,7 @@ private const val BRIDGE_JS = """
 """
 
 /** 把 assets/live2d 下的文件按请求路径读出来。 */
-private fun readAsset(
+internal fun readLive2DAsset(
     context: android.content.Context,
     path: String?
 ): WebResourceResponse? {

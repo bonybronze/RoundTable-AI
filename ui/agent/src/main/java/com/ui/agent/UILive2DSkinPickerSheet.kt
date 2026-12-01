@@ -1,6 +1,16 @@
 package com.ui.agent
 
+import android.annotation.SuppressLint
 import android.graphics.BitmapFactory
+import android.graphics.Color as AndroidColor
+import android.os.Handler
+import android.os.Looper
+import android.webkit.JavascriptInterface
+import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
+import android.webkit.WebSettings
+import android.webkit.WebView
+import android.webkit.WebViewClient
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -15,6 +25,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
@@ -33,15 +44,21 @@ import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
@@ -54,8 +71,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.viewinterop.AndroidView
 import com.core.ai.model.Live2DSkin
 import com.core.ai.model.Live2DSkinCatalog
+import com.ui.agent.live2d.Live2DPreviewStore
 import com.ui.common.theme.UIAtelierSand
 import com.ui.common.theme.UIFriendBarItemMetaColor
 import com.ui.common.theme.UIFriendBarSubtitleColor
@@ -67,8 +86,12 @@ import com.ui.common.theme.UIGlassSurfaceStrong
 import com.ui.common.theme.UIRadiusControl
 import com.ui.common.theme.UISeparator
 import com.ui.common.theme.UISheetDialog
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+import org.json.JSONObject
 
 /**
  * 内置 Live2D 皮套选择面板（针对 20+ 内置皮套优化，支持搜索与分类筛选，仅展示应用内置资源，不提供用户上传）。
@@ -82,8 +105,20 @@ fun UILive2DSkinPickerSheet(
     onPick: (String?) -> Unit,
     onSetDefault: ((String) -> Unit)? = null,
 ) {
+    val context = LocalContext.current
     var query by rememberSaveable { mutableStateOf("") }
     var selectedCategory by rememberSaveable { mutableStateOf<String?>(null) }
+
+    val cachedPreviews by Live2DPreviewStore.observe().collectAsState()
+    var attemptedIds by remember { mutableStateOf<Set<String>>(emptySet()) }
+
+    LaunchedEffect(skins) {
+        Live2DPreviewStore.warmUp(context, skins)
+    }
+
+    val pendingSkins = remember(skins, cachedPreviews, attemptedIds) {
+        skins.filter { it.previewPath == null && cachedPreviews[it.id] == null && it.id !in attemptedIds }
+    }
 
     val categories = remember(skins) { Live2DSkinCatalog.categoriesOf(skins) }
     val effectiveCategory = if (query.isBlank()) selectedCategory else null
@@ -223,6 +258,7 @@ fun UILive2DSkinPickerSheet(
                 val isDefault = defaultSkin?.id == skin.id
                 BuiltInSkinGridCard(
                     skin = skin,
+                    cachedFilePath = cachedPreviews[skin.id],
                     selected = isSelected,
                     isGlobalDefault = isDefault,
                     onClick = { onPick(skin.id) },
@@ -245,6 +281,14 @@ fun UILive2DSkinPickerSheet(
                     }
                 }
             }
+        }
+
+        if (pendingSkins.isNotEmpty()) {
+            Live2DPreviewGenerator(
+                allSkins = skins,
+                pendingSkins = pendingSkins,
+                onSkinFinished = { id -> attemptedIds = attemptedIds + id }
+            )
         }
     }
 }
@@ -322,13 +366,14 @@ private fun FollowDefaultSkinRow(
 @Composable
 private fun BuiltInSkinGridCard(
     skin: Live2DSkin,
+    cachedFilePath: String?,
     selected: Boolean,
     isGlobalDefault: Boolean,
     onClick: () -> Unit,
     onSetDefault: (() -> Unit)?
 ) {
     val accentColors = remember(skin.id) { cardTintFor(skin.id) }
-    val previewBitmap = rememberSkinPreviewBitmap(skin.previewPath)
+    val previewBitmap = rememberSkinPreviewBitmap(skin.previewPath, cachedFilePath)
 
     Column(
         modifier = Modifier
@@ -346,7 +391,7 @@ private fun BuiltInSkinGridCard(
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(82.dp)
+                .height(124.dp)
                 .clip(RoundedCornerShape(12.dp))
                 .background(Brush.linearGradient(accentColors))
         ) {
@@ -354,7 +399,8 @@ private fun BuiltInSkinGridCard(
                 Image(
                     bitmap = previewBitmap,
                     contentDescription = skin.name,
-                    contentScale = ContentScale.Crop,
+                    contentScale = ContentScale.Fit,
+                    alignment = Alignment.BottomCenter,
                     modifier = Modifier.fillMaxSize()
                 )
             } else {
@@ -479,23 +525,159 @@ private fun SelectedCheckBadge() {
 }
 
 @Composable
-private fun rememberSkinPreviewBitmap(previewPath: String?): ImageBitmap? {
+private fun rememberSkinPreviewBitmap(
+    assetPreviewPath: String?,
+    cachedFilePath: String?
+): ImageBitmap? {
     val context = LocalContext.current
-    val state by produceState<ImageBitmap?>(initialValue = null, previewPath) {
-        value = if (previewPath.isNullOrBlank()) {
-            null
-        } else {
-            withContext(Dispatchers.IO) {
+    val state by produceState<ImageBitmap?>(
+        initialValue = null,
+        assetPreviewPath,
+        cachedFilePath
+    ) {
+        value = withContext(Dispatchers.IO) {
+            val fromAsset = assetPreviewPath?.takeIf { it.isNotBlank() }?.let { rel ->
                 runCatching {
-                    context.assets.open("live2d/$previewPath").use { stream ->
+                    context.assets.open("live2d/$rel").use { stream ->
                         BitmapFactory.decodeStream(stream)?.asImageBitmap()
                     }
+                }.getOrNull()
+            }
+            fromAsset ?: cachedFilePath?.takeIf { it.isNotBlank() }?.let { path ->
+                runCatching {
+                    BitmapFactory.decodeFile(path)?.asImageBitmap()
                 }.getOrNull()
             }
         }
     }
     return state
 }
+
+@SuppressLint("SetJavaScriptEnabled")
+@Composable
+private fun Live2DPreviewGenerator(
+    allSkins: List<Live2DSkin>,
+    pendingSkins: List<Live2DSkin>,
+    onSkinFinished: (String) -> Unit
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val mainHandler = remember { Handler(Looper.getMainLooper()) }
+    var webView by remember { mutableStateOf<WebView?>(null) }
+    var ready by remember { mutableStateOf(false) }
+    var activeSignal by remember { mutableStateOf<CompletableDeferred<Unit>?>(null) }
+    val latestSkins by rememberUpdatedState(allSkins)
+    val latestOnFinished by rememberUpdatedState(onSkinFinished)
+
+    val bridge = remember {
+        object {
+            @JavascriptInterface
+            fun onReady() {
+                mainHandler.post { ready = true }
+            }
+
+            @JavascriptInterface
+            fun onSnapshot(skinId: String, dataUrl: String) {
+                val skin = latestSkins.firstOrNull { it.id == skinId }
+                scope.launch {
+                    if (skin != null) {
+                        Live2DPreviewStore.saveSnapshot(context, skin, dataUrl)
+                    }
+                    mainHandler.post {
+                        activeSignal?.complete(Unit)
+                    }
+                }
+            }
+
+            @JavascriptInterface
+            fun onSnapshotError(skinId: String, message: String?) {
+                android.util.Log.d("Live2DPreview", "snapshot error $skinId: $message")
+                mainHandler.post { activeSignal?.complete(Unit) }
+            }
+        }
+    }
+
+    LaunchedEffect(ready, pendingSkins.firstOrNull()?.id) {
+        if (!ready) return@LaunchedEffect
+        val target = pendingSkins.firstOrNull() ?: return@LaunchedEffect
+        val view = webView ?: return@LaunchedEffect
+        val deferred = CompletableDeferred<Unit>()
+        activeSignal = deferred
+        val idArg = JSONObject.quote(target.id)
+        val pathArg = JSONObject.quote(target.modelPath)
+        view.evaluateJavascript(
+            "window.__live2dCapture && window.__live2dCapture($idArg, $pathArg)",
+            null
+        )
+        withTimeoutOrNull(6000L) { deferred.await() }
+        if (activeSignal === deferred) activeSignal = null
+        latestOnFinished(target.id)
+    }
+
+    Box(
+        modifier = Modifier
+            .size(2.dp)
+            .alpha(0.01f)
+            .clipToBounds()
+    ) {
+        AndroidView(
+            modifier = Modifier.requiredSize(220.dp),
+            factory = { ctx ->
+                WebView(ctx).apply {
+                    setBackgroundColor(AndroidColor.TRANSPARENT)
+                    setLayerType(WebView.LAYER_TYPE_HARDWARE, null)
+                    settings.apply {
+                        javaScriptEnabled = true
+                        domStorageEnabled = true
+                        allowFileAccess = false
+                        allowContentAccess = false
+                        mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
+                        cacheMode = WebSettings.LOAD_NO_CACHE
+                    }
+                    addJavascriptInterface(bridge, "AndroidLive2DPreview")
+                    webViewClient = object : WebViewClient() {
+                        override fun shouldInterceptRequest(
+                            view: WebView,
+                            request: WebResourceRequest
+                        ): WebResourceResponse? {
+                            val url = request.url
+                            if (url.host != LIVE2D_ASSET_HOST) return null
+                            return readLive2DAsset(ctx, url.path)
+                        }
+
+                        override fun onPageFinished(view: WebView, url: String?) {
+                            super.onPageFinished(view, url)
+                            view.evaluateJavascript(PREVIEW_BRIDGE_JS, null)
+                        }
+                    }
+                    loadUrl("$LIVE2D_PLAYER_URL?mode=preview")
+                }.also { webView = it }
+            },
+            onRelease = { view ->
+                if (webView === view) webView = null
+                view.destroy()
+            }
+        )
+    }
+}
+
+private const val PREVIEW_BRIDGE_JS = """
+(function () {
+  if (!window.AndroidLive2DPreview) return;
+  window.__live2dPreviewReady = function () {
+    try { window.AndroidLive2DPreview.onReady(); } catch (e) {}
+  };
+  window.__live2dSnapshot = function (id, dataUrl) {
+    try { window.AndroidLive2DPreview.onSnapshot(String(id), String(dataUrl)); } catch (e) {}
+  };
+  window.__live2dSnapshotError = function (id, msg) {
+    try { window.AndroidLive2DPreview.onSnapshotError(String(id), String(msg || "")); } catch (e) {}
+  };
+  if (window.__live2dPreviewReadyFlag) {
+    try { window.AndroidLive2DPreview.onReady(); } catch (e) {}
+  }
+})();
+"""
 
 private fun cardTintFor(id: String): List<Color> {
     val palette = listOf(
