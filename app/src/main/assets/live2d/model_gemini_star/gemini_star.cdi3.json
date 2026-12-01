@@ -125,12 +125,12 @@
 			"Name": "back hair"
 		},
 		{
-			"Id": "HandwearR",
-			"Name": "handwear-r"
+			"Id": "SleeveR",
+			"Name": "sleeve-r"
 		},
 		{
-			"Id": "HandwearL",
-			"Name": "handwear-l"
+			"Id": "SleeveL",
+			"Name": "sleeve-l"
 		},
 		{
 			"Id": "Legwear",
@@ -147,6 +147,14 @@
 		{
 			"Id": "Topwear",
 			"Name": "topwear"
+		},
+		{
+			"Id": "HandwearR",
+			"Name": "handwear-r"
+		},
+		{
+			"Id": "HandwearL",
+			"Name": "handwear-l"
 		},
 		{
 			"Id": "EarwearR",
