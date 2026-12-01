@@ -36,9 +36,9 @@ object EmotionDetector {
 
         // ---- 开心 ----
         Rule(Regex("哈哈|嘿嘿|嘻嘻|哈哈哈"), Emotion.HAPPY, 3),
-        Rule(Regex("开心|高兴|快乐|太好了|好耶|棒|厉害|真棒"), Emotion.HAPPY, 2),
+        Rule(Regex("开心|高兴|快乐|太好了|好耶|棒|厉害|真棒|转个圈|摇呀摇|甩甩"), Emotion.HAPPY, 2),
         Rule(Regex("喜欢|爱了|想你了|抱抱|摸摸"), Emotion.HAPPY, 2),
-        Rule(Regex("[😄😊🙂😆🥰😍❤️💕✨]"), Emotion.HAPPY, 2),
+        Rule(Regex("[😄😊🙂😆🥰😍❤️💕✨🥳💃♪]"), Emotion.HAPPY, 2),
 
         // ---- 难过 ----
         Rule(Regex("难过|伤心|失落|委屈|呜呜|想哭|忍住不哭"), Emotion.SAD, 4),
