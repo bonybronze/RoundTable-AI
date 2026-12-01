@@ -16,8 +16,8 @@ object Live2DActionDetector {
         }
     }
 
-    private val GREETING = Regex("你好|嗨|早上好|晚上好|欢迎回来|好久不见|再见|拜拜")
-    private val CELEBRATING = Regex("恭喜|太棒了|成功了|做到了|好耶|庆祝|值得开心")
-    private val COMFORTING = Regex("别难过|别担心|我陪着你|抱抱|辛苦了|会好起来|没关系")
+    private val GREETING = Regex("你好|嗨|早安|晚安|哈喽|早上好|晚上好|欢迎回来|好久不见|再见|拜拜")
+    private val CELEBRATING = Regex("恭喜|太棒了|成功了|做到了|好耶|庆祝|值得开心|转个圈|跳舞|甩甩|摇呀摇|太好啦|撒花|💃|🥳")
+    private val COMFORTING = Regex("别难过|别担心|我陪着你|抱抱|辛苦了|会好起来|没关系|乖|慢慢来|放心")
     private val EXPLAINING = Regex("首先|具体来说|原因是|步骤如下|简单来说|总结一下|举个例子")
 }

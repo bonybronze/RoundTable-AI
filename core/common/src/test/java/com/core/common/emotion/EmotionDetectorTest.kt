@@ -86,6 +86,11 @@ class EmotionDetectorTest {
     }
 
     @Test
+    fun `俏皮动作和音符也能触发开心表情`() {
+        assertEquals(Emotion.HAPPY, EmotionDetector.detect("♪ 甩甩鲸尾，转个圈 ♪"))
+    }
+
+    @Test
     fun `情绪没变时不重播表情`() {
         assertFalse(EmotionDetector.changed(Emotion.HAPPY, Emotion.HAPPY))
         assertTrue(EmotionDetector.changed(Emotion.HAPPY, Emotion.SAD))
