@@ -68,6 +68,11 @@
   var headCurY = 0;
   var nextHeadShift = 0;          // 下次换头的时刻
   var lastTick = 0;
+  var armDt = 0;
+  var armState = {
+    L: { a1: 0, a2: 0, a3: 0 },
+    R: { a1: 0, a2: 0, a3: 0 }
+  };
   var blinkElapsed = 0;
   var nextBlinkWait = 2800;
   var loadToken = 0;
@@ -100,6 +105,8 @@
     }
     emoCur = { eyeSmile: 0, browY: 0, browR: 0, mouthForm: 0, eyeY: 0, eyeX: 0, mouthOpen: 0 };
     lastTick = 0;
+    armDt = 0;
+    armState = { L: { a1: 0, a2: 0, a3: 0 }, R: { a1: 0, a2: 0, a3: 0 } };
     gesturePose = Object.create(null);
     lastHeadAngle = null;
     hairLag = 0;
@@ -209,7 +216,245 @@
     im.on("beforeModelUpdate", function () {
       try { applyPerformance(); } catch (e) { }
     });
+    ensureArmHook(im);
     log("hooks attached");
+  }
+
+  function hasNativeArmParams(core) {
+    if (!core) return false;
+    // Cubism 4 的 getParameterIndex 对不存在的参数会注册虚拟索引并返回 >= 0，必须检查模型真实参数列表
+    var paramIds = core._parameterIds || (core._model && core._model.parameters && core._model.parameters.ids);
+    if (!paramIds) return false;
+    var count = typeof core.getParameterCount === "function" ? core.getParameterCount() : paramIds.length;
+    var targets = ["ParamArmL", "ParamArmR", "ParamArmLA", "ParamArmRA", "ParamArmLB", "ParamArmRB"];
+    for (var i = 0; i < count; i++) {
+      if (targets.indexOf(paramIds[i]) >= 0) return true;
+    }
+    return false;
+  }
+
+  function ensureArmHook(im) {
+    var core = im && im.coreModel;
+    if (!core || core.__armHooked || typeof core.update !== "function") return;
+    core.__armHooked = true;
+    var origCoreUpdate = core.update.bind(core);
+    core.update = function () {
+      origCoreUpdate();
+      try { articulateArms(im, core); } catch (e) {}
+    };
+  }
+
+  function smoothstep01(edge0, edge1, x) {
+    var t = Math.max(0, Math.min(1, (x - edge0) / (edge1 - edge0)));
+    return t * t * (3 - 2 * t);
+  }
+
+  function rotateAround(px, py, ox, oy, angle) {
+    if (Math.abs(angle) < 1e-5) return [px, py];
+    var c = Math.cos(angle), s = Math.sin(angle);
+    var dx = px - ox, dy = py - oy;
+    return [ox + dx * c - dy * s, oy + dx * s + dy * c];
+  }
+
+  function findDrawableIndexByIds(core, candidateIds) {
+    if (!core || !core.getDrawableIndex) return -1;
+    for (var i = 0; i < candidateIds.length; i++) {
+      var idx = core.getDrawableIndex(candidateIds[i]);
+      if (idx >= 0) return idx;
+    }
+    return -1;
+  }
+
+  function computeDrawableCenterX(core, idx) {
+    if (idx < 0) return null;
+    var verts = core.getDrawableVertexPositions(idx);
+    var count = core.getDrawableVertexCount(idx);
+    if (!verts || !(count > 0)) return null;
+    var sum = 0;
+    for (var i = 0; i < count; i++) sum += verts[i * 2];
+    return sum / count;
+  }
+
+  function applyArmChain(verts, count, armHeightSignCenterX, angles) {
+    var yMin = Infinity, yMax = -Infinity, sumX = 0;
+    for (var i = 0; i < count; i++) {
+      var x = verts[i * 2], y = verts[i * 2 + 1];
+      sumX += x;
+      if (y < yMin) yMin = y;
+      if (y > yMax) yMax = y;
+    }
+    var armH = yMax - yMin;
+    if (!(armH > 0.05)) return;
+
+    var avgX = sumX / count;
+    // +1 表示屏幕左侧手臂（需要逆时针旋转向身体收拢），-1 表示屏幕右侧手臂
+    var inward = avgX < armHeightSignCenterX ? 1 : -1;
+
+    var shSumX = 0, shCnt = 0;
+    var elSumX = 0, elSumY = 0, elCnt = 0;
+    var wrSumX = 0, wrSumY = 0, wrCnt = 0;
+    var tipSumX = 0, tipSumY = 0, tipCnt = 0;
+    for (var j = 0; j < count; j++) {
+      var vx = verts[j * 2], vy = verts[j * 2 + 1];
+      var t = (yMax - vy) / armH;
+      if (t >= 0.02 && t <= 0.16) { shSumX += vx; shCnt++; }
+      if (t >= 0.43 && t <= 0.53) { elSumX += vx; elSumY += vy; elCnt++; }
+      if (t >= 0.73 && t <= 0.83) { wrSumX += vx; wrSumY += vy; wrCnt++; }
+      if (t >= 0.88) { tipSumX += vx; tipSumY += vy; tipCnt++; }
+    }
+
+    var shX = shCnt > 0 ? shSumX / shCnt : avgX;
+    var shY = yMax - armH * 0.08;
+    var elX = elCnt > 0 ? elSumX / elCnt : avgX;
+    var elY = elCnt > 0 ? elSumY / elCnt : (yMax - armH * 0.48);
+    var wrX = wrCnt > 0 ? wrSumX / wrCnt : avgX;
+    var wrY = wrCnt > 0 ? wrSumY / wrCnt : (yMax - armH * 0.78);
+    var tipX = tipCnt > 0 ? tipSumX / tipCnt : wrX;
+    var tipY = tipCnt > 0 ? tipSumY / tipCnt : yMin;
+
+    var a1 = inward * angles.a1;
+    var a2 = inward * angles.a2;
+    var a3 = inward * angles.a3;
+
+    var p1 = rotateAround(elX, elY, shX, shY, a1);
+    var p2AfterSh = rotateAround(wrX, wrY, shX, shY, a1);
+    var p2 = rotateAround(p2AfterSh[0], p2AfterSh[1], p1[0], p1[1], a2);
+
+    var tipR1 = rotateAround(tipX, tipY, shX, shY, a1);
+    var tipR2 = rotateAround(tipR1[0], tipR1[1], p1[0], p1[1], a2);
+    var tipR3 = rotateAround(tipR2[0], tipR2[1], p2[0], p2[1], a3);
+    var hdx = tipR3[0] - p2[0], hdy = tipR3[1] - p2[1];
+    var hLen = Math.hypot(hdx, hdy) || 1;
+    // 垂直于手掌中心轴、指向身体内侧的单位法向量
+    var normInX = inward * (-hdy / hLen);
+    var normInY = inward * (hdx / hLen);
+
+    for (var k = 0; k < count; k++) {
+      var xk = verts[k * 2], yk = verts[k * 2 + 1];
+      var tk = Math.max(0, Math.min(1, (yMax - yk) / armH));
+      var w1 = smoothstep01(0.03, 0.22, tk);
+      var w2 = smoothstep01(0.36, 0.56, tk);
+      var w3 = smoothstep01(0.70, 0.85, tk);
+      var wF = smoothstep01(0.84, 0.97, tk);
+
+      if (w1 > 0.001) {
+        var r1 = rotateAround(xk, yk, shX, shY, a1 * w1);
+        xk = r1[0]; yk = r1[1];
+      }
+      if (w2 > 0.001) {
+        var r2 = rotateAround(xk, yk, p1[0], p1[1], a2 * w2);
+        xk = r2[0]; yk = r2[1];
+      }
+      if (w3 > 0.001) {
+        var r3 = rotateAround(xk, yk, p2[0], p2[1], a3 * w3);
+        xk = r3[0]; yk = r3[1];
+      }
+      if (wF > 0.001) {
+        // 仅将外侧张开的小指/无名指柔顺向掌心收拢，保持内侧拇指不贴入裙摆
+        var lat = (xk - p2[0]) * normInX + (yk - p2[1]) * normInY;
+        if (lat < 0) {
+          var pull = -lat * 0.22 * wF;
+          xk += normInX * pull;
+          yk += normInY * pull;
+        }
+      }
+      verts[k * 2] = xk;
+      verts[k * 2 + 1] = yk;
+    }
+  }
+
+  function articulateArms(im, core) {
+    if (!core || hasNativeArmParams(core)) return;
+    if (!core.getDrawableVertexPositions || !core.getDrawableVertexCount) return;
+
+    var idxR = findDrawableIndexByIds(core, ["HandwearR", "ArmR", "HandR"]);
+    var idxL = findDrawableIndexByIds(core, ["HandwearL", "ArmL", "HandL"]);
+    if (idxR < 0 && idxL < 0) return;
+
+    var torsoIdx = findDrawableIndexByIds(core, ["Topwear", "Face", "Neck"]);
+    var bodyCenterX = computeDrawableCenterX(core, torsoIdx);
+    if (bodyCenterX === null) bodyCenterX = 0;
+
+    var now = performance.now();
+    var dt = armDt > 0 ? armDt : 0.016;
+    var blend = isPreviewMode ? 1 : (1 - Math.exp(-dt * 8));
+
+    // 自然下垂微弯基础姿态：上臂微收靠近腰线、肘部柔顺微屈、手腕向内下垂（贴近裙摆外沿但不裁切）
+    var rT1 = 0.100, rT2 = 0.025, rT3 = 0.135;
+    var lT1 = 0.085, lT2 = 0.032, lT3 = 0.115;
+
+    if (!isPreviewMode) {
+      var breath = Math.sin(now * 0.0017);
+      var breathLag = Math.sin(now * 0.0017 - 0.85);
+      var swayR = Math.sin(now * 0.00115);
+      var swayL = Math.sin(now * 0.00130 + 1.45);
+      var swayScale = currentAction === "thinking" ? 0.45 : 1.0;
+
+      rT1 += -0.014 * breath + 0.014 * swayR * swayScale;
+      rT2 += 0.014 * breathLag + 0.016 * swayR * swayScale;
+      rT3 += 0.018 * breathLag + 0.020 * Math.sin(now * 0.00115 - 0.6) * swayScale;
+
+      lT1 += -0.014 * breath + 0.014 * swayL * swayScale;
+      lT2 += 0.014 * breathLag + 0.016 * swayL * swayScale;
+      lT3 += 0.018 * breathLag + 0.020 * Math.sin(now * 0.00130 + 0.85) * swayScale;
+
+      var actionAge = Math.max(0, now - actionStarted) / 1000;
+      var env = Math.exp(-actionAge * 0.35);
+
+      if (currentAction === "greeting") {
+        var wave = Math.sin(actionAge * 6.5);
+        var waveLag = Math.sin(actionAge * 6.5 - 0.7);
+        lT1 += -0.15 * env;
+        lT2 += (0.22 + 0.13 * wave) * env;
+        lT3 += (0.09 + 0.12 * waveLag) * env;
+      } else if (currentAction === "celebrating") {
+        var bounce = Math.abs(Math.sin(actionAge * 5.2));
+        rT1 += -0.10 * bounce * env;
+        rT2 += 0.16 * bounce * env;
+        rT3 += 0.11 * bounce * env;
+        lT1 += -0.10 * bounce * env;
+        lT2 += 0.16 * bounce * env;
+        lT3 += 0.11 * bounce * env;
+      } else if (currentAction === "explaining" || currentAction === "speaking") {
+        var talk = Math.max(speechMix, env * 0.65);
+        var beat = Math.sin(now * 0.0042);
+        var beatLag = Math.sin(now * 0.0042 - 0.65);
+        rT1 += -0.04 * talk;
+        rT2 += (0.08 + 0.06 * beat) * talk;
+        rT3 += (0.06 + 0.07 * beatLag) * talk;
+        lT2 += (0.05 - 0.04 * beat) * talk;
+        lT3 += (0.04 - 0.05 * beatLag) * talk;
+      } else if (currentAction === "thinking") {
+        rT1 += 0.025; rT2 += 0.045; rT3 += 0.035;
+        lT1 += 0.018; lT2 += 0.030;
+      } else if (currentAction === "comforting") {
+        rT1 += 0.020; rT2 += 0.030; rT3 += 0.040;
+        lT1 += 0.020; lT2 += 0.030; lT3 += 0.040;
+      }
+    } else {
+      armState.R.a1 = rT1; armState.R.a2 = rT2; armState.R.a3 = rT3;
+      armState.L.a1 = lT1; armState.L.a2 = lT2; armState.L.a3 = lT3;
+    }
+
+    if (!isPreviewMode) {
+      armState.R.a1 += (rT1 - armState.R.a1) * blend;
+      armState.R.a2 += (rT2 - armState.R.a2) * blend;
+      armState.R.a3 += (rT3 - armState.R.a3) * blend;
+      armState.L.a1 += (lT1 - armState.L.a1) * blend;
+      armState.L.a2 += (lT2 - armState.L.a2) * blend;
+      armState.L.a3 += (lT3 - armState.L.a3) * blend;
+    }
+
+    if (idxR >= 0 && core.getDrawableOpacity(idxR) > 0.01) {
+      var vR = core.getDrawableVertexPositions(idxR);
+      var cR = core.getDrawableVertexCount(idxR);
+      if (vR && cR >= 12) applyArmChain(vR, cR, bodyCenterX, armState.R);
+    }
+    if (idxL >= 0 && core.getDrawableOpacity(idxL) > 0.01) {
+      var vL = core.getDrawableVertexPositions(idxL);
+      var cL = core.getDrawableVertexCount(idxL);
+      if (vL && cL >= 12) applyArmChain(vL, cL, bodyCenterX, armState.L);
+    }
   }
 
   function hasFileExpressions(im) {
@@ -225,6 +470,7 @@
     var now = performance.now();
     var dt = lastTick ? Math.min((now - lastTick) / 1000, 0.1) : 0;
     lastTick = now;
+    armDt = dt;
 
     // ---- 无 .exp3.json 时的程序化表情过渡（如 DeepSeek 鱼测试包）----
     if (!hasFileExpressions(im)) {
@@ -609,6 +855,7 @@
           return;
         }
         model = m;
+        ensureArmHook(m.internalModel);
         app.renderer.resize(240, 240);
         app.stage.addChild(model);
         fitPreviewModel();
