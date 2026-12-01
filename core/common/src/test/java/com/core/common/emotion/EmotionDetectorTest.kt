@@ -88,6 +88,8 @@ class EmotionDetectorTest {
     @Test
     fun `俏皮动作和音符也能触发开心表情`() {
         assertEquals(Emotion.HAPPY, EmotionDetector.detect("♪ 甩甩鲸尾，转个圈 ♪"))
+        assertEquals(Emotion.ANGRY, EmotionDetector.detect("嗷——本鲸真的炸毛啦！发怒！"))
+        assertEquals(Emotion.CONFUSED, EmotionDetector.detect("咦？🤔怎么又考我啦"))
     }
 
     @Test

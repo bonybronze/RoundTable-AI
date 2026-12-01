@@ -46,7 +46,7 @@ object EmotionDetector {
         Rule(Regex("[😢😭🥺💧]"), Emotion.SAD, 3),
 
         // ---- 生气 ----
-        Rule(Regex("生气|愤怒|气死|讨厌|烦死|别烦我"), Emotion.ANGRY, 4),
+        Rule(Regex("生气|愤怒|发怒|炸毛|气死|讨厌|烦死|别烦我"), Emotion.ANGRY, 4),
         Rule(Regex("哼|滚|过分|太坏了"), Emotion.ANGRY, 2),
         Rule(Regex("[😠😡💢]"), Emotion.ANGRY, 3),
 
@@ -58,7 +58,7 @@ object EmotionDetector {
         Rule(Regex("😮|😲|😯|!{2,}|！{2,}"), Emotion.SURPRISED, 2),
 
         // ---- 疑惑 ----
-        Rule(Regex("疑惑|不懂|没听懂|什么意思|奇怪"), Emotion.CONFUSED, 2),
+        Rule(Regex("疑惑|不懂|没听懂|什么意思|奇怪|咦|🤔"), Emotion.CONFUSED, 2),
         Rule(Regex("嗯？|诶？|\\?|？"), Emotion.CONFUSED, 1),
 
         // ---- 害羞 ----
