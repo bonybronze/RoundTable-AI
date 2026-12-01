@@ -24,8 +24,11 @@
   "use strict";
 
   var queryModel = "";
+  var isPreviewMode = false;
   try {
-    queryModel = new URLSearchParams(window.location.search).get("model") || "";
+    var qs = new URLSearchParams(window.location.search);
+    queryModel = qs.get("model") || "";
+    isPreviewMode = qs.get("mode") === "preview";
   } catch (e) {}
   var MODEL_URL = queryModel || "model_deepseek_fish/deepseek_fish.model3.json";
 
@@ -133,8 +136,9 @@
         height: h,
         backgroundAlpha: 0,
         antialias: true,
-        autoDensity: true,
-        resolution: Math.min(window.devicePixelRatio || 1, 2),
+        preserveDrawingBuffer: isPreviewMode,
+        autoDensity: !isPreviewMode,
+        resolution: isPreviewMode ? 1 : Math.min(window.devicePixelRatio || 1, 2),
         forceCanvas: false,
         view: document.createElement("canvas")
       });
@@ -143,6 +147,13 @@
       app.view.style.height = "100%";
       host.appendChild(app.view);
       log("PIXI " + PIXI.VERSION + " type=" + (app.renderer.type === 1 ? "WebGL" : "Canvas"));
+
+      if (isPreviewMode) {
+        if (app.ticker && app.ticker.stop) app.ticker.stop();
+        window.__live2dPreviewReadyFlag = true;
+        if (window.__live2dPreviewReady) window.__live2dPreviewReady();
+        return Promise.resolve();
+      }
 
       var stageEl = document.getElementById("stage");
       if (window.ResizeObserver && stageEl) {
@@ -405,6 +416,27 @@
     }
   }
 
+  function computeUpperBodyMetrics(im, baseW, baseH) {
+    var art = readArtBounds(im, baseW, baseH);
+    var hb = readHeadMetrics(im, baseW, baseH);
+    var headCenterX = (hb && hb.width > 0) ? (hb.x + hb.width * 0.5) : (art.minX + art.width * 0.5);
+    var crownY = art.minY;
+    var waistY = art.minY + art.height * 0.44;
+    var topwear = findDrawableBounds(im, ["Topwear"]);
+    if (topwear) {
+      waistY = Math.max(waistY, Math.min(art.minY + art.height * 0.58, topwear.y + topwear.height));
+    }
+    var upperH = Math.max(art.height * 0.35, waistY - crownY);
+    return {
+      art: art,
+      hb: hb,
+      headCenterX: headCenterX,
+      crownY: crownY,
+      waistY: waistY,
+      upperH: upperH
+    };
+  }
+
   // 根据 framingMode 排版：half_body 按真实绘制区域裁取上半身并放大填满上 2/3 舞台
   function fitModel() {
     if (!model || !app) return;
@@ -419,18 +451,11 @@
 
     var scale;
     if (framingMode === "half_body") {
-      var art = readArtBounds(im, baseW, baseH);
-      var hb = readHeadMetrics(im, baseW, baseH);
-      var headCenterX = (hb && hb.width > 0) ? (hb.x + hb.width * 0.5) : (art.minX + art.width * 0.5);
-
-      // 只要上半身：从真实发冠 (art.minY) 取到腰线 (~44% 身高，或结合 Topwear 下沿)，放大填满舞台下 77%，顶部留 ~23% 给气泡
-      var crownY = art.minY;
-      var waistY = art.minY + art.height * 0.44;
-      var topwear = findDrawableBounds(im, ["Topwear"]);
-      if (topwear) {
-        waistY = Math.max(waistY, Math.min(art.minY + art.height * 0.58, topwear.y + topwear.height));
-      }
-      var upperH = Math.max(art.height * 0.35, waistY - crownY);
+      var m = computeUpperBodyMetrics(im, baseW, baseH);
+      var art = m.art;
+      var headCenterX = m.headCenterX;
+      var crownY = m.crownY;
+      var upperH = m.upperH;
 
       var scaleByHeight = (h * 0.77) / upperH;
       // 按头部居中后的较宽一侧限幅，给伸出的袖口、尾尖和摆动各留余量。
@@ -450,6 +475,24 @@
     }
 
     emitHeadAnchor(w, h, baseW, baseH, scale);
+  }
+
+  function fitPreviewModel() {
+    if (!model || !app) return;
+    var w = app.renderer.width / app.renderer.resolution;
+    var h = app.renderer.height / app.renderer.resolution;
+    if (model.anchor && model.anchor.set) model.anchor.set(0, 0);
+    model.scale.set(1);
+    var im = model.internalModel;
+    var baseW = (im && im.originalWidth) || model.width || 1;
+    var baseH = (im && im.originalHeight) || model.height || 1;
+    var m = computeUpperBodyMetrics(im, baseW, baseH);
+    var bustH = Math.max(m.hb.height * 1.55, m.upperH * 0.84);
+    var halfSpan = Math.max(m.hb.width * 1.45, (m.headCenterX - m.art.minX) * 0.72, (m.art.maxX - m.headCenterX) * 0.72, 1);
+    var scale = Math.min((h * 0.90) / bustH, (w * 0.47) / halfSpan);
+    model.scale.set(scale);
+    model.x = w * 0.5 - m.headCenterX * scale;
+    model.y = h * 0.05 - m.crownY * scale;
   }
 
   function resize(w, h) {
@@ -514,6 +557,58 @@
   window.__live2dSetModel = function (nextUrl) {
     if (!nextUrl || nextUrl === MODEL_URL) return;
     loadModel(nextUrl);
+  };
+
+  /** 预览抓拍模式：加载指定内置皮套并导出一张半身透明 PNG base64。 */
+  window.__live2dCapture = function (skinId, modelUrl) {
+    if (!app || destroyed || !modelUrl) return;
+    var live2d = window.PIXI && window.PIXI.live2d;
+    if (!live2d || !live2d.Live2DModel) {
+      if (window.__live2dSnapshotError) window.__live2dSnapshotError(skinId, "pixi-live2d-display 未加载");
+      return;
+    }
+    var token = ++loadToken;
+    if (model) {
+      try { app.stage.removeChild(model); } catch (e) {}
+      try { model.destroy({ children: true }); } catch (e) {}
+      model = null;
+    }
+    live2d.Live2DModel.from(modelUrl, { autoInteract: false, autoUpdate: false })
+      .then(function (m) {
+        if (destroyed || token !== loadToken) {
+          try { m.destroy(); } catch (e) {}
+          return;
+        }
+        model = m;
+        app.stage.addChild(model);
+        fitPreviewModel();
+        m.update(16);
+        m.update(16);
+        app.renderer.render(app.stage);
+        requestAnimationFrame(function () {
+          if (destroyed || token !== loadToken) return;
+          try {
+            m.update(16);
+            app.renderer.render(app.stage);
+            var dataUrl = "";
+            if (app.renderer.plugins && app.renderer.plugins.extract && app.renderer.plugins.extract.base64) {
+              dataUrl = app.renderer.plugins.extract.base64(app.stage);
+            } else if (app.renderer.extract && app.renderer.extract.base64) {
+              dataUrl = app.renderer.extract.base64(app.stage);
+            } else {
+              dataUrl = app.view.toDataURL("image/png");
+            }
+            if (window.__live2dSnapshot) window.__live2dSnapshot(skinId, dataUrl);
+          } catch (e) {
+            if (window.__live2dSnapshotError) window.__live2dSnapshotError(skinId, e && e.message ? e.message : String(e));
+          }
+        });
+      })
+      .catch(function (e) {
+        if (token === loadToken && window.__live2dSnapshotError) {
+          window.__live2dSnapshotError(skinId, e && e.message ? e.message : String(e));
+        }
+      });
   };
 
   window.__live2dReload = function () {
