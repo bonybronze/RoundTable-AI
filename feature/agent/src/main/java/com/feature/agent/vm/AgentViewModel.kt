@@ -31,6 +31,7 @@ import com.core.repository.storage.FriendRepository
 import com.core.repository.storage.LegacyMigration
 import com.core.repository.storage.ProfileRepository
 import com.core.repository.storage.StoredMessage
+import com.core.repository.storage.UiPreferencesRepository
 import com.core.repository.settings.AIProviderCatalog
 import com.core.repository.settings.TTSProviderCatalog
 import com.core.repository.storage.TTSCredentials
@@ -62,6 +63,7 @@ class AgentViewModel(application: Application) : BaseViewModel(application) {
     private val friendRepository = FriendRepository(application)
     private val profileRepository = ProfileRepository(application)
     private val avatarStore = AvatarStore(application)
+    private val uiPreferences = UiPreferencesRepository(application)
 
     private val ais = mutableMapOf<String, IAI>()
 
@@ -96,6 +98,8 @@ class AgentViewModel(application: Application) : BaseViewModel(application) {
             // 否则第一屏会显示内置快照里那些过期的价。
             runCatching { priceRefresher.restore() }
             runCatching { priceRefresher.refreshIfNeeded() }
+            val live2dEnabled = runCatching { uiPreferences.isLive2dEnabled() }.getOrDefault(true)
+            _uiState.update { it.copy(live2dEnabled = live2dEnabled) }
             loadFriends()
             refreshProviders()
             // 批量创建面板要列「已经配好的语音服务」，冷启动时快照还是空的
@@ -490,6 +494,13 @@ class AgentViewModel(application: Application) : BaseViewModel(application) {
                 streaming = streamingByFriend[friendId],
                 error = errorsByFriend[friendId],
             )
+        }
+    }
+
+    fun setLive2dEnabled(enabled: Boolean) {
+        _uiState.update { it.copy(live2dEnabled = enabled) }
+        viewModelScope.launch {
+            runCatching { uiPreferences.setLive2dEnabled(enabled) }
         }
     }
 

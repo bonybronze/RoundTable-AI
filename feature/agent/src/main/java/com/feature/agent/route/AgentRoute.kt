@@ -139,6 +139,8 @@ fun AgentRoute(
                     isSending = state.isSending,
                     streaming = state.streaming,
                     error = state.error,
+                    live2dEnabled = state.live2dEnabled,
+                    onToggleLive2d = viewModel::setLive2dEnabled,
                     onInputChange = viewModel::updateInput,
                     onSend = viewModel::send,
                     onStop = viewModel::stopReply,

@@ -1,0 +1,436 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no" />
+  <title>Live2D</title>
+  <style>
+    html, body {
+      margin: 0; padding: 0; width: 100%; height: 100%;
+      background: transparent; overflow: hidden;
+      -webkit-tap-highlight-color: transparent;
+      touch-action: none;
+    }
+    #stage { display: block; width: 100%; height: 100%; }
+  </style>
+</head>
+<body>
+<div id="stage"></div>
+<script src="lib/pixi.min.js"></script>
+<script src="core/live2dcubismcore.min.js"></script>
+<script src="lib/cubism4.min.js"></script>
+<script>
+(function () {
+  "use strict";
+
+  var queryModel = "";
+  try {
+    queryModel = new URLSearchParams(window.location.search).get("model") || "";
+  } catch (e) {}
+  var MODEL_URL = queryModel || "model_deepseek_fish/deepseek_fish.model3.json";
+
+  function log(m) { if (window.__live2dLog) window.__live2dLog(String(m)); }
+  function fail(m) { log("ERROR: " + m); if (window.__live2dFail) window.__live2dFail(String(m)); }
+
+  var app = null;
+  var model = null;
+  var destroyed = false;
+
+  // ---- 表现层状态 ----
+  var framingMode = "half_body";  // "half_body" | "full"
+  var currentExpression = null;   // 当前表情名，避免重复播放
+  var speaking = false;           // 正在「说话」，驱动口型
+  var speakPhase = 0;             // 口型正弦相位
+  var headTargetX = 0;            // 待机时的头部目标角度
+  var headTargetY = 0;
+  var headCurX = 0;
+  var headCurY = 0;
+  var nextHeadShift = 0;          // 下次换头的时刻
+  var lastTick = 0;
+  var blinkElapsed = 0;
+  var nextBlinkWait = 2800;
+  var emoCur = { eyeSmile: 0, browY: 0, browR: 0, mouthForm: 0, eyeY: 0, eyeX: 0, mouthOpen: 0 };
+
+  var EMOTION_PROFILES = {
+    F01: { eyeSmile: 0, browY: 0, browR: 0, mouthForm: 0, eyeY: 0, eyeX: 0, mouthOpen: 0 },
+    F02: { eyeSmile: 0, browY: 0.65, browR: 0.65, mouthForm: -0.15, eyeY: 0, eyeX: 0, mouthOpen: 0.32 },
+    F03: { eyeSmile: 0, browY: -0.75, browR: -0.75, mouthForm: -0.6, eyeY: 0, eyeX: 0, mouthOpen: 0 },
+    F04: { eyeSmile: 0, browY: -0.55, browR: -0.55, mouthForm: -0.5, eyeY: -0.25, eyeX: 0, mouthOpen: 0 },
+    F05: { eyeSmile: 0.85, browY: 0.25, browR: 0.25, mouthForm: 0.75, eyeY: 0, eyeX: 0, mouthOpen: 0 },
+    F06: { eyeSmile: 0, browY: 0.4, browR: -0.35, mouthForm: -0.2, eyeY: 0, eyeX: 0.2, mouthOpen: 0 },
+    F07: { eyeSmile: 0.45, browY: -0.1, browR: -0.1, mouthForm: 0.35, eyeY: 0, eyeX: -0.25, mouthOpen: 0 },
+    F08: { eyeSmile: 0, browY: -0.45, browR: -0.45, mouthForm: -0.4, eyeY: -0.15, eyeX: 0, mouthOpen: 0 }
+  };
+
+  function boot() {
+    try {
+      if (!window.PIXI) throw new Error("PIXI 未加载");
+      if (!window.Live2DCubismCore) throw new Error("Cubism Core 未加载");
+      var live2d = window.PIXI.live2d;
+      if (!live2d || !live2d.Live2DModel) throw new Error("pixi-live2d-display 未加载");
+
+      var host = document.getElementById("stage");
+      var w = Math.max(host.clientWidth, 1);
+      var h = Math.max(host.clientHeight, 1);
+
+      // autoDensity 让 canvas 的 CSS 尺寸跟 width/height 对齐、内部分辨率乘 resolution，
+      // 关闭它时二者会不一致，立绘会画小或发虚。
+      app = new PIXI.Application({
+        width: w,
+        height: h,
+        backgroundAlpha: 0,
+        antialias: true,
+        autoDensity: true,
+        resolution: Math.min(window.devicePixelRatio || 1, 2),
+        forceCanvas: false,
+        view: document.createElement("canvas")
+      });
+      app.view.style.display = "block";
+      app.view.style.width = "100%";
+      app.view.style.height = "100%";
+      host.appendChild(app.view);
+      log("PIXI " + PIXI.VERSION + " type=" + (app.renderer.type === 1 ? "WebGL" : "Canvas"));
+
+      return live2d.Live2DModel.from(MODEL_URL, { autoInteract: false })
+        .then(function (m) {
+          if (destroyed) { m.destroy(); return; }
+          model = m;
+          app.stage.addChild(model);
+
+          fitModel();
+          var stageEl = document.getElementById("stage");
+          if (window.ResizeObserver && stageEl) {
+            var ro = new ResizeObserver(function () {
+              resize(Math.max(stageEl.clientWidth, 1), Math.max(stageEl.clientHeight, 1));
+            });
+            ro.observe(stageEl);
+          }
+          window.addEventListener("resize", function () {
+            var nh = document.getElementById("stage");
+            if (!nh) return;
+            resize(Math.max(nh.clientWidth, 1), Math.max(nh.clientHeight, 1));
+          });
+          app.view.addEventListener("pointerdown", function (e) {
+            window.__live2dTap(e.clientX, e.clientY);
+          });
+          app.view.addEventListener("pointermove", function (e) {
+            if (e.buttons) window.__live2dTap(e.clientX, e.clientY);
+          });
+
+          attachHooks();
+          log("model ready");
+          // 标记一下：onPageFinished 可能晚于模型就绪，
+          // 桥脚本要靠这个标记补报一次，否则宿主永远等不到 ready。
+          window.__live2dWasReady = true;
+          if (window.__live2dReady) window.__live2dReady();
+        })
+        .catch(function (e) {
+          fail("加载失败: " + (e && e.message ? e.message : e));
+        });
+    } catch (e) {
+      fail(e && e.message ? e.message : e);
+    }
+  }
+
+  /**
+   * 每帧在 coreModel.update() 之前插一脚，覆盖参数。
+   *
+   * 时机很关键：beforeModelUpdate 在表情/眨眼/物理都算完之后、真正提交之前触发，
+   * 只有在这里写参数才不会被随后的计算覆盖掉。
+   */
+  function attachHooks() {
+    var im = model.internalModel;
+    if (!im || !im.on) { log("no hook api"); return; }
+    im.on("beforeModelUpdate", function () {
+      try { applyPerformance(); } catch (e) { }
+    });
+    log("hooks attached");
+  }
+
+  function hasFileExpressions(im) {
+    var em = im && im.motionManager && im.motionManager.expressionManager;
+    return !!(em && em.definitions && em.definitions.length > 0);
+  }
+
+  function applyPerformance() {
+    var im = model && model.internalModel;
+    var core = im && im.coreModel;
+    if (!core) return;
+
+    var now = performance.now();
+    var dt = lastTick ? Math.min((now - lastTick) / 1000, 0.1) : 0;
+    lastTick = now;
+
+    // ---- 说话口型：张嘴幅度按正弦起伏 ----
+    if (speaking) {
+      speakPhase += dt * 9.0;
+      // 0.15 ~ 1.0 之间起伏，看起来像在讲话而不是机械开合
+      var open = 0.15 + 0.85 * Math.abs(Math.sin(speakPhase));
+      core.setParameterValueById("ParamMouthOpenY", open, 0.55);
+      core.addParameterValueById("ParamMouthForm", 0.3, 0.3);
+    } else if (speakPhase > 0) {
+      // 说完后把嘴慢慢闭上
+      speakPhase = 0;
+      core.setParameterValueById("ParamMouthOpenY", 0, 0.25);
+    }
+
+    // ---- 无 .exp3.json 时的程序化表情过渡（如 DeepSeek 鱼测试包）----
+    if (!hasFileExpressions(im)) {
+      var target = EMOTION_PROFILES[currentExpression] || EMOTION_PROFILES.F01;
+      var ek = Math.min(dt * 8.0, 1) || 1;
+      for (var key in emoCur) {
+        emoCur[key] += (target[key] - emoCur[key]) * ek;
+      }
+      core.addParameterValueById("ParamEyeLSmile", emoCur.eyeSmile, 1);
+      core.addParameterValueById("ParamEyeRSmile", emoCur.eyeSmile, 1);
+      core.addParameterValueById("ParamBrowLY", emoCur.browY, 1);
+      core.addParameterValueById("ParamBrowRY", emoCur.browR, 1);
+      core.addParameterValueById("ParamMouthForm", emoCur.mouthForm, 1);
+      core.addParameterValueById("ParamEyeBallX", emoCur.eyeX, 1);
+      core.addParameterValueById("ParamEyeBallY", emoCur.eyeY, 1);
+      if (!speaking && emoCur.mouthOpen > 0.01) {
+        core.addParameterValueById("ParamMouthOpenY", emoCur.mouthOpen, 1);
+      }
+    }
+
+    // ---- 兜底自动眨眼（当模型没有 EyeBlink 控制器时）----
+    if (!im.eyeBlink) {
+      blinkElapsed += dt * 1000;
+      if (blinkElapsed >= nextBlinkWait) {
+        var bDur = 160;
+        var bp = (blinkElapsed - nextBlinkWait) / bDur;
+        if (bp >= 1) {
+          blinkElapsed = 0;
+          nextBlinkWait = 2400 + Math.random() * 2800;
+        } else {
+          var eyeOpen = bp < 0.5 ? (1 - bp * 2) : ((bp - 0.5) * 2);
+          core.setParameterValueById("ParamEyeLOpen", eyeOpen, 0.85);
+          core.setParameterValueById("ParamEyeROpen", eyeOpen, 0.85);
+        }
+      }
+    }
+
+    // ---- 待机微动：偶尔偏一下头，别一直僵着 ----
+    if (now > nextHeadShift) {
+      nextHeadShift = now + 2200 + Math.random() * 3200;
+      headTargetX = (Math.random() * 2 - 1) * 0.45;
+      headTargetY = (Math.random() * 2 - 1) * 0.3;
+    }
+    // 缓动跟随，避免瞬间跳变
+    var k = Math.min(dt * 1.8, 1);
+    headCurX += (headTargetX - headCurX) * k;
+    headCurY += (headTargetY - headCurY) * k;
+
+    core.addParameterValueById("ParamAngleX", headCurX * 14, 0.5);
+    core.addParameterValueById("ParamAngleZ", headCurX * 22, 0.5);
+    core.addParameterValueById("ParamAngleY", headCurY * 12, 0.5);
+    core.addParameterValueById("ParamBodyAngleZ", headCurX * 6, 0.4);
+    core.setParameterValueById("ParamTailWag", Math.sin(now * 0.0028) * 0.55 + Math.sin(now * 0.0061) * 0.2, 0.65);
+  }
+
+  function clamp01(v) {
+    return Math.max(0, Math.min(1, v));
+  }
+
+  function findDrawableBounds(im, candidateIds) {
+    try {
+      if (!im || !im.getDrawableIDs || !im.getDrawableBounds) return null;
+      var ids = im.getDrawableIDs();
+      if (!ids) return null;
+      for (var c = 0; c < candidateIds.length; c++) {
+        var idx = ids.indexOf(candidateIds[c]);
+        if (idx >= 0) {
+          var b = im.getDrawableBounds(idx);
+          if (b && b.width > 0 && b.height > 0) return b;
+        }
+      }
+    } catch (e) {}
+    return null;
+  }
+
+  /** 读取头/身体 HitArea 或面部 Drawable 的位置，用于半身裁切与头顶思考气泡锚点。 */
+  function readHeadMetrics(im, baseW, baseH) {
+    var fallback = {
+      x: baseW * 0.36,
+      y: baseH * 0.08,
+      width: baseW * 0.28,
+      height: baseH * 0.18
+    };
+    try {
+      var headHit = im && im.hitAreas && im.hitAreas["Head"];
+      if (headHit && headHit.index != null && im.getDrawableBounds) {
+        var hb = im.getDrawableBounds(headHit.index);
+        if (hb && hb.width > 0 && hb.height > 0) return hb;
+      }
+      var face = findDrawableBounds(im, ["Face", "Head"]);
+      if (face) return face;
+      return fallback;
+    } catch (e) {
+      return fallback;
+    }
+  }
+
+  /** 遍历所有可见 drawable 计算模型真实绘制包围盒（去除画布四周透明留白）。 */
+  function readArtBounds(im, baseW, baseH) {
+    var minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+    var count = 0;
+    try {
+      var core = im && im.coreModel;
+      var ids = im && im.getDrawableIDs ? im.getDrawableIDs() : null;
+      var n = ids ? ids.length : 0;
+      for (var i = 0; i < n; i++) {
+        if (core && core.getDrawableOpacity && core.getDrawableOpacity(i) <= 0.01) continue;
+        var b = im.getDrawableBounds(i);
+        if (!b || !isFinite(b.x) || !isFinite(b.y) || !(b.width > 0) || !(b.height > 0)) continue;
+        if (b.x < -baseW * 0.25 || b.x + b.width > baseW * 1.25) continue;
+        if (b.y < -baseH * 0.25 || b.y + b.height > baseH * 1.25) continue;
+        if (b.x < minX) minX = b.x;
+        if (b.y < minY) minY = b.y;
+        if (b.x + b.width > maxX) maxX = b.x + b.width;
+        if (b.y + b.height > maxY) maxY = b.y + b.height;
+        count++;
+      }
+    } catch (e) {}
+
+    if (count > 0 && maxX > minX && maxY > minY) {
+      return {
+        minX: minX,
+        minY: minY,
+        maxX: maxX,
+        maxY: maxY,
+        width: maxX - minX,
+        height: maxY - minY
+      };
+    }
+    return {
+      minX: baseW * 0.25,
+      minY: baseH * 0.05,
+      maxX: baseW * 0.75,
+      maxY: baseH * 0.96,
+      width: baseW * 0.50,
+      height: baseH * 0.91
+    };
+  }
+
+  function emitHeadAnchor(w, h, baseW, baseH, scale) {
+    if (!model || !(w > 0) || !(h > 0)) return;
+    var im = model.internalModel;
+    var art = readArtBounds(im, baseW, baseH);
+    var hb = readHeadMetrics(im, baseW, baseH);
+    var headCenterX = (hb && hb.width > 0) ? (hb.x + hb.width * 0.5) : (art.minX + art.width * 0.5);
+    var centerX = clamp01((model.x + headCenterX * scale) / w);
+    var topY = clamp01((model.y + art.minY * scale) / h);
+    var rightX = clamp01((model.x + (hb.x + hb.width) * scale) / w);
+    var midY = clamp01((model.y + (hb.y + hb.height * 0.38) * scale) / h);
+    window.__live2dLastHeadAnchor = { centerX: centerX, topY: topY, rightX: rightX, midY: midY };
+    if (window.__live2dHeadAnchor) {
+      window.__live2dHeadAnchor(centerX, topY, rightX, midY);
+    }
+  }
+
+  // 根据 framingMode 排版：half_body 按真实绘制区域裁取上半身并放大填满上 2/3 舞台
+  function fitModel() {
+    if (!model || !app) return;
+    var w = app.renderer.width / app.renderer.resolution;
+    var h = app.renderer.height / app.renderer.resolution;
+
+    if (model.anchor && model.anchor.set) model.anchor.set(0, 0);
+    model.scale.set(1);
+    var im = model.internalModel;
+    var baseW = (im && im.originalWidth) || model.width || 1;
+    var baseH = (im && im.originalHeight) || model.height || 1;
+
+    var scale;
+    if (framingMode === "half_body") {
+      var art = readArtBounds(im, baseW, baseH);
+      var hb = readHeadMetrics(im, baseW, baseH);
+      var headCenterX = (hb && hb.width > 0) ? (hb.x + hb.width * 0.5) : (art.minX + art.width * 0.5);
+
+      // 只要上半身：从真实发冠 (art.minY) 取到腰线 (~44% 身高，或结合 Topwear 下沿)，放大填满舞台下 77%，顶部留 ~23% 给气泡
+      var crownY = art.minY;
+      var waistY = art.minY + art.height * 0.44;
+      var topwear = findDrawableBounds(im, ["Topwear"]);
+      if (topwear) {
+        waistY = Math.max(waistY, Math.min(art.minY + art.height * 0.58, topwear.y + topwear.height));
+      }
+      var upperH = Math.max(art.height * 0.35, waistY - crownY);
+
+      var scaleByHeight = (h * 0.77) / upperH;
+      var scaleByWidth = (w * 1.28) / Math.max(art.width, 1);
+      scale = Math.min(scaleByHeight, scaleByWidth);
+
+      model.scale.set(scale);
+      model.x = w * 0.5 - headCenterX * scale;
+      // 腰线精准对齐 2/3 舞台底边
+      model.y = h - waistY * scale;
+    } else {
+      scale = Math.min((w * 1.06) / baseW, (h * 1.02) / baseH);
+      model.scale.set(scale);
+      model.x = (w - baseW * scale) / 2;
+      model.y = h - baseH * scale + baseH * scale * 0.02;
+    }
+
+    emitHeadAnchor(w, h, baseW, baseH, scale);
+  }
+
+  function resize(w, h) {
+    if (app) {
+      app.renderer.resize(w, h);
+      fitModel();
+    }
+  }
+
+  // ---- 供 Kotlin 侧调用 ----
+  window.__live2dDestroy = function () {
+    destroyed = true;
+    try { if (app) app.destroy(true, { children: true }); } catch (e) {}
+    app = null; model = null;
+  };
+
+  /** 切换表情。name 是模型里的表情名（如 F05）。 */
+  window.__live2dExpression = function (name) {
+    try {
+      if (!model || !name) return;
+      // 同名表情不重播，否则每句话都会让脸抖一下
+      if (name === currentExpression) return;
+      currentExpression = name;
+      var im = model.internalModel;
+      if (!hasFileExpressions(im)) return;
+      var em = im.motionManager.expressionManager;
+      em.setExpression(name).catch(function (e) {
+        log("expression fail " + name + ": " + (e && e.message ? e.message : e));
+      });
+    } catch (e) {
+      log("expression error: " + (e && e.message ? e.message : e));
+    }
+  };
+
+  /** 开始/停止说话口型。 */
+  window.__live2dSpeaking = function (on) {
+    speaking = !!on;
+    if (!on) speakPhase = 0;
+  };
+
+  /** 切换半身 / 全身取景模式。 */
+  window.__live2dFraming = function (mode) {
+    var next = mode === "full" ? "full" : "half_body";
+    if (framingMode === next) return;
+    framingMode = next;
+    fitModel();
+  };
+
+  window.__live2dTap = function (x, y) {
+    // 轻触：让模型看向点击位置
+    try { if (model && model.focus) model.focus(x, y); } catch (e) {}
+  };
+
+  window.__live2dReload = function () {
+    if (model) { try { model.destroy(); } catch (e) {} model = null; }
+    boot();
+  };
+
+  boot();
+})();
+</script>
+</body>
+</html>

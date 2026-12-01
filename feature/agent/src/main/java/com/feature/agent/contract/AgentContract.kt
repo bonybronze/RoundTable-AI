@@ -68,6 +68,8 @@ data class AgentUiState(
     val previewError: String? = null,
     val error: String? = null,
     val loaded: Boolean = false,
+    /** 是否启用 Live2D 虚拟形象分屏模式。 */
+    val live2dEnabled: Boolean = true,
     /**
      * 当前选中的聚合平台模型的明细（带价格）。
      *
