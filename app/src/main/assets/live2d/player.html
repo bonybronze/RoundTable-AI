@@ -12,6 +12,10 @@
       touch-action: none;
     }
     #stage { display: block; width: 100%; height: 100%; }
+    body:not(.preview) #stage {
+      -webkit-mask-image: linear-gradient(to bottom, #000 0%, #000 84%, rgba(0, 0, 0, 0.42) 94%, transparent 100%);
+      mask-image: linear-gradient(to bottom, #000 0%, #000 84%, rgba(0, 0, 0, 0.42) 94%, transparent 100%);
+    }
   </style>
 </head>
 <body>
@@ -45,6 +49,15 @@
   var speaking = false;           // 正在「说话」，驱动口型
   var currentAction = "idle";     // 对话情境：思考、问候、庆祝、安慰、讲解
   var actionStarted = 0;
+  // 以模型参数单位保存动作偏移，切换或结束动作时沿用上一帧的姿态。
+  var gesturePose = Object.create(null);
+
+  function applyGesture(core, id, target, idleOffset, blend) {
+    var previous = gesturePose[id] || 0;
+    var value = previous + (target - previous) * blend;
+    gesturePose[id] = value;
+    core.addParameterValueById(id, idleOffset + value, 1);
+  }
   var speakPhase = 0;             // 口型正弦相位
   var speechMix = 0;
   var lastHeadAngle = null;
@@ -87,6 +100,7 @@
     }
     emoCur = { eyeSmile: 0, browY: 0, browR: 0, mouthForm: 0, eyeY: 0, eyeX: 0, mouthOpen: 0 };
     lastTick = 0;
+    gesturePose = Object.create(null);
     lastHeadAngle = null;
     hairLag = 0;
     speechMix = 0;
@@ -126,8 +140,11 @@
       if (!live2d || !live2d.Live2DModel) throw new Error("pixi-live2d-display 未加载");
 
       var host = document.getElementById("stage");
-      var w = Math.max(host.clientWidth, 1);
-      var h = Math.max(host.clientHeight, 1);
+      if (isPreviewMode && document.body) {
+        document.body.classList.add("preview");
+      }
+      var w = isPreviewMode ? 240 : Math.max(host.clientWidth, 1);
+      var h = isPreviewMode ? 240 : Math.max(host.clientHeight, 1);
 
       // autoDensity 让 canvas 的 CSS 尺寸跟 width/height 对齐、内部分辨率乘 resolution，
       // 关闭它时二者会不一致，立绘会画小或发虚。
@@ -262,24 +279,27 @@
 
     // ---- 情境肢体动作：使用模型实际支持的身体角度、呼吸、头发和尾巴参数 ----
     var actionAge = Math.max(0, now - actionStarted) / 1000;
-    var gesture = Math.sin(actionAge * 3.4) * Math.exp(-actionAge * 0.28);
+    var gesture = Math.sin(actionAge * 3.4) * Math.exp(-actionAge * 0.35);
     var actionX = 0, actionY = 0, actionZ = 0, bodyX = 0, bodyY = 0, bodyZ = 0;
+    // 头部参数范围 ±30，身体 ±10，预留点击注视和待机动作的空间。
     if (currentAction === "thinking") {
-      actionX = -0.12; actionY = -0.10; actionZ = -0.10 + gesture * 0.08;
-      bodyY = -0.12; bodyZ = -0.08;
+      actionX = -6; actionY = -4; actionZ = -9 + gesture * 2;
+      bodyY = -1.8; bodyZ = -2;
     } else if (currentAction === "greeting") {
-      actionX = 0.14 + gesture * 0.12; actionZ = 0.20 + gesture * 0.10;
-      bodyZ = 0.12 + gesture * 0.08;
+      actionX = 5 + gesture * 9; actionZ = 5 + gesture * 12;
+      bodyX = gesture * 2; bodyZ = 1.5 + gesture * 4;
     } else if (currentAction === "celebrating") {
-      actionX = gesture * 0.14; actionY = 0.08 + Math.abs(gesture) * 0.08;
-      bodyY = 0.14 + Math.abs(gesture) * 0.08;
+      var bounce = Math.abs(gesture);
+      actionX = gesture * 10; actionY = 2 + bounce * 14; actionZ = gesture * 10;
+      bodyY = 1 + bounce * 6.5; bodyZ = gesture * 4;
     } else if (currentAction === "comforting") {
-      actionX = -0.08; actionZ = -0.12 + gesture * 0.035; bodyZ = -0.14; bodyY = 0.18;
+      actionX = -4; actionY = -3; actionZ = -7 + gesture * 2;
+      bodyZ = -2; bodyY = 3.5;
     } else if (currentAction === "explaining") {
-      actionX = 0.08 + gesture * 0.05; actionZ = -0.05 + gesture * 0.08;
-      actionY = gesture * 0.10; bodyX = 0.10 + gesture * 0.08; bodyY = gesture * 0.12;
+      actionX = 3 + gesture * 3; actionY = -gesture * 14; actionZ = gesture * 4;
+      bodyX = 1 + gesture * 2; bodyY = -gesture * 4;
     } else if (currentAction === "speaking") {
-      actionZ = gesture * 0.035;
+      actionY = -gesture * 3; actionZ = gesture * 4; bodyZ = gesture * 1.2;
     }
 
     // ---- 待机微动：偶尔偏一下头，别一直僵着 ----
@@ -293,12 +313,13 @@
     headCurX += (headTargetX - headCurX) * k;
     headCurY += (headTargetY - headCurY) * k;
 
-    core.addParameterValueById("ParamAngleX", headCurX * 14 + actionX * 13, 0.5);
-    core.addParameterValueById("ParamAngleZ", headCurX * 22 + actionZ * 18, 0.5);
-    core.addParameterValueById("ParamAngleY", headCurY * 12 + actionY * 12, 0.5);
-    core.addParameterValueById("ParamBodyAngleX", headCurX * 2 + bodyX * 12, 0.7);
-    core.addParameterValueById("ParamBodyAngleY", bodyY * 10, 0.7);
-    core.addParameterValueById("ParamBodyAngleZ", headCurX * 6 + bodyZ * 12, 0.7);
+    var blend = 1 - Math.exp(-dt * 9);
+    applyGesture(core, "ParamAngleX", actionX, headCurX * 7, blend);
+    applyGesture(core, "ParamAngleY", actionY, headCurY * 6, blend);
+    applyGesture(core, "ParamAngleZ", actionZ, headCurX * 11, blend);
+    applyGesture(core, "ParamBodyAngleX", bodyX, headCurX * 1.4, blend);
+    applyGesture(core, "ParamBodyAngleY", bodyY, 0, blend);
+    applyGesture(core, "ParamBodyAngleZ", bodyZ, headCurX * 4.2, blend);
     core.setParameterValueById("ParamBreath", 0.5 + Math.sin(now * 0.0017) * 0.18 + Math.abs(gesture) * 0.12, 0.5);
     // 从最终转角取速度，让点击注视和动作都带动发梢，停转后惯性自然衰减。
     var angle = core.getParameterValueById("ParamAngleX");
@@ -460,7 +481,7 @@
       var scaleByHeight = (h * 0.77) / upperH;
       // 按头部居中后的较宽一侧限幅，给伸出的袖口、尾尖和摆动各留余量。
       var halfSpan = Math.max(headCenterX - art.minX, art.maxX - headCenterX, 1);
-      var scaleByWidth = (w * 0.47) / halfSpan;
+      var scaleByWidth = (w * 0.44) / halfSpan;
       scale = Math.min(scaleByHeight, scaleByWidth);
 
       model.scale.set(scale);
@@ -489,7 +510,7 @@
     var m = computeUpperBodyMetrics(im, baseW, baseH);
     var bustH = Math.max(m.hb.height * 1.55, m.upperH * 0.84);
     var halfSpan = Math.max(m.hb.width * 1.45, (m.headCenterX - m.art.minX) * 0.72, (m.art.maxX - m.headCenterX) * 0.72, 1);
-    var scale = Math.min((h * 0.90) / bustH, (w * 0.47) / halfSpan);
+    var scale = Math.min((h * 0.90) / bustH, (w * 0.44) / halfSpan);
     model.scale.set(scale);
     model.x = w * 0.5 - m.headCenterX * scale;
     model.y = h * 0.05 - m.crownY * scale;
@@ -580,29 +601,32 @@
           return;
         }
         model = m;
+        app.renderer.resize(240, 240);
         app.stage.addChild(model);
         fitPreviewModel();
-        m.update(16);
-        m.update(16);
-        app.renderer.render(app.stage);
-        requestAnimationFrame(function () {
+        var capture = function (attempt) {
           if (destroyed || token !== loadToken) return;
           try {
             m.update(16);
+            m.update(16);
             app.renderer.render(app.stage);
             var dataUrl = "";
-            if (app.renderer.plugins && app.renderer.plugins.extract && app.renderer.plugins.extract.base64) {
-              dataUrl = app.renderer.plugins.extract.base64(app.stage);
-            } else if (app.renderer.extract && app.renderer.extract.base64) {
-              dataUrl = app.renderer.extract.base64(app.stage);
-            } else {
+            try {
               dataUrl = app.view.toDataURL("image/png");
+            } catch (err) {}
+            if ((!dataUrl || dataUrl.length < 400) && app.renderer.plugins && app.renderer.plugins.extract && app.renderer.plugins.extract.base64) {
+              dataUrl = app.renderer.plugins.extract.base64(app.stage);
+            }
+            if ((!dataUrl || dataUrl.length < 400) && attempt < 4) {
+              setTimeout(function () { capture(attempt + 1); }, 80);
+              return;
             }
             if (window.__live2dSnapshot) window.__live2dSnapshot(skinId, dataUrl);
           } catch (e) {
             if (window.__live2dSnapshotError) window.__live2dSnapshotError(skinId, e && e.message ? e.message : String(e));
           }
-        });
+        };
+        requestAnimationFrame(function () { capture(0); });
       })
       .catch(function (e) {
         if (token === loadToken && window.__live2dSnapshotError) {

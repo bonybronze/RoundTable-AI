@@ -278,7 +278,8 @@ private val NAME_MAX_WIDTH = 152.dp
 internal fun shortModelTag(model: String): String {
     val trimmed = model.trim()
     if (trimmed.isEmpty()) return ""
-    return trimmed.substringAfterLast('/').ifBlank { trimmed }
+    val afterChannel = trimmed.substringAfterLast("::").ifBlank { trimmed }
+    return afterChannel.substringAfterLast('/').ifBlank { trimmed }
 }
 
 @Composable

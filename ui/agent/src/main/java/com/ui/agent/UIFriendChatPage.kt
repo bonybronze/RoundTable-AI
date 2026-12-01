@@ -111,6 +111,7 @@ import com.ui.common.theme.UIFriendBarTitleColor
 import com.ui.common.theme.UIGlassStroke
 import com.ui.common.theme.UIGlassSurfaceStrong
 import com.ui.common.theme.UIGradientBackground
+import com.ui.common.theme.UIIsDarkTheme
 import com.ui.common.theme.UIRadiusBubble
 import com.ui.common.theme.UIRadiusBubbleTail
 import com.ui.common.theme.UIRadiusCard
@@ -128,15 +129,22 @@ import kotlinx.coroutines.delay
  * 而标签是「补充信息」，名字才是主体。120dp 够放
  * `DeepSeek-V3.1-Terminus` 这种真实 id 的主要部分，再多就把角色名挤没了。
  */
-private val CHAT_TAG_MAX_WIDTH = 120.dp
+private val CHAT_TAG_MAX_WIDTH = 92.dp
 
-private val STAGE_HALO_BRUSH = Brush.radialGradient(
-    colors = listOf(
-        Color.White.copy(alpha = 0.42f),
-        Color.White.copy(alpha = 0.10f),
-        Color.Transparent
-    )
-)
+@Composable
+private fun stageHaloBrush(): Brush {
+    val center = if (UIIsDarkTheme) {
+        Color(0xFF7B9EFF).copy(alpha = 0.16f)
+    } else {
+        Color.White.copy(alpha = 0.34f)
+    }
+    val mid = if (UIIsDarkTheme) {
+        Color(0xFF9F7BFF).copy(alpha = 0.05f)
+    } else {
+        Color.White.copy(alpha = 0.08f)
+    }
+    return Brush.radialGradient(colors = listOf(center, mid, Color.Transparent))
+}
 
 @Composable
 fun UIFriendChatPage(
@@ -270,10 +278,8 @@ fun UIFriendChatPage(
                         ) {
                             Box(
                                 modifier = Modifier
-                                    .align(Alignment.BottomCenter)
-                                    .fillMaxWidth(0.90f)
-                                    .fillMaxHeight(0.84f)
-                                    .background(STAGE_HALO_BRUSH)
+                                    .fillMaxSize()
+                                    .background(stageHaloBrush())
                             )
                             UILive2DView(
                                 modifier = Modifier.fillMaxSize(),
@@ -570,8 +576,8 @@ private fun HeadBubbleStack(
                 .size(5.dp)
                 .shadow(2.dp, CircleShape, clip = false, ambientColor = UIShadowSoft, spotColor = UIShadowSoft)
                 .clip(CircleShape)
-                .background(Color.White.copy(alpha = 0.94f))
-                .border(0.5.dp, UIGlassStroke, CircleShape)
+                .background(UIGlassSurfaceStrong)
+                .border(0.6.dp, UIGlassStroke, CircleShape)
         )
         Box(
             modifier = Modifier
@@ -584,8 +590,8 @@ private fun HeadBubbleStack(
                 .size(8.dp)
                 .shadow(3.dp, CircleShape, clip = false, ambientColor = UIShadowSoft, spotColor = UIShadowSoft)
                 .clip(CircleShape)
-                .background(Color.White.copy(alpha = 0.95f))
-                .border(0.5.dp, UIGlassStroke, CircleShape)
+                .background(UIGlassSurfaceStrong)
+                .border(0.6.dp, UIGlassStroke, CircleShape)
         )
 
         Column(
@@ -610,8 +616,8 @@ private fun HeadBubbleStack(
                             spotColor = UIShadowSoft
                         )
                         .clip(cloudShape)
-                        .background(Color.White.copy(alpha = 0.94f))
-                        .border(0.5.dp, UIGlassStroke, cloudShape)
+                        .background(UIGlassSurfaceStrong)
+                        .border(0.6.dp, UIGlassStroke, cloudShape)
                         .then(
                             if (hasExpandableThought) {
                                 Modifier.clickable(onClick = onExpandThought)
@@ -699,15 +705,20 @@ private fun HeadBubbleStack(
                         .clip(speechShape)
                         .background(UIGlassSurfaceStrong)
                         .border(0.75.dp, UIGlassStroke, speechShape)
+                        .padding(horizontal = 13.dp, vertical = 10.dp)
                         .verticalScroll(replyScrollState)
-                        .padding(horizontal = 13.dp, vertical = 9.dp)
                 ) {
+                    val availableLines = ((maxSkyDp.value - (if (showThoughtItem) 40f else 0f) - 24f) / 19f)
+                        .toInt()
+                        .coerceIn(2, 4)
                     UIMarkdownText(
                         text = replyContent,
                         color = UIFriendBarTitleColor,
-                        baseSize = 14.sp,
-                        baseLineHeight = 20.sp,
-                        trailing = if (isStreamingReply) "▌" else ""
+                        baseSize = 13.5.sp,
+                        baseLineHeight = 19.sp,
+                        trailing = if (isStreamingReply) "▌" else "",
+                        maxLines = if (isStreamingReply) Int.MAX_VALUE else availableLines,
+                        overflow = if (isStreamingReply) TextOverflow.Clip else TextOverflow.Ellipsis,
                     )
                 }
             }
@@ -883,8 +894,8 @@ private fun ChatTopBar(
     ) {
         Box(
             modifier = Modifier
-                .size(38.dp)
-                .uiControl(shape = RoundedCornerShape(12.dp), color = UIGlassSurfaceStrong)
+                .size(34.dp)
+                .uiControl(shape = RoundedCornerShape(10.dp), color = UIGlassSurfaceStrong)
                 .clickable(onClick = onBack),
             contentAlignment = Alignment.Center
         ) {
@@ -892,24 +903,24 @@ private fun ChatTopBar(
                 imageVector = Icons.AutoMirrored.Filled.ArrowBack,
                 contentDescription = "返回",
                 tint = UIFriendBarTitleColor,
-                modifier = Modifier.size(18.dp)
+                modifier = Modifier.size(17.dp)
             )
         }
-        Spacer(Modifier.width(10.dp))
+        Spacer(Modifier.width(8.dp))
         UIAvatar(
             name = friendName,
             avatarPath = avatarPath,
-            size = 38.dp,
-            shape = RoundedCornerShape(12.dp),
+            size = 34.dp,
+            shape = RoundedCornerShape(10.dp),
             modifier = Modifier
-                .border(1.dp, UIGlassStroke, RoundedCornerShape(12.dp))
+                .border(1.dp, UIGlassStroke, RoundedCornerShape(10.dp))
                 .clickable { onAvatarClick() }
         )
-        Spacer(Modifier.width(10.dp))
+        Spacer(Modifier.width(8.dp))
         Column(modifier = Modifier.weight(1f)) {
             Text(
                 text = friendName,
-                fontSize = 16.sp,
+                fontSize = 15.5.sp,
                 fontWeight = FontWeight.Bold,
                 color = UIFriendBarTitleColor,
                 maxLines = 1,
@@ -918,7 +929,7 @@ private fun ChatTopBar(
             if (role.isNotBlank()) {
                 Text(
                     text = role,
-                    fontSize = 11.5.sp,
+                    fontSize = 11.sp,
                     color = UIFriendBarItemMetaColor,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
@@ -927,17 +938,17 @@ private fun ChatTopBar(
         }
         val tag = shortModelTag(model)
         if (tag.isNotEmpty()) {
-            Spacer(Modifier.width(8.dp))
+            Spacer(Modifier.width(6.dp))
             Box(
                 modifier = Modifier
                     .widthIn(max = CHAT_TAG_MAX_WIDTH)
                     .clip(RoundedCornerShape(8.dp))
                     .background(UIFriendBarTagBgBlue)
-                    .padding(horizontal = 9.dp, vertical = 4.dp)
+                    .padding(horizontal = 8.dp, vertical = 4.dp)
             ) {
                 Text(
                     text = tag,
-                    fontSize = 10.5.sp,
+                    fontSize = 10.sp,
                     fontWeight = FontWeight.SemiBold,
                     color = UIFriendBarTagTextBlue,
                     maxLines = 1,
@@ -946,10 +957,10 @@ private fun ChatTopBar(
             }
         }
         if (showSkinButton) {
-            Spacer(Modifier.width(8.dp))
+            Spacer(Modifier.width(6.dp))
             Box(
                 modifier = Modifier
-                    .size(36.dp)
+                    .size(34.dp)
                     .uiControl(
                         shape = RoundedCornerShape(10.dp),
                         color = UIGlassSurfaceStrong
@@ -961,14 +972,14 @@ private fun ChatTopBar(
                     imageVector = Icons.Outlined.Checkroom,
                     contentDescription = "更换内置皮套",
                     tint = UIFriendBarTitleColor,
-                    modifier = Modifier.size(18.dp)
+                    modifier = Modifier.size(17.dp)
                 )
             }
         }
-        Spacer(Modifier.width(8.dp))
+        Spacer(Modifier.width(6.dp))
         Box(
             modifier = Modifier
-                .size(36.dp)
+                .size(34.dp)
                 .uiControl(
                     shape = RoundedCornerShape(10.dp),
                     color = if (live2dOn) UIFriendBarTagBgBlue else UIGlassSurfaceStrong
@@ -980,7 +991,7 @@ private fun ChatTopBar(
                 imageVector = if (live2dOn) Icons.Filled.Person else Icons.Outlined.Person,
                 contentDescription = if (live2dOn) "关闭立绘" else "显示立绘",
                 tint = if (live2dOn) UIFriendBarTagTextBlue else UIFriendBarItemMetaColor,
-                modifier = Modifier.size(18.dp)
+                modifier = Modifier.size(17.dp)
             )
         }
     }
