@@ -86,6 +86,7 @@ import com.core.ai.model.ChatMessage
 import com.core.ai.model.TokenUsage
 import com.core.common.emotion.EmotionDetector
 import com.ui.agent.live2d.computeHeadBubbleStackPlacement
+import com.ui.agent.live2d.Live2DActionDetector
 import com.ui.agent.live2d.tailThoughtSnippet
 import com.ui.common.UIAvatar
 import com.ui.common.UIMarkdownText
@@ -205,6 +206,8 @@ fun UIFriendChatPage(
     val latestAssistantMessage = remember(messages) {
         messages.lastOrNull { it.role == ChatMessage.ASSISTANT }
     }
+    val live2dAction = if (isThinkingPhase) Live2DAction.THINKING else
+        Live2DActionDetector.detect(streamingReply.ifBlank { latestAssistantMessage?.content }, speaking)
     val headReplyMessage: ChatMessage? = when {
         isSending && streamingReply.isNotBlank() -> streaming
         isSending -> null
@@ -262,6 +265,7 @@ fun UIFriendChatPage(
                                 modifier = Modifier.fillMaxSize(),
                                 emotion = emotion,
                                 speaking = speaking,
+                                action = live2dAction,
                                 framing = Live2DFraming.HALF_BODY,
                                 onHeadAnchor = { headAnchor = it }
                             )

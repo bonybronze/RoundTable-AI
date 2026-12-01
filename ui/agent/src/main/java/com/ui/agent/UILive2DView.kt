@@ -55,6 +55,11 @@ enum class Live2DFraming(val jsValue: String) {
     FULL("full")
 }
 
+enum class Live2DAction(val jsValue: String) {
+    IDLE("idle"), THINKING("thinking"), SPEAKING("speaking"), GREETING("greeting"),
+    CELEBRATING("celebrating"), COMFORTING("comforting"), EXPLAINING("explaining")
+}
+
 /**
  * @param emotion 当前该显示的情绪；变化时切表情。
  * @param speaking 是否正在「说话」，为 true 时驱动张嘴口型。
@@ -68,6 +73,7 @@ fun UILive2DView(
     modifier: Modifier = Modifier,
     emotion: Emotion = Emotion.NEUTRAL,
     speaking: Boolean = false,
+    action: Live2DAction = if (speaking) Live2DAction.SPEAKING else Live2DAction.IDLE,
     framing: Live2DFraming = Live2DFraming.HALF_BODY,
     onHeadAnchor: (Live2DHeadAnchor) -> Unit = {},
     onError: (String) -> Unit = {},
@@ -218,6 +224,14 @@ fun UILive2DView(
         if (!ready) return@LaunchedEffect
         webView?.evaluateJavascript(
             "window.__live2dSpeaking && window.__live2dSpeaking($speaking)",
+            null
+        )
+    }
+
+    LaunchedEffect(action, ready) {
+        if (!ready) return@LaunchedEffect
+        webView?.evaluateJavascript(
+            "window.__live2dAction && window.__live2dAction('${action.jsValue}')",
             null
         )
     }

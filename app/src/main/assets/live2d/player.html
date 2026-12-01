@@ -40,6 +40,8 @@
   var framingMode = "half_body";  // "half_body" | "full"
   var currentExpression = null;   // 当前表情名，避免重复播放
   var speaking = false;           // 正在「说话」，驱动口型
+  var currentAction = "idle";     // 对话情境：思考、问候、庆祝、安慰、讲解
+  var actionStarted = 0;
   var speakPhase = 0;             // 口型正弦相位
   var headTargetX = 0;            // 待机时的头部目标角度
   var headTargetY = 0;
@@ -210,6 +212,28 @@
       }
     }
 
+    // ---- 情境肢体动作：使用模型实际支持的身体角度、呼吸、头发和尾巴参数 ----
+    var actionAge = Math.max(0, now - actionStarted) / 1000;
+    var gesture = Math.sin(actionAge * 3.4) * Math.exp(-actionAge * 0.28);
+    var actionX = 0, actionY = 0, actionZ = 0, bodyX = 0, bodyY = 0, bodyZ = 0;
+    if (currentAction === "thinking") {
+      actionX = -0.12; actionY = -0.10; actionZ = -0.10 + gesture * 0.08;
+      bodyY = -0.08;
+    } else if (currentAction === "greeting") {
+      actionX = 0.14 + gesture * 0.12; actionZ = 0.20 + gesture * 0.10;
+      bodyZ = 0.12 + gesture * 0.08;
+    } else if (currentAction === "celebrating") {
+      actionX = gesture * 0.14; actionY = 0.08 + Math.abs(gesture) * 0.08;
+      bodyY = 0.14 + Math.abs(gesture) * 0.08;
+    } else if (currentAction === "comforting") {
+      actionX = -0.08; actionZ = -0.12 + gesture * 0.035; bodyZ = -0.06;
+    } else if (currentAction === "explaining") {
+      actionX = 0.08 + gesture * 0.05; actionZ = -0.05 + gesture * 0.08;
+      bodyX = 0.06 + gesture * 0.04;
+    } else if (currentAction === "speaking") {
+      actionZ = gesture * 0.035;
+    }
+
     // ---- 待机微动：偶尔偏一下头，别一直僵着 ----
     if (now > nextHeadShift) {
       nextHeadShift = now + 2200 + Math.random() * 3200;
@@ -221,11 +245,17 @@
     headCurX += (headTargetX - headCurX) * k;
     headCurY += (headTargetY - headCurY) * k;
 
-    core.addParameterValueById("ParamAngleX", headCurX * 14, 0.5);
-    core.addParameterValueById("ParamAngleZ", headCurX * 22, 0.5);
-    core.addParameterValueById("ParamAngleY", headCurY * 12, 0.5);
-    core.addParameterValueById("ParamBodyAngleZ", headCurX * 6, 0.4);
-    core.setParameterValueById("ParamTailWag", Math.sin(now * 0.0028) * 0.55 + Math.sin(now * 0.0061) * 0.2, 0.65);
+    core.addParameterValueById("ParamAngleX", headCurX * 14 + actionX * 13, 0.5);
+    core.addParameterValueById("ParamAngleZ", headCurX * 22 + actionZ * 18, 0.5);
+    core.addParameterValueById("ParamAngleY", headCurY * 12 + actionY * 12, 0.5);
+    core.addParameterValueById("ParamBodyAngleX", bodyX * 12, 0.35);
+    core.addParameterValueById("ParamBodyAngleY", bodyY * 10, 0.35);
+    core.addParameterValueById("ParamBodyAngleZ", headCurX * 6 + bodyZ * 12, 0.4);
+    core.setParameterValueById("ParamBreath", 0.5 + Math.sin(now * 0.0017) * 0.18 + Math.abs(gesture) * 0.12, 0.5);
+    core.setParameterValueById("ParamHairFront", Math.sin(now * 0.0022 + 0.4) * 0.16 + gesture * 0.08, 0.35);
+    core.setParameterValueById("ParamHairSide", Math.sin(now * 0.0018) * 0.12, 0.35);
+    var tailEnergy = currentAction === "celebrating" ? 0.95 : currentAction === "thinking" ? 0.28 : 0.62;
+    core.setParameterValueById("ParamTailWag", Math.sin(now * (currentAction === "celebrating" ? 0.0045 : 0.0028)) * tailEnergy + Math.sin(now * 0.0061) * 0.2, 0.65);
   }
 
   function clamp01(v) {
@@ -409,6 +439,14 @@
   window.__live2dSpeaking = function (on) {
     speaking = !!on;
     if (!on) speakPhase = 0;
+  };
+
+  /** 切换对话情境；重置短促动作的缓入阶段。 */
+  window.__live2dAction = function (action) {
+    var allowed = ["idle", "thinking", "speaking", "greeting", "celebrating", "comforting", "explaining"];
+    if (allowed.indexOf(action) < 0 || action === currentAction) return;
+    currentAction = action;
+    actionStarted = performance.now();
   };
 
   /** 切换半身 / 全身取景模式。 */
