@@ -282,6 +282,12 @@
     core.setParameterValueById("ParamBreath", 0.5 + Math.sin(now * 0.0017) * 0.18 + Math.abs(gesture) * 0.12, 0.5);
     core.setParameterValueById("ParamHairFront", Math.sin(now * 0.0022 + 0.4) * 0.16 + gesture * 0.08, 0.35);
     core.setParameterValueById("ParamHairSide", Math.sin(now * 0.0018) * 0.12, 0.35);
+    var backHairEnergy = currentAction === "celebrating" ? 0.48 : 0.34;
+    core.addParameterValueById(
+      "ParamHairBack",
+      Math.sin(now * 0.0019 - 0.55) * backHairEnergy - headCurX * 0.32 + gesture * 0.16,
+      0.75
+    );
     var tailEnergy = currentAction === "celebrating" ? 0.95 : currentAction === "thinking" ? 0.28 : 0.62;
     core.setParameterValueById("ParamTailWag", Math.sin(now * (currentAction === "celebrating" ? 0.0045 : 0.0028)) * tailEnergy + Math.sin(now * 0.0061) * 0.2, 0.65);
   }
