@@ -15,5 +15,21 @@
     "category": "原创",
     "subtitle": "紫色双马尾 · 星光礼裙",
     "tags": ["紫发", "双马尾", "星星"]
+  },
+  {
+    "id": "chatgpt",
+    "name": "ChatGPT 白金龙姬",
+    "modelPath": "model_chatgpt/chatgpt.model3.json",
+    "category": "奇幻",
+    "subtitle": "银白长发 · 金角与龙尾",
+    "tags": ["银发", "龙角", "龙尾"]
+  },
+  {
+    "id": "gemini2",
+    "name": "Gemini2 星瞳猫娘",
+    "modelPath": "model_gemini2/gemini2.model3.json",
+    "category": "奇幻",
+    "subtitle": "蓝紫长发 · 星形发饰与猫尾",
+    "tags": ["猫耳", "星星", "猫尾"]
   }
 ]
