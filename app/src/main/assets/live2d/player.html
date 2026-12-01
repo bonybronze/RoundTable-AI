@@ -13,13 +13,41 @@
     }
     #stage { display: block; width: 100%; height: 100%; }
     body:not(.preview) #stage {
-      -webkit-mask-image: linear-gradient(to bottom, #000 0%, #000 84%, rgba(0, 0, 0, 0.42) 94%, transparent 100%);
-      mask-image: linear-gradient(to bottom, #000 0%, #000 84%, rgba(0, 0, 0, 0.42) 94%, transparent 100%);
+      -webkit-mask-image: linear-gradient(
+        to bottom,
+        #000 0%,
+        #000 58%,
+        rgba(0, 0, 0, 0.56) 69%,
+        rgba(0, 0, 0, 0.22) 79%,
+        rgba(0, 0, 0, 0.04) 87%,
+        transparent 92%
+      );
+      mask-image: linear-gradient(
+        to bottom,
+        #000 0%,
+        #000 58%,
+        rgba(0, 0, 0, 0.56) 69%,
+        rgba(0, 0, 0, 0.22) 79%,
+        rgba(0, 0, 0, 0.04) 87%,
+        transparent 92%
+      );
     }
+    #dock-frost {
+      position: fixed;
+      left: 0; right: 0; bottom: 0;
+      height: 40%;
+      pointer-events: none;
+      -webkit-backdrop-filter: blur(14px) saturate(1.15);
+      backdrop-filter: blur(14px) saturate(1.15);
+      -webkit-mask-image: linear-gradient(to bottom, transparent 0%, rgba(0, 0, 0, 0.65) 20%, #000 44%);
+      mask-image: linear-gradient(to bottom, transparent 0%, rgba(0, 0, 0, 0.65) 20%, #000 44%);
+    }
+    body.preview #dock-frost { display: none; }
   </style>
 </head>
 <body>
 <div id="stage"></div>
+<div id="dock-frost" aria-hidden="true"></div>
 <script src="lib/pixi.min.js"></script>
 <script src="core/live2dcubismcore.min.js"></script>
 <script src="lib/cubism4.min.js"></script>
@@ -1049,7 +1077,7 @@
     };
   }
 
-  // 根据 framingMode 排版：half_body 从发冠取到大腿中段并抬高到舞台上方，气泡留左右两侧
+  // 根据 framingMode 排版：half_body 铺满全舞台显示完整立绘，下半身柔和透在底部毛玻璃对话区后方
   function fitModel() {
     if (!model || !app) return;
     var w = app.renderer.width / app.renderer.resolution;
@@ -1067,18 +1095,18 @@
       var art = m.art;
       var headCenterX = m.headCenterX;
       var crownY = m.crownY;
-      var bodyH = m.stageBodyH;
+      var fullH = Math.max(art.height, m.stageBodyH, 1);
 
-      var scaleByHeight = (h * 0.88) / bodyH;
+      var scaleByHeight = (h * 0.90) / fullH;
       // 按头部居中后的较宽一侧限幅，留出伸出的袖口、尾尖与摆动空间。
       var halfSpan = Math.max(headCenterX - art.minX, art.maxX - headCenterX, 1);
-      var scaleByWidth = (w * 0.47) / halfSpan;
+      var scaleByWidth = (w * 0.50) / halfSpan;
       scale = Math.min(scaleByHeight, scaleByWidth);
 
       model.scale.set(scale);
       model.x = w * 0.5 - headCenterX * scale;
-      // 气泡已移到左右两侧，人物整体抬高到舞台顶部 ~6% 处，完整露到大腿。
-      model.y = h * 0.06 - crownY * scale;
+      // 尽量展示完整皮套，发冠在舞台顶部 ~8% 处，裙摆与下肢自然重叠并虚化进底部毛玻璃对话区
+      model.y = h * 0.08 - crownY * scale;
     } else {
       scale = Math.min((w * 1.06) / baseW, (h * 1.02) / baseH);
       model.scale.set(scale);

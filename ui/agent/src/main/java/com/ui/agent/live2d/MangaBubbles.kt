@@ -158,7 +158,8 @@ private fun ThoughtCloudOverlay(
             bubbleWidthPx = if (size.width > 0) size.width else defaultWidthPx,
             bubbleHeightPx = if (size.height > 0) size.height else defaultHeightPx,
             sideMarginPx = sideMarginPx,
-            topMarginPx = topMarginPx
+            topMarginPx = topMarginPx,
+            bottomLimitRatio = 0.42f
         )
     }
     val offset by animateIntOffsetAsState(
@@ -307,7 +308,8 @@ private fun SpeechBalloonOverlay(
             bubbleWidthPx = if (size.width > 0) size.width else defaultWidthPx,
             bubbleHeightPx = if (size.height > 0) size.height else defaultHeightPx,
             sideMarginPx = sideMarginPx,
-            topMarginPx = topMarginPx
+            topMarginPx = topMarginPx,
+            bottomLimitRatio = 0.42f
         )
     }
     val offset by animateIntOffsetAsState(

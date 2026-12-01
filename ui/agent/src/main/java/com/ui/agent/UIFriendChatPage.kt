@@ -106,6 +106,7 @@ import com.ui.common.theme.UIBlobBlue
 import com.ui.common.theme.UIBubbleUserBrush
 import com.ui.common.theme.UIChatErrorBg
 import com.ui.common.theme.UIChatSendDisabled
+import com.ui.common.theme.UIChatUserBubble
 import com.ui.common.theme.UIComposerHeight
 import com.ui.common.theme.UIFriendBarItemMetaColor
 import com.ui.common.theme.UIFriendBarRed
@@ -113,6 +114,7 @@ import com.ui.common.theme.UIFriendBarTagBgBlue
 import com.ui.common.theme.UIFriendBarTagTextBlue
 import com.ui.common.theme.UIFriendBarTitleColor
 import com.ui.common.theme.UIGlassStroke
+import com.ui.common.theme.UIGlassSurface
 import com.ui.common.theme.UIGlassSurfaceStrong
 import com.ui.common.theme.UIGradientBackground
 import com.ui.common.theme.UIIsDarkTheme
@@ -273,55 +275,44 @@ fun UIFriendChatPage(
                 ) {
                     val bodyHeight = maxHeight
 
-                    // 背景固定层：上 2/3 半身 Live2D，下 1/3 留空给透明历史区，键盘弹出不压扁立绘
-                    Column(modifier = Modifier.fillMaxSize()) {
-                        BoxWithConstraints(
+                    // 背景固定层：铺满舞台显示尽量完整的 Live2D 立绘，下半部分柔和透在毛玻璃对话区后方，键盘弹出不压扁立绘
+                    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+                        Box(
                             modifier = Modifier
-                                .fillMaxWidth()
-                                .weight(2f)
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .background(stageHaloBrush())
-                            )
-                            UILive2DView(
-                                modifier = Modifier.fillMaxSize(),
-                                emotion = emotion,
-                                speaking = speaking,
-                                action = live2dAction,
-                                framing = Live2DFraming.HALF_BODY,
-                                modelPath = resolvedSkin?.modelPath,
-                                onHeadAnchor = { headAnchor = it }
-                            )
-                            androidx.compose.animation.AnimatedVisibility(
-                                visible = showHeadStack,
-                                modifier = Modifier.fillMaxSize(),
-                                enter = fadeIn(tween(180)) + scaleIn(tween(200), initialScale = 0.88f),
-                                exit = fadeOut(tween(150)) + scaleOut(tween(150), targetScale = 0.92f)
-                            ) {
-                                MangaSideBubbles(
-                                    stageWidthPx = constraints.maxWidth,
-                                    stageHeightPx = constraints.maxHeight,
-                                    headAnchor = headAnchor,
-                                    isActivelyThinking = isThinkingPhase,
-                                    showThoughtItem = showThoughtItem,
-                                    thoughtSnippet = tailThoughtSnippet(liveThinking),
-                                    hasExpandableThought = fullThought.isNotBlank(),
-                                    replyContent = headReplyMessage?.content.orEmpty(),
-                                    isStreamingReply = isSending && streamingReply.isNotBlank(),
-                                    onExpandThought = {
-                                        if (fullThought.isNotBlank()) showThoughtDialog = true
-                                    },
-                                    onDismissThoughtRecall = { recallDismissed = true }
-                                )
-                            }
-                        }
-                        Spacer(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .weight(1f)
+                                .fillMaxSize()
+                                .background(stageHaloBrush())
                         )
+                        UILive2DView(
+                            modifier = Modifier.fillMaxSize(),
+                            emotion = emotion,
+                            speaking = speaking,
+                            action = live2dAction,
+                            framing = Live2DFraming.HALF_BODY,
+                            modelPath = resolvedSkin?.modelPath,
+                            onHeadAnchor = { headAnchor = it }
+                        )
+                        androidx.compose.animation.AnimatedVisibility(
+                            visible = showHeadStack,
+                            modifier = Modifier.fillMaxSize(),
+                            enter = fadeIn(tween(180)) + scaleIn(tween(200), initialScale = 0.88f),
+                            exit = fadeOut(tween(150)) + scaleOut(tween(150), targetScale = 0.92f)
+                        ) {
+                            MangaSideBubbles(
+                                stageWidthPx = constraints.maxWidth,
+                                stageHeightPx = constraints.maxHeight,
+                                headAnchor = headAnchor,
+                                isActivelyThinking = isThinkingPhase,
+                                showThoughtItem = showThoughtItem,
+                                thoughtSnippet = tailThoughtSnippet(liveThinking),
+                                hasExpandableThought = fullThought.isNotBlank(),
+                                replyContent = headReplyMessage?.content.orEmpty(),
+                                isStreamingReply = isSending && streamingReply.isNotBlank(),
+                                onExpandThought = {
+                                    if (fullThought.isNotBlank()) showThoughtDialog = true
+                                },
+                                onDismissThoughtRecall = { recallDismissed = true }
+                            )
+                        }
                     }
 
                     // 下三分之一透明历史区 + 输入框：底部 1/3 保留完整历史记录可滚动查看
@@ -457,7 +448,7 @@ fun UIFriendChatPage(
 }
 
 /**
- * 固定在 Live2D 舞台底部的 1/3 对话区，无整块底色背景，直接透出全局背景渐变。
+ * 固定在 Live2D 舞台底部的 1/3 毛玻璃对话区，柔和承接历史气泡并微透出后方模糊后的角色下摆轮廓。
  */
 @Composable
 private fun DialogueDockCard(
@@ -476,7 +467,21 @@ private fun DialogueDockCard(
     onStop: () -> Unit,
     onRetry: () -> Unit
 ) {
-    Column(modifier = Modifier.fillMaxSize()) {
+    val frostTop = UIGlassSurface.copy(alpha = 0.16f)
+    val frostMid = UIGlassSurface.copy(alpha = 0.28f)
+    val frostBottom = UIGlassSurfaceStrong.copy(alpha = 0.46f)
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(
+                Brush.verticalGradient(
+                    0.0f to Color.Transparent,
+                    0.18f to frostTop,
+                    0.62f to frostMid,
+                    1.0f to frostBottom
+                )
+            )
+    ) {
         MessageTimeline(
             modifier = Modifier
                 .fillMaxWidth()
@@ -643,7 +648,8 @@ private fun MessageTimeline(
                 message = message,
                 friendName = friendName,
                 avatarPath = avatarPath,
-                userAvatarPath = userAvatarPath
+                userAvatarPath = userAvatarPath,
+                frostedCompact = compactMode
             )
         }
         if (streaming != null) {
@@ -653,7 +659,8 @@ private fun MessageTimeline(
                     friendName = friendName,
                     avatarPath = avatarPath,
                     userAvatarPath = userAvatarPath,
-                    streaming = true
+                    streaming = true,
+                    frostedCompact = compactMode
                 )
             }
         } else if (showTyping) {
@@ -796,7 +803,8 @@ private fun MessageBubble(
     friendName: String,
     avatarPath: String?,
     userAvatarPath: String?,
-    streaming: Boolean = false
+    streaming: Boolean = false,
+    frostedCompact: Boolean = false
 ) {
     val isUser = message.role == ChatMessage.USER
     Row(
@@ -824,7 +832,7 @@ private fun MessageBubble(
             modifier = Modifier
                 .widthIn(max = 280.dp)
                 .shadow(
-                    elevation = if (isUser) 4.dp else 2.dp,
+                    elevation = if (frostedCompact) 1.dp else if (isUser) 4.dp else 2.dp,
                     shape = bubbleShape,
                     clip = false,
                     ambientColor = UIShadowSoft,
@@ -832,10 +840,15 @@ private fun MessageBubble(
                 )
                 .clip(bubbleShape)
                 .then(
-                    if (isUser) {
-                        Modifier.background(UIBubbleUserBrush)
-                    } else {
-                        Modifier
+                    when {
+                        isUser && frostedCompact -> Modifier
+                            .background(UIChatUserBubble.copy(alpha = 0.68f))
+                            .border(0.8.dp, UIGlassStroke, bubbleShape)
+                        isUser -> Modifier.background(UIBubbleUserBrush)
+                        frostedCompact -> Modifier
+                            .background(UIGlassSurfaceStrong.copy(alpha = 0.58f))
+                            .border(0.9.dp, UIGlassStroke, bubbleShape)
+                        else -> Modifier
                             .background(UIGlassSurfaceStrong)
                             .border(1.dp, UIGlassStroke, bubbleShape)
                     }
@@ -1030,8 +1043,8 @@ private fun ChatInputBar(
             .padding(horizontal = 12.dp, vertical = 8.dp)
             .uiCard(
                 shape = RoundedCornerShape(UIRadiusCard),
-                color = UIGlassSurfaceStrong,
-                elevation = 5.dp
+                color = UIGlassSurfaceStrong.copy(alpha = 0.70f),
+                elevation = 4.dp
             )
             .padding(horizontal = 10.dp, vertical = 7.dp),
         verticalAlignment = Alignment.Bottom
@@ -1040,7 +1053,7 @@ private fun ChatInputBar(
             modifier = Modifier
                 .weight(1f)
                 .clip(RoundedCornerShape(14.dp))
-                .background(UIAtelierSand.copy(alpha = 0.72f))
+                .background(UIAtelierSand.copy(alpha = 0.56f))
                 .border(0.8.dp, UIGlassStroke, RoundedCornerShape(14.dp))
                 .heightIn(min = UIComposerHeight)
                 .padding(horizontal = 14.dp, vertical = 9.dp),
