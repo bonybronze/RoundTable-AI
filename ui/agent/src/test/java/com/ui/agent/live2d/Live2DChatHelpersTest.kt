@@ -8,77 +8,71 @@ import org.junit.Test
 class Live2DChatHelpersTest {
 
     @Test
-    fun headStackSitsDiagonallyAboveCrownWithTopMargin() {
+    fun thoughtAndSpeechBubblesSitOnLeftAndRightSidesWithoutCoveringFace() {
         val anchor = Live2DHeadAnchor(
             centerX = 0.50f,
-            topY = 0.30f,
-            rightX = 0.62f,
-            midY = 0.38f
+            topY = 0.08f,
+            rightX = 0.60f,
+            midY = 0.24f
         )
-        val gapPx = 36
-        val stageWidth = 1080
-        val stageHeight = 1400
-        val topMarginPx = 72
-        val crownTopPx = (stageHeight * anchor.topY).toInt()
-        val crownCenterX = (stageWidth * anchor.centerX).toInt()
+        val stageW = 1200
+        val stageH = 1600
+        val bubbleW = 360
 
-        val smallPlacement = computeHeadBubbleStackPlacement(
-            stageWidthPx = stageWidth,
-            stageHeightPx = stageHeight,
+        val thought = computeSideBubblePlacement(
+            stageWidthPx = stageW,
+            stageHeightPx = stageH,
             headAnchor = anchor,
-            stackWidthPx = 460,
-            stackHeightPx = 110,
-            marginPx = 24,
-            gapAboveCrownPx = gapPx,
-            topMarginPx = topMarginPx
+            preferredSide = BubbleSide.LEFT,
+            bubbleWidthPx = bubbleW,
+            bubbleHeightPx = 160,
+            sideMarginPx = 30,
+            topMarginPx = 54
         )
-        val tallerPlacement = computeHeadBubbleStackPlacement(
-            stageWidthPx = stageWidth,
-            stageHeightPx = stageHeight,
+        val speech = computeSideBubblePlacement(
+            stageWidthPx = stageW,
+            stageHeightPx = stageH,
             headAnchor = anchor,
-            stackWidthPx = 460,
-            stackHeightPx = 260,
-            marginPx = 24,
-            gapAboveCrownPx = gapPx,
-            topMarginPx = topMarginPx
+            preferredSide = BubbleSide.RIGHT,
+            bubbleWidthPx = bubbleW,
+            bubbleHeightPx = 220,
+            sideMarginPx = 30,
+            topMarginPx = 54
         )
 
-        // 气泡重心相对头部中心明显右移到斜上方，且顶距不小于 topMarginPx
-        assertTrue(smallPlacement.stackX + 230 > crownCenterX + 80)
-        assertTrue(smallPlacement.stackY >= topMarginPx)
-        assertTrue(tallerPlacement.stackY >= topMarginPx)
-        assertEquals(smallPlacement.anchorBottomY, tallerPlacement.anchorBottomY)
-        assertTrue(tallerPlacement.stackY < smallPlacement.stackY)
-        // 引导圆点斜向连往气泡底边：mediumDot 比 smallDot 更靠右且更高
-        assertTrue(smallPlacement.mediumDotY > smallPlacement.anchorBottomY)
-        assertTrue(smallPlacement.smallDotY > smallPlacement.mediumDotY)
-        assertTrue(smallPlacement.mediumDotX > smallPlacement.smallDotX)
-        assertTrue(smallPlacement.smallDotY < crownTopPx + 40)
+        assertEquals(BubbleSide.LEFT, thought.side)
+        assertEquals(BubbleSide.RIGHT, speech.side)
+        assertEquals(30, thought.bubbleX)
+        assertEquals(stageW - bubbleW - 30, speech.bubbleX)
+        assertTrue(thought.bubbleX + bubbleW <= stageW * anchor.centerX - 80)
+        assertTrue(speech.bubbleX >= stageW * anchor.centerX + 80)
+        assertTrue(thought.bubbleY >= 54)
+        assertTrue(speech.bubbleY >= 54)
+        assertTrue(thought.smallDotX > thought.mediumDotX)
     }
 
     @Test
-    fun headStackClampsHorizontallyAndFlipsWhenHeadNearRight() {
+    fun sideBubbleFlipsWhenHeadCloseToEdge() {
         val anchor = Live2DHeadAnchor(
             centerX = 0.90f,
-            topY = 0.25f,
+            topY = 0.12f,
             rightX = 0.98f,
-            midY = 0.34f
+            midY = 0.28f
         )
-        val placement = computeHeadBubbleStackPlacement(
-            stageWidthPx = 800,
-            stageHeightPx = 1000,
+        val placement = computeSideBubblePlacement(
+            stageWidthPx = 1000,
+            stageHeightPx = 1400,
             headAnchor = anchor,
-            stackWidthPx = 360,
-            stackHeightPx = 600,
-            marginPx = 20,
-            gapAboveCrownPx = 30,
-            topMarginPx = 60
+            preferredSide = BubbleSide.RIGHT,
+            bubbleWidthPx = 340,
+            bubbleHeightPx = 180,
+            sideMarginPx = 24,
+            topMarginPx = 48
         )
 
-        assertTrue(placement.stackX >= 20)
-        assertTrue(placement.stackX + 180 < 800 * anchor.centerX)
-        assertEquals(60, placement.stackY)
-        assertTrue(placement.maxHeightPx <= placement.anchorBottomY - 60)
+        assertEquals(BubbleSide.LEFT, placement.side)
+        assertEquals(24, placement.bubbleX)
+        assertTrue(placement.bubbleY >= 48)
     }
 
     @Test
