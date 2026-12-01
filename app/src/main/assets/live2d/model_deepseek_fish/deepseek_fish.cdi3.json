@@ -102,6 +102,16 @@
 			"Name": "Hair Back"
 		},
 		{
+			"Id": "ParamBrowLAngle",
+			"GroupId": "",
+			"Name": "Brow L Angle"
+		},
+		{
+			"Id": "ParamBrowRAngle",
+			"GroupId": "",
+			"Name": "Brow R Angle"
+		},
+		{
 			"Id": "ParamTailWag",
 			"GroupId": "",
 			"Name": "Tail Wag"
