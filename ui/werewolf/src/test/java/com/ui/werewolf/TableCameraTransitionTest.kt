@@ -145,6 +145,18 @@ class TableCameraTransitionTest {
         assertTrue("思考中应处于 thinking 态而不是消失", spotlight.isThinking)
         assertFalse(spotlight.isActivelySpeaking)
         assertEquals("正在组织语言", spotlight.statusLabel)
+
+        val speakingStream = UIWerewolfStreaming(seat = 2, speaker = "2号玩家", text = "我觉得 5 号这轮明显在倒钩。")
+        val speakingSpotlight = resolveTableSpotlight(
+            live = live.copy(streaming = speakingStream, waiting = null),
+            streaming = speakingStream,
+            holdSeat = null,
+            holdLineIndex = null,
+        )
+        assertNotNull(speakingSpotlight)
+        assertFalse(speakingSpotlight!!.isThinking)
+        assertTrue(speakingSpotlight.isActivelySpeaking)
+        assertEquals("我觉得 5 号这轮明显在倒钩。", speakingSpotlight.text)
     }
 
     @Test
