@@ -141,6 +141,11 @@ data class UIWerewolfSeatLive(
      * **严格隔离**：仅在观战上帝视角或对局已结束时下发；游玩模式恒为 null，绝不泄露给人类玩家。
      */
     val beliefNote: String? = null,
+    /**
+     * 该座位 AI 绑定的内置 Live2D 皮套路径（相对于 `assets/live2d/`）；
+     * null 表示普通头像席位（无皮套）。
+     */
+    val skinModelPath: String? = null,
 )
 
 /**
@@ -600,4 +605,6 @@ data class UIWerewolfLive(
      */
     val thinkingDecisionSeconds: Int = 0,
     val thinkingSpeechSeconds: Int = 0,
+    /** 当前正在公开发言或朗读中的可见座位号（用于桌面镜头跟随与有皮套 AI 舞台切换）。 */
+    val speakingSeat: Int? = null,
 )

@@ -2,11 +2,17 @@ package com.ui.werewolf
 
 // 座位环：左右两列头像、警徽/票数/狼标、发言高亮。
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -29,7 +35,10 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -37,6 +46,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
@@ -50,10 +63,12 @@ import com.ui.common.theme.UIFieldFill
 import com.ui.werewolf.data.UIWerewolfLive
 import com.ui.werewolf.data.UIWerewolfPlayerMark
 import com.ui.werewolf.data.UIWerewolfSeatLive
+import com.ui.werewolf.data.UIWerewolfStreaming
 import com.ui.werewolf.data.UIWerewolfVerdict
 import com.ui.werewolf.data.shortModelLabel
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.ui.geometry.Offset
+import kotlinx.coroutines.delay
 
 /**
  * 座位分列。
@@ -89,42 +104,197 @@ internal fun SeatColumns(
     val right = remember(ordered) { ordered.drop(half) }
     val activeMarks = if (!live.spectating && !live.finished && live.replay == null) manualMarks else emptyMap()
 
-    Row(modifier = modifier.fillMaxWidth()) {
-        SeatColumn(
-            seats = left,
-            night = night,
-            textColor = textColor,
-            dimColor = dimColor,
+    // 与 Feed 共用同一份 resolvedStreaming，确保舞台皮套和气泡隐藏完全同步
+    val allowed = if (live.running && live.turn == null && !live.speechBusy) live.streaming else null
+    var pinned by remember(live.day, live.phaseLabel) { mutableStateOf<UIWerewolfStreaming?>(null) }
+    SideEffect { if (allowed != null) pinned = allowed }
+    val resolvedStreaming = resolveFeedStreaming(live, allowed, pinned)
+
+    // 静音模式下流式结束后让有皮套的 AI 在台上短暂停留收尾，直到下一位开口或超时
+    var lastStreamingSeat by remember(live.day, live.phaseLabel) { mutableStateOf<Int?>(null) }
+    var holdSeat by remember(live.day, live.phaseLabel) { mutableStateOf<Int?>(null) }
+    var holdLineIndex by remember(live.day, live.phaseLabel) { mutableStateOf<Int?>(null) }
+    LaunchedEffect(resolvedStreaming?.seat, live.lines.size, live.speakingSeat, live.turn != null, live.finished) {
+        if (live.turn != null || live.finished) {
+            lastStreamingSeat = null
+            holdSeat = null
+            holdLineIndex = null
+            return@LaunchedEffect
+        }
+        val activeStreamSeat = resolvedStreaming?.seat
+        if (activeStreamSeat != null) {
+            lastStreamingSeat = activeStreamSeat
+            holdSeat = null
+            holdLineIndex = null
+        } else if (live.speakingSeat != null) {
+            lastStreamingSeat = null
+            holdSeat = null
+            holdLineIndex = null
+        } else if (lastStreamingSeat != null) {
+            val landed = live.lines.lastOrNull()
+            if (landed != null && landed.seat == lastStreamingSeat) {
+                holdSeat = lastStreamingSeat
+                holdLineIndex = landed.index
+            }
+            lastStreamingSeat = null
+        }
+    }
+    LaunchedEffect(holdSeat, holdLineIndex) {
+        if (holdSeat != null) {
+            delay(2600L)
+            holdSeat = null
+            holdLineIndex = null
+        }
+    }
+
+    val spotlight = resolveTableSpotlight(
+        live = live,
+        streaming = resolvedStreaming,
+        holdSeat = holdSeat,
+        holdLineIndex = holdLineIndex,
+    )
+    var currentTrackedSeat by remember { mutableStateOf<Int?>(null) }
+    var previousSpeakerSeat by remember { mutableStateOf<Int?>(null) }
+    val spotlightSeatNum = spotlight?.seat?.seat
+    if (spotlightSeatNum != null && spotlightSeatNum != currentTrackedSeat) {
+        previousSpeakerSeat = currentTrackedSeat
+        currentTrackedSeat = spotlightSeatNum
+    } else if (spotlightSeatNum == null && (live.finished || live.waiting?.maskedNight == true)) {
+        previousSpeakerSeat = null
+        currentTrackedSeat = null
+    }
+
+    val cameraMotion = remember(previousSpeakerSeat, spotlightSeatNum, ordered.size, anchors[previousSpeakerSeat], spotlightSeatNum?.let { anchors[it] }) {
+        if (spotlightSeatNum != null) {
+            TableCameraMath.computeMotion(
+                fromSeat = previousSpeakerSeat,
+                toSeat = spotlightSeatNum,
+                totalSeats = ordered.size,
+                anchorFrom = previousSpeakerSeat?.let { anchors[it] },
+                anchorTo = anchors[spotlightSeatNum],
+            )
+        } else {
+            TableCameraMotion(panX = 0f, panY = 0f, angularSweepDeg = 0f, isCrossTable = false)
+        }
+    }
+
+    Box(modifier = modifier.fillMaxWidth()) {
+        TableSpotlightOverlay(
+            focusedSeat = spotlightSeatNum,
+            previousSeat = previousSpeakerSeat,
+            seatCount = ordered.size,
             anchors = anchors,
-            manualMarks = activeMarks,
-            onSeatClick = onSeatClick,
-            modifier = Modifier.width(COLUMN_WIDTH).fillMaxHeight()
+            night = night,
         )
 
-        // 这里原来还有一条 StatusStrip（「第 3 天 · 发言 · 等 5 号」），和顶栏副标题
-        // 说的是同一句话——两处都在报「现在到谁」。合并进顶栏之后，夜里还少了一个隐患：
-        // 那条用的是「正在闪的座位」，而夜里的座位号本身就是身份。
-        Feed(
-            live = live,
-            night = night,
-            textColor = textColor,
-            dimColor = dimColor,
-            surface = surface,
-            modifier = Modifier
-                .weight(1f)
-                .fillMaxHeight()
-        )
+        Row(modifier = Modifier.fillMaxSize()) {
+            SeatColumn(
+                seats = left,
+                night = night,
+                textColor = textColor,
+                dimColor = dimColor,
+                anchors = anchors,
+                manualMarks = activeMarks,
+                focusedSeat = spotlightSeatNum,
+                onSeatClick = onSeatClick,
+                modifier = Modifier.width(COLUMN_WIDTH).fillMaxHeight()
+            )
 
-        SeatColumn(
-            seats = right,
-            night = night,
-            textColor = textColor,
-            dimColor = dimColor,
-            anchors = anchors,
-            manualMarks = activeMarks,
-            onSeatClick = onSeatClick,
-            modifier = Modifier.width(COLUMN_WIDTH).fillMaxHeight()
-        )
+            BoxWithConstraints(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxHeight()
+            ) {
+                val centerHeight = maxHeight
+                Column(modifier = Modifier.fillMaxSize()) {
+                    AnimatedVisibility(
+                        visible = spotlight != null,
+                        enter = fadeIn(tween(220)) + expandVertically(tween(260)),
+                        exit = fadeOut(tween(180)) + shrinkVertically(tween(220)),
+                    ) {
+                        if (spotlight != null) {
+                            SpeakerCameraRibbon(
+                                spotlight = spotlight,
+                                previousSeat = previousSpeakerSeat,
+                                motion = cameraMotion,
+                                seats = ordered,
+                                night = night,
+                                textColor = textColor,
+                                dimColor = dimColor,
+                            )
+                        }
+                    }
+
+                    AnimatedVisibility(
+                        visible = spotlight?.hasSkin == true,
+                        enter = fadeIn(tween(240)) + expandVertically(tween(340)),
+                        exit = fadeOut(tween(180)) + shrinkVertically(tween(280)),
+                    ) {
+                        if (spotlight != null && spotlight.hasSkin) {
+                            SkinnedSpeakerStage(
+                                spotlight = spotlight,
+                                motion = cameraMotion,
+                                night = night,
+                                textColor = textColor,
+                                dimColor = dimColor,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height((centerHeight * 0.54f).coerceIn(210.dp, 310.dp))
+                            )
+                        }
+                    }
+
+                    val hasSkinOnStage = spotlight?.hasSkin == true
+                    Feed(
+                        live = live,
+                        night = night,
+                        textColor = textColor,
+                        dimColor = dimColor,
+                        surface = surface,
+                        resolvedStreamingOverride = resolvedStreaming,
+                        hiddenLineIndex = spotlight?.hiddenLineIndex,
+                        hideStreamingBubble = spotlight?.hideStreamingBubble == true,
+                        cameraSeat = spotlightSeatNum,
+                        cameraMotion = cameraMotion,
+                        hasActiveSpotlight = spotlight != null,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f)
+                            .then(
+                                if (hasSkinOnStage) {
+                                    Modifier
+                                        .graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen)
+                                        .drawWithContent {
+                                            drawContent()
+                                            drawRect(
+                                                brush = Brush.verticalGradient(
+                                                    0.0f to Color.Transparent,
+                                                    0.14f to Color.Black,
+                                                    1.0f to Color.Black,
+                                                ),
+                                                blendMode = BlendMode.DstIn,
+                                            )
+                                        }
+                                } else {
+                                    Modifier
+                                }
+                            )
+                    )
+                }
+            }
+
+            SeatColumn(
+                seats = right,
+                night = night,
+                textColor = textColor,
+                dimColor = dimColor,
+                anchors = anchors,
+                manualMarks = activeMarks,
+                focusedSeat = spotlightSeatNum,
+                onSeatClick = onSeatClick,
+                modifier = Modifier.width(COLUMN_WIDTH).fillMaxHeight()
+            )
+        }
     }
 }
 
@@ -151,6 +321,7 @@ internal fun SeatColumn(
     dimColor: Color,
     anchors: MutableMap<Int, Offset>,
     manualMarks: Map<Int, UIWerewolfPlayerMark> = emptyMap(),
+    focusedSeat: Int? = null,
     onSeatClick: ((Int) -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
@@ -187,6 +358,8 @@ internal fun SeatColumn(
                         textColor = textColor,
                         dimColor = dimColor,
                         manualMark = manualMarks[seat.seat],
+                        focused = focusedSeat == seat.seat,
+                        dimmedByCamera = focusedSeat != null && focusedSeat != seat.seat && seat.alive,
                         onClick = onSeatClick?.let { cb -> { cb(seat.seat) } },
                         onAnchor = { offset -> anchors[seat.seat] = offset },
                     )
@@ -212,13 +385,34 @@ internal fun SeatTile(
     textColor: Color,
     dimColor: Color,
     manualMark: UIWerewolfPlayerMark? = null,
+    focused: Boolean = false,
+    dimmedByCamera: Boolean = false,
     onClick: (() -> Unit)? = null,
     /** 头像中心在窗口里的位置。思考气泡挂在它头顶。 */
     onAnchor: (Offset) -> Unit,
 ) {
+    val camScale by animateFloatAsState(
+        targetValue = when {
+            focused -> 1.09f
+            dimmedByCamera -> 0.94f
+            else -> 1f
+        },
+        animationSpec = tween(durationMillis = 320),
+        label = "seat_cam_scale"
+    )
+    val camAlpha by animateFloatAsState(
+        targetValue = if (dimmedByCamera) 0.78f else 1f,
+        animationSpec = tween(durationMillis = 320),
+        label = "seat_cam_alpha"
+    )
     Column(
         modifier = Modifier
             .width(COLUMN_WIDTH)
+            .graphicsLayer {
+                scaleX = camScale
+                scaleY = camScale
+                alpha = camAlpha
+            }
             .clip(RoundedCornerShape(10.dp))
             .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
             .padding(vertical = 2.dp),
