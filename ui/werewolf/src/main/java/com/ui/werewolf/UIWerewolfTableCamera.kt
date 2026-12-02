@@ -23,11 +23,14 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -74,6 +77,7 @@ import com.ui.common.live2d.tailThoughtSnippet
 import com.ui.common.theme.UIFriendBarTitleColor
 import com.ui.common.theme.UIGlassStroke
 import com.ui.common.theme.UIGlassSurfaceStrong
+import com.ui.werewolf.data.UIWerewolfLine
 import com.ui.werewolf.data.UIWerewolfLineKind
 import com.ui.werewolf.data.UIWerewolfLive
 import com.ui.werewolf.data.UIWerewolfSeatLive
@@ -237,15 +241,46 @@ internal object TableCameraMath {
     }
 }
 
+internal data class StagePlaybackState(
+    val queuedAfterCount: Int = 0,
+    val holdProgress: Float? = null,
+    val isHolding: Boolean = false,
+    val isPaused: Boolean = false,
+    val onTogglePause: (() -> Unit)? = null,
+    val onNextSpeech: (() -> Unit)? = null,
+)
+
+internal fun UIWerewolfLine.isStageSpeech(): Boolean =
+    seat != null &&
+        text.isNotBlank() &&
+        (kind == UIWerewolfLineKind.SPEECH || kind == UIWerewolfLineKind.PRIVATE)
+
+internal fun nextPendingStageSpeech(
+    lines: List<UIWerewolfLine>,
+    consumedUpToIndex: Int,
+    speechBusy: Boolean,
+    isReplay: Boolean,
+    maskedNight: Boolean,
+    finished: Boolean,
+): UIWerewolfLine? {
+    if (speechBusy || isReplay || maskedNight || finished) return null
+    return lines.firstOrNull { it.index > consumedUpToIndex && it.isStageSpeech() }
+}
+
+internal fun countTrailingPendingSpeeches(
+    lines: List<UIWerewolfLine>,
+    currentLineIndex: Int,
+): Int = lines.count { it.index > currentLineIndex && it.isStageSpeech() }
+
 /**
- * 计算流式结束或语音落定后的对白气泡停留时长，避免下一位刚进入思考就把前一位的发言秒切走。
+ * 计算发言落定后的阅读停留时长：根据字数动态延长，确保观众能从容读完再切到下一位。
  */
 internal fun computeSpeechHoldDurationMs(text: String, afterTts: Boolean = false): Long {
     val cleanLen = text.replace(Regex("\\s+"), "").length
     return if (afterTts) {
-        (3600L + cleanLen * 20L).coerceIn(3800L, 7000L)
+        (3800L + cleanLen * 20L).coerceIn(4200L, 7500L)
     } else {
-        (5500L + cleanLen * 50L).coerceIn(6500L, 14000L)
+        (5500L + cleanLen * 65L).coerceIn(7500L, 16000L)
     }
 }
 
@@ -257,15 +292,17 @@ private fun resolveHeldSeatSpotlight(
     if (holdSeat == null || holdLineIndex == null) return null
     val seat = live.seats.firstOrNull { it.seat == holdSeat } ?: return null
     val line = live.lines.firstOrNull { it.index == holdLineIndex } ?: return null
-    if (seat.skinModelPath.isNullOrBlank() || line.seat != holdSeat) return null
+    if (line.seat != holdSeat) return null
+    val skinned = !seat.skinModelPath.isNullOrBlank()
     return TableSpotlight(
         seat = seat,
         text = line.text,
         isActivelySpeaking = false,
         isStreaming = false,
-        hiddenLineIndex = line.index,
+        hiddenLineIndex = if (skinned) line.index else null,
         hideStreamingBubble = false,
         isThinking = false,
+        statusLabel = "发言阅读",
     )
 }
 
@@ -747,6 +784,7 @@ internal fun RoundTableStagePane(
     seats: List<UIWerewolfSeatLive>,
     streaming: UIWerewolfStreaming?,
     waiting: UIWerewolfWaiting?,
+    playback: StagePlaybackState = StagePlaybackState(),
     hideSkinBubbles: Boolean = false,
     night: Boolean,
     textColor: Color,
@@ -754,7 +792,6 @@ internal fun RoundTableStagePane(
     modifier: Modifier = Modifier,
 ) {
     val orderedSeats = remember(seats) { seats.sortedBy { it.seat } }
-    val density = LocalDensity.current.density
     val settleEasing = remember { CubicBezierEasing(0.22f, 1.0f, 0.36f, 1.0f) }
 
     // 记录最近一次登台的皮套作为待机代理，确保思考或等待期间画面不断档
@@ -784,7 +821,7 @@ internal fun RoundTableStagePane(
         )
     }
 
-    // 只在「切换座位/换皮套」瞬间保留旧角色做抽离甩镜；同一座位内的思考→吐字→朗读实时透传，绝不冻住旧文本
+    // 只在「切换座位/换皮套」瞬间保留旧角色做舒缓叠化切换；同一座位内的思考→吐字→阅读实时透传
     var lastStableSpotlight by remember { mutableStateOf(effectiveSpotlight) }
     var displaySeat by remember { mutableStateOf(effectiveSpotlight?.seat?.seat) }
     var displaySkin by remember { mutableStateOf(effectiveSpotlight?.seat?.skinModelPath) }
@@ -795,10 +832,8 @@ internal fun RoundTableStagePane(
         }
     }
     val camOffsetX = remember { Animatable(0f) }
-    val camOffsetY = remember { Animatable(0f) }
     val camScale = remember { Animatable(1f) }
     val camAlpha = remember { Animatable(1f) }
-    val camSweepFlash = remember { Animatable(0f) }
 
     val targetSeat = effectiveSpotlight?.seat?.seat
     val targetSkin = effectiveSpotlight?.seat?.skinModelPath
@@ -821,39 +856,32 @@ internal fun RoundTableStagePane(
                         )
                     }
                 }
-            val dir = if (targetSeat != null) {
-                TableCameraMath.whipDirection(motion, targetSeat)
-            } else {
-                1f
+            val prevIdx = prevSeatNum?.let { s -> orderedSeats.indexOfFirst { it.seat == s } } ?: -1
+            val nextIdx = targetSeat?.let { s -> orderedSeats.indexOfFirst { it.seat == s } } ?: -1
+            val dir = when {
+                prevIdx >= 0 && nextIdx >= 0 && prevIdx != nextIdx -> sign((nextIdx - prevIdx).toFloat())
+                targetSeat != null -> TableCameraMath.whipDirection(motion, targetSeat)
+                else -> 1f
             }
-            val panY = motion.panY.coerceIn(-1f, 1f)
-            val pullScale = if (motion.isCrossTable) 0.74f else 0.84f
-            val outMs = if (motion.isCrossTable) 420 else 320
-            val inMs = if (motion.isCrossTable) 820 else 640
 
-            // 第一拍：慢速拉远并沿反方向甩离旧发言人
+            // 第一拍：轻柔淡出并略微退让
             coroutineScope {
-                launch { camOffsetX.animateTo(-dir, tween(outMs, easing = FastOutSlowInEasing)) }
-                launch { camOffsetY.animateTo(-panY * 0.42f, tween(outMs, easing = FastOutSlowInEasing)) }
-                launch { camScale.animateTo(pullScale, tween(outMs, easing = FastOutSlowInEasing)) }
-                launch { camAlpha.animateTo(0f, tween(outMs - 40)) }
-                launch { camSweepFlash.animateTo(1f, tween(outMs)) }
+                launch { camOffsetX.animateTo(-dir, tween(240, easing = FastOutSlowInEasing)) }
+                launch { camScale.animateTo(0.96f, tween(240, easing = FastOutSlowInEasing)) }
+                launch { camAlpha.animateTo(0f, tween(220)) }
             }
 
             outgoingSpotlight = null
             displaySeat = targetSeat
             displaySkin = targetSkin
 
-            // 第二拍：沿着圆桌切向方位慢镜头推近新发言人（正文与气泡实时流动）
+            // 第二拍：顺着座位条方向轻滑定格进入新发言人（无夸张 3D 甩镜与闪屏）
             camOffsetX.snapTo(dir)
-            camOffsetY.snapTo(panY * 0.42f)
-            camScale.snapTo(pullScale)
+            camScale.snapTo(0.96f)
             coroutineScope {
-                launch { camAlpha.animateTo(1f, tween(520, easing = settleEasing)) }
-                launch { camOffsetX.animateTo(0f, tween(inMs, easing = settleEasing)) }
-                launch { camOffsetY.animateTo(0f, tween(inMs, easing = settleEasing)) }
-                launch { camScale.animateTo(1.0f, tween(inMs, easing = settleEasing)) }
-                launch { camSweepFlash.animateTo(0f, tween(inMs)) }
+                launch { camAlpha.animateTo(1f, tween(420, easing = settleEasing)) }
+                launch { camOffsetX.animateTo(0f, tween(520, easing = settleEasing)) }
+                launch { camScale.animateTo(1.0f, tween(520, easing = settleEasing)) }
             }
         }
     }
@@ -865,7 +893,6 @@ internal fun RoundTableStagePane(
             listOf(Color(0x2EF7F2E7), Color(0x5CEEE5D4))
         }
     )
-    val sweepColor = if (night) Color(0xFFE5B869) else Color(0xFF38BDF8)
 
     BoxWithConstraints(
         modifier = modifier
@@ -873,14 +900,11 @@ internal fun RoundTableStagePane(
             .background(stageBgBrush)
     ) {
         val active = outgoingSpotlight ?: effectiveSpotlight
+        val activePlayback = if (outgoingSpotlight != null) StagePlaybackState() else playback
         val stageContentModifier = Modifier
             .fillMaxSize()
             .graphicsLayer {
-                cameraDistance = 16f * density
-                translationX = camOffsetX.value * size.width * 0.48f
-                translationY = camOffsetY.value * size.height * 0.12f - abs(camOffsetX.value) * 6.dp.toPx()
-                rotationY = camOffsetX.value * 24f
-                rotationZ = -camOffsetX.value * 2.5f
+                translationX = camOffsetX.value * size.width * 0.11f
                 scaleX = camScale.value
                 scaleY = camScale.value
                 alpha = camAlpha.value
@@ -891,6 +915,7 @@ internal fun RoundTableStagePane(
                 SkinnedSpeakerContent(
                     spotlight = active,
                     streamingReasoning = streaming?.takeIf { it.seat == active.seat.seat }?.reasoning.orEmpty(),
+                    playback = activePlayback,
                     hideBubbles = hideSkinBubbles,
                     stageWidthPx = constraints.maxWidth,
                     stageHeightPx = constraints.maxHeight,
@@ -903,45 +928,13 @@ internal fun RoundTableStagePane(
             active != null -> {
                 AvatarSpeakerContent(
                     spotlight = active,
+                    playback = activePlayback,
                     night = night,
                     textColor = textColor,
                     dimColor = dimColor,
                     modifier = stageContentModifier,
                 )
             }
-        }
-
-        // 左右侧栏柔和渐变暗角保护：不遮挡中央皮套，同时保证侧栏头像与文字始终清晰可读
-        val edgeScrim = if (night) Color(0x4D090C1C) else Color(0x45EFE7D7)
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(
-                    Brush.horizontalGradient(
-                        0.0f to edgeScrim,
-                        0.19f to Color.Transparent,
-                        0.81f to Color.Transparent,
-                        1.0f to edgeScrim,
-                    )
-                )
-        )
-
-        // 甩镜瞬间桌面掠光
-        val flashAlpha = camSweepFlash.value * 0.22f
-        if (flashAlpha > 0.01f) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(
-                        Brush.horizontalGradient(
-                            colors = listOf(
-                                Color.Transparent,
-                                sweepColor.copy(alpha = flashAlpha),
-                                Color.Transparent,
-                            )
-                        )
-                    )
-            )
         }
     }
 }
@@ -950,6 +943,7 @@ internal fun RoundTableStagePane(
 private fun SkinnedSpeakerContent(
     spotlight: TableSpotlight,
     streamingReasoning: String,
+    playback: StagePlaybackState,
     hideBubbles: Boolean,
     stageWidthPx: Int,
     stageHeightPx: Int,
@@ -1006,7 +1000,7 @@ private fun SkinnedSpeakerContent(
             onHeadAnchor = { headAnchor = it },
         )
 
-        // 思考云朵贴在人物左上方留白（窄宽度避让发型与眼眉），不挡任何五官
+        // 全宽舞台的左上角天空区充足，思考云朵与人物头部互不重叠
         AnimatedVisibility(
             visible = showThoughtItem,
             modifier = Modifier.fillMaxSize(),
@@ -1019,7 +1013,7 @@ private fun SkinnedSpeakerContent(
                 headAnchor = headAnchor,
                 isActivelyThinking = spotlight.isThinking || spotlight.text.isBlank(),
                 showThoughtItem = showThoughtItem,
-                thoughtSnippet = tailThoughtSnippet(fullThought, maxChars = 36),
+                thoughtSnippet = tailThoughtSnippet(fullThought, maxChars = 48),
                 hasExpandableThought = fullThought.isNotBlank(),
                 replyContent = "",
                 isStreamingReply = false,
@@ -1027,53 +1021,38 @@ private fun SkinnedSpeakerContent(
                     if (fullThought.isNotBlank()) showThoughtDialog = true
                 },
                 onDismissThoughtRecall = { recallDismissed = true },
-                sideMarginDp = COLUMN_WIDTH,
-                topMarginDp = 58.dp,
-                bottomLimitRatio = 0.34f,
-                minWidthDp = 64.dp,
-                maxWidthDp = 82.dp,
+                sideMarginDp = 12.dp,
+                topMarginDp = 12.dp,
+                bottomLimitRatio = 0.44f,
+                minWidthDp = 76.dp,
+                maxWidthDp = 112.dp,
                 nightMode = night,
             )
         }
 
-        // 对白气泡置于中区下半部铭牌正上方：宽度铺满双列间安全区（~205dp），五官与口型 100% 露出且一次可读整段
-        Column(
+        // 底部视觉小说式全宽对白卡片：横屏读字舒适、绝不遮挡面部与口型，自带暂停与下一位控制
+        StageDialogueDock(
+            seat = spotlight.seat,
+            text = replyContent,
+            isActivelySpeaking = spotlight.isActivelySpeaking,
+            isStreaming = spotlight.isStreaming && spotlight.isActivelySpeaking,
+            isThinking = spotlight.isThinking,
+            statusLabel = spotlight.statusLabel,
+            playback = playback,
+            accent = accent,
+            night = night,
+            textColor = textColor,
+            dimColor = dimColor,
+            onExpandSpeech = {
+                if (replyContent.isNotBlank()) {
+                    speechDialogSnapshot = "${spotlight.seat.seat}号 ${spotlight.seat.name} 的发言" to replyContent
+                }
+            },
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .fillMaxWidth()
-                .padding(horizontal = COLUMN_WIDTH + 6.dp, vertical = 8.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            AnimatedVisibility(
-                visible = replyContent.isNotBlank(),
-                enter = fadeIn(tween(180)) + scaleIn(tween(200), initialScale = 0.92f),
-                exit = fadeOut(tween(150)) + scaleOut(tween(150), targetScale = 0.94f),
-            ) {
-                StageSpeechBalloon(
-                    text = replyContent,
-                    isStreaming = spotlight.isStreaming && spotlight.isActivelySpeaking,
-                    night = night,
-                    onExpand = {
-                        if (replyContent.isNotBlank()) {
-                            speechDialogSnapshot = "${spotlight.seat.seat}号 ${spotlight.seat.name} 的发言" to replyContent
-                        }
-                    },
-                )
-            }
-
-            SpeakerCaptionBar(
-                seat = spotlight.seat,
-                text = "",
-                isActivelySpeaking = spotlight.isActivelySpeaking,
-                isThinking = spotlight.isThinking,
-                statusLabel = spotlight.statusLabel,
-                accent = accent,
-                night = night,
-                textColor = textColor,
-                dimColor = dimColor,
-            )
-        }
+                .padding(horizontal = 12.dp, vertical = 8.dp),
+        )
     }
 
     if (showThoughtDialog && fullThought.isNotBlank()) {
@@ -1138,103 +1117,22 @@ private fun SkinnedSpeakerContent(
 }
 
 @Composable
-private fun StageSpeechBalloon(
-    text: String,
-    isStreaming: Boolean,
-    night: Boolean,
-    onExpand: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    val fill = if (night) Color(0xD91A161A) else UIGlassSurfaceStrong
-    val stroke = if (night) Color(0x78E5B869) else UIGlassStroke
-    val bodyColor = if (night) Color(0xFFF3ECE2) else UIFriendBarTitleColor
-    val scrollState = rememberScrollState()
-    LaunchedEffect(text.length, isStreaming) {
-        if (isStreaming) {
-            scrollState.scrollTo(scrollState.maxValue)
-        }
-    }
-
-    Box(
-        modifier = modifier
-            .fillMaxWidth()
-            .heightIn(min = 44.dp, max = 166.dp)
-            .drawBehind {
-                val path = buildTopTailBalloonPath(
-                    width = size.width,
-                    height = size.height,
-                    cornerRadius = 16.dp.toPx(),
-                    tailHeight = 8.dp.toPx(),
-                    tailHalfWidth = 7.dp.toPx(),
-                )
-                drawPath(path = path, color = fill)
-                drawPath(
-                    path = path,
-                    color = stroke,
-                    style = Stroke(width = 1.dp.toPx(), join = StrokeJoin.Round),
-                )
-            }
-            .clickable(onClick = onExpand)
-            .padding(start = 13.dp, end = 13.dp, top = 16.dp, bottom = 10.dp)
-            .verticalScroll(scrollState),
-    ) {
-        UIMarkdownText(
-            text = text,
-            color = bodyColor,
-            baseSize = 12.2.sp,
-            baseLineHeight = 17.5.sp,
-            trailing = if (isStreaming) "▌" else "",
-            maxLines = Int.MAX_VALUE,
-            overflow = TextOverflow.Clip,
-        )
-    }
-}
-
-private fun buildTopTailBalloonPath(
-    width: Float,
-    height: Float,
-    cornerRadius: Float,
-    tailHeight: Float,
-    tailHalfWidth: Float,
-): Path {
-    val path = Path()
-    if (width <= 8f || height <= 8f) return path
-    val topY = tailHeight.coerceAtMost(height * 0.25f)
-    val r = cornerRadius.coerceAtMost(minOf(width, height - topY) * 0.3f)
-    val cx = width * 0.5f
-    val tailLeft = (cx - tailHalfWidth).coerceAtLeast(r + 2f)
-    val tailRight = (cx + tailHalfWidth).coerceAtMost(width - r - 2f)
-
-    path.moveTo(r, topY)
-    path.lineTo(tailLeft, topY)
-    path.quadraticTo(cx - tailHalfWidth * 0.35f, topY * 0.45f, cx, 0f)
-    path.quadraticTo(cx + tailHalfWidth * 0.35f, topY * 0.45f, tailRight, topY)
-    path.lineTo(width - r, topY)
-    path.quadraticTo(width, topY, width, topY + r)
-    path.lineTo(width, height - r)
-    path.quadraticTo(width, height, width - r, height)
-    path.lineTo(r, height)
-    path.quadraticTo(0f, height, 0f, height - r)
-    path.lineTo(0f, topY + r)
-    path.quadraticTo(0f, topY, r, topY)
-    path.close()
-    return path
-}
-
-@Composable
 private fun AvatarSpeakerContent(
     spotlight: TableSpotlight,
+    playback: StagePlaybackState,
     night: Boolean,
     textColor: Color,
     dimColor: Color,
     modifier: Modifier = Modifier,
 ) {
     val accent = if (night) Color(0xFFE5B869) else Color(0xFF0EA5E9)
+    var speechDialogSnapshot by remember { mutableStateOf<Pair<String, String>?>(null) }
+
     Box(
         modifier = modifier.padding(
-            start = COLUMN_WIDTH + 8.dp,
-            end = COLUMN_WIDTH + 8.dp,
-            top = 60.dp,
+            start = 12.dp,
+            end = 12.dp,
+            top = 12.dp,
             bottom = 8.dp,
         )
     ) {
@@ -1242,13 +1140,13 @@ private fun AvatarSpeakerContent(
             modifier = Modifier
                 .align(Alignment.Center)
                 .fillMaxWidth()
-                .padding(bottom = 68.dp),
+                .padding(bottom = if (spotlight.text.isNotBlank()) 136.dp else 44.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             Box(
                 modifier = Modifier
-                    .size(100.dp)
+                    .size(92.dp)
                     .clip(CircleShape)
                     .background(accent.copy(alpha = 0.14f))
                     .border(
@@ -1256,13 +1154,13 @@ private fun AvatarSpeakerContent(
                         color = accent.copy(alpha = if (spotlight.isActivelySpeaking) 0.9f else 0.45f),
                         shape = CircleShape,
                     )
-                    .padding(7.dp),
+                    .padding(6.dp),
                 contentAlignment = Alignment.Center,
             ) {
                 UIAvatar(
                     name = spotlight.seat.name,
                     avatarPath = spotlight.seat.avatarPath,
-                    size = 84.dp,
+                    size = 78.dp,
                     shape = CircleShape,
                 )
             }
@@ -1283,103 +1181,223 @@ private fun AvatarSpeakerContent(
             )
         }
 
-        SpeakerCaptionBar(
+        StageDialogueDock(
             seat = spotlight.seat,
             text = spotlight.text,
             isActivelySpeaking = spotlight.isActivelySpeaking,
+            isStreaming = spotlight.isStreaming && spotlight.isActivelySpeaking,
             isThinking = spotlight.isThinking,
             statusLabel = spotlight.statusLabel,
+            playback = playback,
             accent = accent,
             night = night,
             textColor = textColor,
             dimColor = dimColor,
-            modifier = Modifier.align(Alignment.BottomCenter),
+            onExpandSpeech = {
+                if (spotlight.text.isNotBlank()) {
+                    speechDialogSnapshot = "${spotlight.seat.seat}号 ${spotlight.seat.name} 的发言" to spotlight.text
+                }
+            },
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .fillMaxWidth(),
+        )
+    }
+
+    speechDialogSnapshot?.let { (dialogTitle, dialogBody) ->
+        AlertDialog(
+            onDismissRequest = { speechDialogSnapshot = null },
+            title = {
+                Text(
+                    text = dialogTitle,
+                    fontSize = 15.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = if (night) Color(0xFFF3ECE2) else UIFriendBarTitleColor,
+                )
+            },
+            text = {
+                Text(
+                    text = dialogBody,
+                    modifier = Modifier
+                        .heightIn(max = 360.dp)
+                        .verticalScroll(rememberScrollState()),
+                    fontSize = 13.5.sp,
+                    lineHeight = 20.sp,
+                    color = if (night) Color(0xFFE3D8C8) else UIFriendBarTitleColor,
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = { speechDialogSnapshot = null }) {
+                    Text("关闭")
+                }
+            },
         )
     }
 }
 
 @Composable
-private fun SpeakerCaptionBar(
+private fun StageDialogueDock(
     seat: UIWerewolfSeatLive,
     text: String,
     isActivelySpeaking: Boolean,
+    isStreaming: Boolean,
     isThinking: Boolean,
     statusLabel: String?,
+    playback: StagePlaybackState,
     accent: Color,
     night: Boolean,
     textColor: Color,
     dimColor: Color,
+    onExpandSpeech: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val captionShape = RoundedCornerShape(16.dp)
-    val bg = if (night) Color(0xBA0B0F24) else Color(0xCEF7F2E7)
-    val border = if (night) Color(0x45E5B869) else Color(0x2E364D7C)
+    val hasSpeech = text.isNotBlank()
+    val shape = RoundedCornerShape(18.dp)
+    val bg = when {
+        hasSpeech && night -> Color(0xDE14182B)
+        hasSpeech -> Color(0xEDFBF7EE)
+        night -> Color(0xB80E1226)
+        else -> Color(0xD8F7F2E7)
+    }
+    val border = if (night) Color(0x66E5B869) else Color(0x3D364D7C)
+    val scrollState = rememberScrollState()
+    LaunchedEffect(text.length, isStreaming) {
+        if (isStreaming) {
+            scrollState.scrollTo(scrollState.maxValue)
+        }
+    }
 
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .clip(captionShape)
+            .clip(shape)
             .background(bg)
-            .border(0.75.dp, border, captionShape)
-            .padding(horizontal = 12.dp, vertical = 9.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(4.dp),
+            .border(0.9.dp, border, shape)
+            .padding(horizontal = 13.dp, vertical = if (hasSpeech) 10.dp else 8.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
+        if (hasSpeech && playback.isHolding && playback.holdProgress != null) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(2.5.dp)
+                    .clip(RoundedCornerShape(50))
+                    .background(accent.copy(alpha = 0.16f))
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth(playback.holdProgress.coerceIn(0f, 1f))
+                        .height(2.5.dp)
+                        .clip(RoundedCornerShape(50))
+                        .background(if (playback.isPaused) Color(0xFFF59E0B) else accent.copy(alpha = 0.85f))
+                )
+            }
+        }
+
         Row(
+            modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(5.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             Box(
                 modifier = Modifier
-                    .size(6.5.dp)
+                    .size(7.dp)
                     .clip(CircleShape)
                     .background(
                         when {
                             isActivelySpeaking -> accent
-                            isThinking -> accent.copy(alpha = 0.72f)
+                            playback.isHolding -> accent.copy(alpha = 0.82f)
+                            isThinking -> accent.copy(alpha = 0.65f)
                             else -> dimColor.copy(alpha = 0.55f)
                         }
                     )
             )
             Text(
                 text = "${seat.seat}号 · ${seat.name}",
-                fontSize = 12.sp,
+                fontSize = 12.5.sp,
                 fontWeight = FontWeight.Bold,
                 color = textColor,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
+            val stateText = when {
+                isActivelySpeaking -> "发言中"
+                playback.isHolding && playback.isPaused -> "已暂停"
+                playback.isHolding -> "阅读停留"
+                isThinking -> statusLabel ?: "思考中"
+                else -> statusLabel ?: "待机"
+            }
             Text(
-                text = when {
-                    isActivelySpeaking -> "发言中"
-                    isThinking -> statusLabel ?: "思考中"
-                    else -> statusLabel ?: "待机"
-                },
+                text = stateText,
                 fontSize = 9.5.sp,
                 fontWeight = FontWeight.SemiBold,
-                color = if (isActivelySpeaking || isThinking) accent else dimColor,
+                color = if (isActivelySpeaking || isThinking || playback.isHolding) accent else dimColor,
                 modifier = Modifier
                     .clip(RoundedCornerShape(50))
-                    .background(accent.copy(alpha = if (isActivelySpeaking || isThinking) 0.16f else 0.08f))
+                    .background(accent.copy(alpha = if (isActivelySpeaking || isThinking || playback.isHolding) 0.16f else 0.08f))
                     .padding(horizontal = 6.dp, vertical = 1.5.dp),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
-        }
-        if (text.isNotBlank()) {
-            val tailText = remember(text) {
-                val clean = text.replace('\n', ' ').trim()
-                if (clean.length > 96) "…" + clean.takeLast(94) else clean
+
+            Spacer(modifier = Modifier.weight(1f))
+
+            if (playback.queuedAfterCount > 0) {
+                Text(
+                    text = "待读 ${playback.queuedAfterCount}",
+                    fontSize = 9.5.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = dimColor,
+                    maxLines = 1,
+                )
             }
-            Text(
-                text = tailText,
-                fontSize = 11.5.sp,
-                lineHeight = 16.5.sp,
-                color = textColor.copy(alpha = 0.92f),
-                textAlign = TextAlign.Center,
-                maxLines = 3,
-                overflow = TextOverflow.Ellipsis,
-            )
+            if (hasSpeech && playback.isHolding && playback.onTogglePause != null) {
+                Text(
+                    text = if (playback.isPaused) "继续" else "暂停",
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = textColor,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(50))
+                        .background(accent.copy(alpha = 0.15f))
+                        .clickable(onClick = playback.onTogglePause)
+                        .padding(horizontal = 8.dp, vertical = 2.5.dp),
+                )
+            }
+            if ((playback.isHolding || playback.queuedAfterCount > 0) && playback.onNextSpeech != null) {
+                Text(
+                    text = "下一位 ›",
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = accent,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(50))
+                        .background(accent.copy(alpha = 0.16f))
+                        .border(0.6.dp, accent.copy(alpha = 0.45f), RoundedCornerShape(50))
+                        .clickable(onClick = playback.onNextSpeech)
+                        .padding(horizontal = 8.dp, vertical = 2.5.dp),
+                )
+            }
+        }
+
+        if (hasSpeech) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 42.dp, max = 160.dp)
+                    .clickable(onClick = onExpandSpeech)
+                    .verticalScroll(scrollState),
+            ) {
+                UIMarkdownText(
+                    text = text,
+                    color = if (night) Color(0xFFF3ECE2) else UIFriendBarTitleColor,
+                    baseSize = 12.8.sp,
+                    baseLineHeight = 18.5.sp,
+                    trailing = if (isStreaming) "▌" else "",
+                    maxLines = Int.MAX_VALUE,
+                    overflow = TextOverflow.Clip,
+                )
+            }
         }
     }
 }
