@@ -2,17 +2,13 @@ package com.ui.werewolf
 
 // 座位环：左右两列头像、警徽/票数/狼标、发言高亮。
 
-import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.expandVertically
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -23,7 +19,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
@@ -46,14 +41,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
-import androidx.compose.ui.draw.drawWithContent
-import androidx.compose.ui.graphics.BlendMode
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -66,8 +58,6 @@ import com.ui.werewolf.data.UIWerewolfSeatLive
 import com.ui.werewolf.data.UIWerewolfStreaming
 import com.ui.werewolf.data.UIWerewolfVerdict
 import com.ui.werewolf.data.shortModelLabel
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.ui.geometry.Offset
 import kotlinx.coroutines.delay
 
 /**
@@ -200,51 +190,46 @@ internal fun SeatColumns(
                 modifier = Modifier.width(COLUMN_WIDTH).fillMaxHeight()
             )
 
-            BoxWithConstraints(
+            val hasAnySkin = remember(ordered) { ordered.any { !it.skinModelPath.isNullOrBlank() } }
+            var selectedCenterMode by remember(hasAnySkin) {
+                mutableStateOf(if (hasAnySkin) TableCenterMode.SKIN_STAGE else TableCenterMode.MESSAGE_LIST)
+            }
+            val effectiveCenterMode = resolveEffectiveCenterMode(hasAnySkin, selectedCenterMode)
+
+            Column(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxHeight()
             ) {
-                val centerHeight = maxHeight
-                Column(modifier = Modifier.fillMaxSize()) {
-                    AnimatedVisibility(
-                        visible = spotlight != null,
-                        enter = fadeIn(tween(220)) + expandVertically(tween(260)),
-                        exit = fadeOut(tween(180)) + shrinkVertically(tween(220)),
-                    ) {
-                        if (spotlight != null) {
-                            SpeakerCameraRibbon(
-                                spotlight = spotlight,
-                                previousSeat = previousSpeakerSeat,
-                                motion = cameraMotion,
-                                seats = ordered,
-                                night = night,
-                                textColor = textColor,
-                                dimColor = dimColor,
-                            )
-                        }
-                    }
+                if (hasAnySkin) {
+                    CenterModeToggle(
+                        mode = effectiveCenterMode,
+                        lineCount = live.lines.size,
+                        hasActiveSkinSpeaker = spotlight?.hasSkin == true,
+                        night = night,
+                        textColor = textColor,
+                        dimColor = dimColor,
+                        onSelect = { selectedCenterMode = it },
+                    )
+                }
 
-                    AnimatedVisibility(
-                        visible = spotlight?.hasSkin == true,
-                        enter = fadeIn(tween(240)) + expandVertically(tween(340)),
-                        exit = fadeOut(tween(180)) + shrinkVertically(tween(280)),
-                    ) {
-                        if (spotlight != null && spotlight.hasSkin) {
-                            SkinnedSpeakerStage(
-                                spotlight = spotlight,
-                                motion = cameraMotion,
-                                night = night,
-                                textColor = textColor,
-                                dimColor = dimColor,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height((centerHeight * 0.54f).coerceIn(210.dp, 310.dp))
-                            )
-                        }
-                    }
-
-                    val hasSkinOnStage = spotlight?.hasSkin == true
+                // 严格互斥：选「皮套舞台」则隐藏发言消息列表，选「发言列表」则隐藏皮套舞台
+                if (effectiveCenterMode == TableCenterMode.SKIN_STAGE) {
+                    RoundTableStagePane(
+                        spotlight = spotlight,
+                        previousSeat = previousSpeakerSeat,
+                        motion = cameraMotion,
+                        seats = ordered,
+                        waiting = live.waiting,
+                        night = night,
+                        textColor = textColor,
+                        dimColor = dimColor,
+                        onSwitchToFeed = { selectedCenterMode = TableCenterMode.MESSAGE_LIST },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f),
+                    )
+                } else {
                     Feed(
                         live = live,
                         night = night,
@@ -252,33 +237,14 @@ internal fun SeatColumns(
                         dimColor = dimColor,
                         surface = surface,
                         resolvedStreamingOverride = resolvedStreaming,
-                        hiddenLineIndex = spotlight?.hiddenLineIndex,
-                        hideStreamingBubble = spotlight?.hideStreamingBubble == true,
+                        hiddenLineIndex = null,
+                        hideStreamingBubble = false,
                         cameraSeat = spotlightSeatNum,
                         cameraMotion = cameraMotion,
                         hasActiveSpotlight = spotlight != null,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .weight(1f)
-                            .then(
-                                if (hasSkinOnStage) {
-                                    Modifier
-                                        .graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen)
-                                        .drawWithContent {
-                                            drawContent()
-                                            drawRect(
-                                                brush = Brush.verticalGradient(
-                                                    0.0f to Color.Transparent,
-                                                    0.14f to Color.Black,
-                                                    1.0f to Color.Black,
-                                                ),
-                                                blendMode = BlendMode.DstIn,
-                                            )
-                                        }
-                                } else {
-                                    Modifier
-                                }
-                            )
+                            .weight(1f),
                     )
                 }
             }
