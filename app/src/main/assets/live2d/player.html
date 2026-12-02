@@ -126,7 +126,7 @@
   var blinkElapsed = 0;
   var nextBlinkWait = 2800;
   var loadToken = 0;
-  var emoCur = { eyeSmile: 0, browY: 0, browR: 0, browAngle: 0, browRAngle: 0, mouthForm: 0, eyeY: 0, eyeX: 0, mouthOpen: 0, earLift: 0, earAsym: 0 };
+  var emoCur = { eyeSmile: 0, browY: 0, browR: 0, browAngle: 0, browRAngle: 0, mouthForm: 0, eyeY: 0, eyeX: 0, eyeOpen: 1, mouthOpen: 0, earLift: 0, earAsym: 0 };
 
   // 大肥鱼等无 .exp3.json 模型的精致程序化差分表情（含眉眼、眉角、嘴角与鳍耳姿态）
   var EMOTION_PROFILES = {
@@ -137,7 +137,11 @@
     F05: { eyeSmile: 0.95, browY: 0.34, browR: 0.34, browAngle: -0.18, browRAngle: -0.18, mouthForm: 0.92, eyeY: 0, eyeX: 0, mouthOpen: 0.16, earLift: 0.14, earAsym: 0 },
     F06: { eyeSmile: 0, browY: 0.58, browR: -0.45, browAngle: -0.35, browRAngle: 0.45, mouthForm: -0.22, eyeY: 0.12, eyeX: 0.34, mouthOpen: 0, earLift: 0.05, earAsym: 0.16 },
     F07: { eyeSmile: 0.72, browY: -0.12, browR: -0.12, browAngle: -0.35, browRAngle: -0.35, mouthForm: 0.45, eyeY: -0.18, eyeX: -0.38, mouthOpen: 0.04, earLift: -0.09, earAsym: 0 },
-    F08: { eyeSmile: 0, browY: -0.50, browR: -0.50, browAngle: -0.65, browRAngle: -0.65, mouthForm: -0.48, eyeY: -0.22, eyeX: 0.14, mouthOpen: 0, earLift: -0.12, earAsym: 0 }
+    F08: { eyeSmile: 0, browY: -0.50, browR: -0.50, browAngle: -0.65, browRAngle: -0.65, mouthForm: -0.48, eyeY: -0.22, eyeX: 0.14, mouthOpen: 0, earLift: -0.12, earAsym: 0 },
+    F09: { eyeSmile: -0.08, browY: -0.20, browR: -0.20, browAngle: 0.18, browRAngle: 0.18, mouthForm: 0.04, eyeY: -0.30, eyeX: 0, eyeOpen: 0.78, mouthOpen: 0, earLift: -0.02, earAsym: 0 },
+    F10: { eyeSmile: 0.18, browY: 0.48, browR: 0.12, browAngle: -0.42, browRAngle: 0.24, mouthForm: 0.30, eyeY: 0.20, eyeX: -0.22, eyeOpen: 1, mouthOpen: 0.12, earLift: 0.16, earAsym: 0.22 },
+    F11: { eyeSmile: 0.12, browY: -0.10, browR: -0.10, browAngle: 0.05, browRAngle: 0.05, mouthForm: -0.14, eyeY: -0.48, eyeX: 0, eyeOpen: 0.42, mouthOpen: 0, earLift: -0.22, earAsym: 0 },
+    F12: { eyeSmile: 0.52, browY: 0.18, browR: 0.18, browAngle: 0.18, browRAngle: 0.18, mouthForm: 0.68, eyeY: 0.02, eyeX: 0, eyeOpen: 0.84, mouthOpen: 0.06, earLift: 0.18, earAsym: 0 }
   };
 
   function isIdleLike(now) {
@@ -500,6 +504,10 @@
       } else if (currentAction === "comforting") {
         rT1 += -0.10 * env; rT2 += -0.08 * env; rT3 += 0.10 * env;
         lT1 += -0.10 * env; lT2 += -0.08 * env; lT3 += 0.10 * env;
+      } else if (currentAction === "working") {
+        var workTap = Math.sin(actionAge * 3.4);
+        rT1 += -0.035; rT2 += -0.045 + workTap * 0.018; rT3 += 0.045;
+        lT1 += -0.018; lT2 += -0.025 - workTap * 0.012; lT3 += 0.025;
       }
 
       // 情绪微肢体联动：保持在裙摆外侧自然舒展，不穿模
@@ -654,7 +662,7 @@
   }
 
   function pickNextIdleRoutine(now) {
-    var pool = ["curious_tilt", "gentle_stretch", "playful_sway", "hand_fidget", "peek_smile"];
+    var pool = ["curious_tilt", "gentle_stretch", "playful_sway", "hand_fidget", "peek_smile", "listening_nod", "tail_wave", "reading_glance"];
     var idx = Math.floor(Math.random() * pool.length);
     var choice = pool[idx];
     if (choice === lastIdleKind) choice = pool[(idx + 1) % pool.length];
@@ -662,7 +670,7 @@
     idleRoutine = choice;
     idleStarted = now;
     idleDir = Math.random() < 0.5 ? 1 : -1;
-    idleDuration = choice === "playful_sway" ? 3100 : choice === "gentle_stretch" ? 2700 : 2500;
+    idleDuration = choice === "playful_sway" ? 3100 : choice === "gentle_stretch" ? 2700 : choice === "tail_wave" ? 2900 : 2500;
     nextIdleAt = now + idleDuration + 900 + Math.random() * 1400;
   }
 
@@ -753,6 +761,24 @@
             target.tailBoost = 1 + 0.55 * softBell;
             target.armR1 = -0.07 * softBell; target.armR2 = -0.06 * softBell;
             target.armL1 = -0.07 * softBell; target.armL2 = -0.06 * softBell;
+          } else if (idleRoutine === "listening_nod") {
+            var listen = Math.sin(p * Math.PI * 2);
+            target.headY = -3.5 * softBell + listen * 4.5 * softBell;
+            target.headZ = idleDir * 4.5 * softBell;
+            target.bodyY = 1.8 * softBell;
+            target.earL = 0.07 * softBell; target.earR = 0.07 * softBell;
+            target.smileAdd = 0.12 * softBell;
+          } else if (idleRoutine === "tail_wave") {
+            var swish = Math.sin(p * Math.PI * 2.5);
+            target.tailBoost = 1.65;
+            target.bodyZ = swish * 2.2 * env;
+            target.headZ = -swish * 3.2 * env;
+            target.earL = swish * 0.035; target.earR = -swish * 0.035;
+          } else if (idleRoutine === "reading_glance") {
+            target.headY = -5.5 * softBell;
+            target.headX = idleDir * 3.5 * softBell;
+            target.bodyY = -1.2 * softBell;
+            target.armR1 = -0.045 * softBell; target.armL1 = -0.045 * softBell;
           }
         }
       }
@@ -768,9 +794,9 @@
     }
   }
 
-  function hasFileExpressions(im) {
+  function hasFileExpression(im, name) {
     var em = im && im.motionManager && im.motionManager.expressionManager;
-    return !!(em && em.definitions && em.definitions.length > 0);
+    return !!(em && em.definitions && em.definitions.some(function (item) { return item && item.name === name; }));
   }
 
   function applyPerformance() {
@@ -785,14 +811,16 @@
     updateIdleChoreography(now, dt);
 
     // ---- 无 .exp3.json 时的程序化表情过渡（大肥鱼差分表情）----
-    if (!hasFileExpressions(im)) {
+    if (!hasFileExpression(im, currentExpression || "F01")) {
       var target = EMOTION_PROFILES[currentExpression] || EMOTION_PROFILES.F01;
       var ek = Math.min(dt * 8.0, 1) || 1;
       for (var key in emoCur) {
-        emoCur[key] += ((target[key] || 0) - emoCur[key]) * ek;
+        emoCur[key] += ((target[key] === undefined ? (key === "eyeOpen" ? 1 : 0) : target[key]) - emoCur[key]) * ek;
       }
       core.addParameterValueById("ParamEyeLSmile", emoCur.eyeSmile, 1);
       core.addParameterValueById("ParamEyeRSmile", emoCur.eyeSmile, 1);
+      core.addParameterValueById("ParamEyeLOpen", emoCur.eyeOpen, 1);
+      core.addParameterValueById("ParamEyeROpen", emoCur.eyeOpen, 1);
       core.addParameterValueById("ParamBrowLY", emoCur.browY, 1);
       core.addParameterValueById("ParamBrowRY", emoCur.browR, 1);
       core.addParameterValueById("ParamBrowLAngle", emoCur.browAngle, 1);
@@ -894,6 +922,12 @@
       bodyY = -gesture * 4;
     } else if (currentAction === "speaking") {
       actionY = -gesture * 3.5; actionZ = gesture * 4.5; bodyZ = gesture * 1.6;
+    } else if (currentAction === "working") {
+      var workPulse = Math.sin(actionAge * 2.6);
+      actionX = 2.0 + workPulse * 1.4;
+      actionY = -4.0 + Math.sin(actionAge * 1.7) * 1.0;
+      actionZ = -2.5 + Math.sin(actionAge * 1.3) * 1.1;
+      bodyY = -0.8;
     }
 
     // 情绪常驻头身姿态（愤怒/疑惑/惊讶/害羞），让问答结果一眼有神态差
@@ -1157,7 +1191,7 @@
       if (name === currentExpression) return;
       currentExpression = name;
       var im = model.internalModel;
-      if (!hasFileExpressions(im)) return;
+      if (!hasFileExpression(im, name)) return;
       var em = im.motionManager.expressionManager;
       em.setExpression(name).catch(function (e) {
         log("expression fail " + name + ": " + (e && e.message ? e.message : e));
@@ -1174,7 +1208,7 @@
 
   /** 切换对话情境；重置短促动作的缓入阶段。 */
   window.__live2dAction = function (action) {
-    var allowed = ["idle", "thinking", "speaking", "greeting", "celebrating", "comforting", "explaining"];
+    var allowed = ["idle", "thinking", "speaking", "greeting", "celebrating", "comforting", "explaining", "working"];
     if (allowed.indexOf(action) < 0 || action === currentAction) return;
     currentAction = action;
     actionStarted = performance.now();

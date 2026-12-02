@@ -39,8 +39,8 @@ class Live2DEmotionMapTest {
 
     @Test
     fun `表情名都是模型里真实存在的`() {
-        // Haru.model3.json 的 Expressions 只有 F01~F08
-        val valid = (1..8).map { "F%02d".format(it) }.toSet()
+        // F01~F08 use authored expression files; F09~F12 are procedural fish-friendly profiles.
+        val valid = (1..12).map { "F%02d".format(it) }.toSet()
         assertEquals(valid, Live2DEmotionMap.SUPPORTED)
     }
 }

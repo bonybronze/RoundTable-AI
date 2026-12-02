@@ -30,7 +30,11 @@ object Live2DEmotionMap {
         Emotion.HAPPY to "F05",
         Emotion.CONFUSED to "F06",
         Emotion.SHY to "F07",
-        Emotion.TROUBLED to "F08"
+        Emotion.TROUBLED to "F08",
+        Emotion.FOCUSED to "F09",
+        Emotion.CURIOUS to "F10",
+        Emotion.SLEEPY to "F11",
+        Emotion.PROUD to "F12"
     )
 
     /** 模型支持的全部表情名，用于启动时自检。 */

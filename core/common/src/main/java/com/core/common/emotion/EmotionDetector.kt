@@ -30,6 +30,12 @@ object EmotionDetector {
      * 所以否定式给更高权重，让「不开心」最终判成难过而不是开心。
      */
     private val RULES: List<Rule> = listOf(
+        // ---- More specific conversational states ----
+        Rule(Regex("专注|集中注意|仔细看|认真分析|全神贯注|正在研究"), Emotion.FOCUSED, 4),
+        Rule(Regex("好奇|想知道|真有意思|有趣|探个究竟"), Emotion.CURIOUS, 3),
+        Rule(Regex("自豪|骄傲|做得漂亮|真为你高兴"), Emotion.PROUD, 4),
+        Rule(Regex("困了|困倦|打哈欠|好困|睡意|想睡觉"), Emotion.SLEEPY, 4),
+
         // ---- 否定式优先 ----
         Rule(Regex("不开心|不高兴|不快乐|没意思|好无聊"), Emotion.SAD, 4),
         Rule(Regex("不错|挺好|还好|还行"), Emotion.HAPPY, 2),

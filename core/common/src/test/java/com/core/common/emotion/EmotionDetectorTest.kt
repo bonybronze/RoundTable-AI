@@ -30,6 +30,14 @@ class EmotionDetectorTest {
     }
 
     @Test
+    fun `专注好奇困倦自豪有独立表情状态`() {
+        assertEquals(Emotion.FOCUSED, EmotionDetector.detect("我先认真分析一下这个问题"))
+        assertEquals(Emotion.CURIOUS, EmotionDetector.detect("真有意思，我很好奇"))
+        assertEquals(Emotion.SLEEPY, EmotionDetector.detect("我有点困了，想睡觉"))
+        assertEquals(Emotion.PROUD, EmotionDetector.detect("这次做得漂亮，我真为你骄傲"))
+    }
+
+    @Test
     fun `否定式不会被肯定式抢走`() {
         // 「不开心」里含有「开心」，如果只按词面匹配会判成 HAPPY
         assertEquals(Emotion.SAD, EmotionDetector.detect("我今天有点不开心"))
