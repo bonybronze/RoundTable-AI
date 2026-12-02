@@ -230,9 +230,9 @@ class TableCameraTransitionTest {
         val shortMs = computeSpeechHoldDurationMs("过麦", afterTts = false)
         val longMs = computeSpeechHoldDurationMs("我报一下警徽流，先验五号再验七号，如果昨晚平安夜说明女巫可能开了盲毒或者狼人自刀骗药。", afterTts = false)
         val ttsMs = computeSpeechHoldDurationMs("我报一下警徽流，先验五号再验七号。", afterTts = true)
-        assertTrue(shortMs >= 6500L)
-        assertTrue(longMs > shortMs && longMs <= 14000L)
-        assertTrue(ttsMs in 3800L..7000L)
+        assertTrue(shortMs >= 7500L)
+        assertTrue(longMs > shortMs && longMs <= 16000L)
+        assertTrue(ttsMs in 4200L..7500L)
 
         val line = UIWerewolfLine(
             index = 4,
@@ -268,5 +268,49 @@ class TableCameraTransitionTest {
         )
         assertNotNull(heldBeforeHumanTurn)
         assertEquals("我是预言家，昨晚查杀五号。", heldBeforeHumanTurn!!.text)
+    }
+
+    @Test
+    fun `静音模式下舞台阅读队列按顺序逐条停留并支持无皮套席位`() {
+        val lines = listOf(
+            UIWerewolfLine(index = 0, kind = UIWerewolfLineKind.DIVINE, seat = null, speaker = null, text = "天亮了"),
+            UIWerewolfLine(index = 1, kind = UIWerewolfLineKind.SPEECH, seat = 2, speaker = "2号", text = "我是2号先发言"),
+            UIWerewolfLine(index = 2, kind = UIWerewolfLineKind.SPEECH, seat = 5, speaker = "5号", text = "我是5号后发言"),
+        )
+        val first = nextPendingStageSpeech(
+            lines = lines,
+            consumedUpToIndex = -1,
+            speechBusy = false,
+            isReplay = false,
+            maskedNight = false,
+            finished = false,
+        )
+        assertNotNull(first)
+        assertEquals(1, first!!.index)
+        assertEquals(1, countTrailingPendingSpeeches(lines, first.index))
+
+        val second = nextPendingStageSpeech(
+            lines = lines,
+            consumedUpToIndex = 1,
+            speechBusy = false,
+            isReplay = false,
+            maskedNight = false,
+            finished = false,
+        )
+        assertNotNull(second)
+        assertEquals(2, second!!.index)
+        assertEquals(0, countTrailingPendingSpeeches(lines, second.index))
+
+        // 无皮套席位（5号）在队列停留期同样留在聚光舞台展示对白卡片
+        val unskinnedHold = resolveTableSpotlight(
+            live = baseLive(seats = seats(skinnedSeat = 2), lines = lines),
+            streaming = null,
+            holdSeat = 5,
+            holdLineIndex = 2,
+        )
+        assertNotNull(unskinnedHold)
+        assertEquals(5, unskinnedHold!!.seat.seat)
+        assertEquals("我是5号后发言", unskinnedHold.text)
+        assertNull(unskinnedHold.hiddenLineIndex)
     }
 }
