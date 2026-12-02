@@ -2,6 +2,9 @@ package com.ui.werewolf
 
 // 对话流：发言人气泡、内心、密谈、上帝播报、流式行。
 
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -37,6 +40,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -56,6 +61,7 @@ import com.ui.werewolf.data.UIWerewolfStreaming
 import com.ui.werewolf.data.UIWerewolfWaiting
 import com.ui.werewolf.data.tableBubbleStyle
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 /**
  * 流式发言每长出这么多字就往下贴一次底。
@@ -120,23 +126,23 @@ internal fun Feed(
     textColor: Color,
     dimColor: Color,
     surface: Color,
+    resolvedStreamingOverride: UIWerewolfStreaming? = null,
+    hiddenLineIndex: Int? = null,
+    hideStreamingBubble: Boolean = false,
+    cameraSeat: Int? = null,
+    cameraMotion: TableCameraMotion? = null,
+    hasActiveSpotlight: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
     val listState = rememberLazyListState()
-    // 轮到某位 AI 时：
-    // - 他已经在开口，就让半句话本身占着末尾（StreamingLine）；
-    // - 还没有任何输出（投票、夜间决策、或深度思考尚未吐正文），由 WaitingCard 展示秒表、微状态或并发进度。
-    //
-    // 两种「正在发生」都必须等喇叭空下来（!speechBusy）：念 A 的时候引擎已经在生成 B 了，
-    // 这时冒出 B 的名字或半句话，就是用户说的「下一个人对话框弹出来又消失」。
-    //
-    // 但**已经露过面**的那段不能这样撤掉，见 [resolveStreaming]。
     val allowed = if (live.running && live.turn == null && !live.speechBusy) live.streaming else null
-    // 记住「最后一次真正显示出来的那段话」。按天数+阶段做 key：换阶段就该忘掉，
-    // 否则上一阶段没落库的半句话会飘到新阶段的牌桌上。
     var pinned by remember(live.day, live.phaseLabel) { mutableStateOf<UIWerewolfStreaming?>(null) }
     SideEffect { if (allowed != null) pinned = allowed }
-    val streaming = resolveFeedStreaming(live, allowed, pinned)
+    val streaming = resolvedStreamingOverride ?: resolveFeedStreaming(live, allowed, pinned)
+    val visibleStreaming = streaming?.takeUnless { hideStreamingBubble }
+    val visibleLines = remember(live.lines, hiddenLineIndex) {
+        if (hiddenLineIndex == null) live.lines else live.lines.filterNot { it.index == hiddenLineIndex }
+    }
     val waiting = if (live.running && live.turn == null && streaming == null && !live.speechBusy) {
         live.waiting
     } else {
@@ -155,53 +161,93 @@ internal fun Feed(
     }
     // 长发言会超出一屏，光靠「开始说话」滚一次不够。按字数分段滚：
     // 每 60 字贴一次底，既跟得上，又不会每个增量都触发一次滚动
-    val streamBucket = (streaming?.text?.length ?: 0) / STREAM_SCROLL_CHARS
-    LaunchedEffect(live.lines.size, waiting?.key, waiting?.done, thinkingSeat?.seat, streaming?.seat, streamBucket) {
-        val extra = if (waiting != null || thinkingSeat != null || streaming != null) 1 else 0
-        val last = live.lines.lastIndex + extra
+    val streamBucket = (visibleStreaming?.text?.length ?: 0) / STREAM_SCROLL_CHARS
+    LaunchedEffect(visibleLines.size, waiting?.key, waiting?.done, thinkingSeat?.seat, visibleStreaming?.seat, streamBucket) {
+        val extra = if (waiting != null || thinkingSeat != null || visibleStreaming != null) 1 else 0
+        val last = visibleLines.lastIndex + extra
         if (last >= 0) {
             // 贴底用瞬时滚动：流式每几秒就来一次，动画排起队来反而永远追不上
             listState.scrollToItem(last)
         }
     }
 
-    if (live.lines.isEmpty() && waiting == null && thinkingSeat == null && streaming == null) {
-        Box(modifier = modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-            Text(
-                text = "还没开始，\n等第一位开口",
-                modifier = Modifier.padding(horizontal = 10.dp),
-                fontSize = FsName,
-                lineHeight = 19.sp,
-                textAlign = TextAlign.Center,
-                color = dimColor
-            )
+    if (visibleLines.isEmpty() && waiting == null && thinkingSeat == null && visibleStreaming == null) {
+        if (!hasActiveSpotlight) {
+            Box(modifier = modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                Text(
+                    text = "还没开始，\n等第一位开口",
+                    modifier = Modifier.padding(horizontal = 10.dp),
+                    fontSize = FsName,
+                    lineHeight = 19.sp,
+                    textAlign = TextAlign.Center,
+                    color = dimColor
+                )
+            }
+        } else {
+            Spacer(modifier = modifier.fillMaxWidth())
         }
         return
     }
 
+    // 围桌换人时的镜头推入动效（非皮套座位开口时也同样有 3D 环桌转场）
+    val density = LocalDensity.current.density
+    val cardPan = remember { Animatable(0f) }
+    val cardAlpha = remember { Animatable(1f) }
+    LaunchedEffect(cameraSeat) {
+        if (cameraSeat != null && !hideStreamingBubble && hiddenLineIndex == null) {
+            val dir = when {
+                (cameraMotion?.panX ?: 0f) > 0.08f -> 1f
+                (cameraMotion?.panX ?: 0f) < -0.08f -> -1f
+                else -> if (cameraSeat % 2 == 1) -1f else 1f
+            }
+            cardPan.snapTo(dir)
+            cardAlpha.snapTo(0.18f)
+            launch { cardAlpha.animateTo(1f, tween(280)) }
+            cardPan.animateTo(0f, tween(380, easing = FastOutSlowInEasing))
+        } else {
+            cardPan.snapTo(0f)
+            cardAlpha.snapTo(1f)
+        }
+    }
+    val activePanModifier = Modifier.graphicsLayer {
+        cameraDistance = 12f * density
+        translationX = cardPan.value * 64.dp.toPx()
+        rotationY = cardPan.value * 11f
+        alpha = cardAlpha.value
+    }
+
+    val lastVisibleIndex = visibleLines.lastOrNull()?.index
     LazyColumn(
         state = listState,
         modifier = modifier.fillMaxWidth(),
         contentPadding = PaddingValues(horizontal = 9.dp, vertical = 9.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        items(live.lines, key = { it.index }) { line ->
-            LineRow(
-                line = line,
-                night = night,
-                textColor = textColor,
-                dimColor = dimColor,
-                surface = surface
-            )
-        }
-        if (streaming != null) {
-            item(key = "streaming") {
-                StreamingLine(
-                    stream = streaming,
+        items(visibleLines, key = { it.index }) { line ->
+            val isFocusedCard = cameraSeat != null &&
+                line.seat == cameraSeat &&
+                line.index == lastVisibleIndex &&
+                live.speakingSeat == line.seat
+            Box(modifier = if (isFocusedCard) activePanModifier else Modifier) {
+                LineRow(
+                    line = line,
                     night = night,
                     textColor = textColor,
-                    dimColor = dimColor
+                    dimColor = dimColor,
+                    surface = surface
                 )
+            }
+        }
+        if (visibleStreaming != null) {
+            item(key = "streaming") {
+                Box(modifier = activePanModifier) {
+                    StreamingLine(
+                        stream = visibleStreaming,
+                        night = night,
+                        textColor = textColor,
+                        dimColor = dimColor
+                    )
+                }
             }
         } else if (waiting != null) {
             item(key = "waiting") {
