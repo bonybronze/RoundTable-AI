@@ -24,8 +24,8 @@ android {
         applicationId = "com.yetote.aifriend"
         minSdk = 24
         targetSdk = 36
-        versionCode = 120
-        versionName = "0.0.120"
+        versionCode = 121
+        versionName = "0.0.121"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
