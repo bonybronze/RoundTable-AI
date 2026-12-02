@@ -775,8 +775,10 @@ internal fun RoundTableStagePane(
         )
     }
 
-    var renderedSpotlight by remember { mutableStateOf(effectiveSpotlight) }
-    var renderedSeat by remember { mutableStateOf(effectiveSpotlight?.seat?.seat) }
+    // 只在「切换座位/换皮套」瞬间保留旧角色做抽离甩镜；同一座位内的思考→吐字→朗读实时透传，绝不冻住旧文本
+    var displaySeat by remember { mutableStateOf(effectiveSpotlight?.seat?.seat) }
+    var displaySkin by remember { mutableStateOf(effectiveSpotlight?.seat?.skinModelPath) }
+    var outgoingSpotlight by remember { mutableStateOf<TableSpotlight?>(null) }
     val camOffsetX = remember { Animatable(0f) }
     val camOffsetY = remember { Animatable(0f) }
     val camScale = remember { Animatable(1f) }
@@ -784,10 +786,23 @@ internal fun RoundTableStagePane(
     val camSweepFlash = remember { Animatable(0f) }
 
     val targetSeat = effectiveSpotlight?.seat?.seat
-    LaunchedEffect(targetSeat, effectiveSpotlight?.seat?.skinModelPath, effectiveSpotlight == null) {
-        val changed = renderedSeat != targetSeat ||
-            renderedSpotlight?.seat?.skinModelPath != effectiveSpotlight?.seat?.skinModelPath
+    val targetSkin = effectiveSpotlight?.seat?.skinModelPath
+    LaunchedEffect(targetSeat, targetSkin) {
+        val changed = displaySeat != targetSeat || displaySkin != targetSkin
         if (changed) {
+            val prevSeatNum = displaySeat
+            outgoingSpotlight = prevSeatNum?.let { seatNum ->
+                orderedSeats.firstOrNull { it.seat == seatNum }?.let { seatObj ->
+                    TableSpotlight(
+                        seat = seatObj,
+                        text = "",
+                        isActivelySpeaking = false,
+                        isStreaming = false,
+                        hiddenLineIndex = null,
+                        hideStreamingBubble = false,
+                    )
+                }
+            }
             val dir = if (targetSeat != null) {
                 TableCameraMath.whipDirection(motion, targetSeat)
             } else {
@@ -807,10 +822,11 @@ internal fun RoundTableStagePane(
                 launch { camSweepFlash.animateTo(1f, tween(outMs)) }
             }
 
-            renderedSpotlight = effectiveSpotlight
-            renderedSeat = targetSeat
+            outgoingSpotlight = null
+            displaySeat = targetSeat
+            displaySkin = targetSkin
 
-            // 第二拍：沿着圆桌切向方位慢镜头推近新发言人
+            // 第二拍：沿着圆桌切向方位慢镜头推近新发言人（正文与气泡实时流动）
             camOffsetX.snapTo(dir)
             camOffsetY.snapTo(panY * 0.42f)
             camScale.snapTo(pullScale)
@@ -821,8 +837,6 @@ internal fun RoundTableStagePane(
                 launch { camScale.animateTo(1.0f, tween(inMs, easing = settleEasing)) }
                 launch { camSweepFlash.animateTo(0f, tween(inMs)) }
             }
-        } else {
-            renderedSpotlight = effectiveSpotlight
         }
     }
 
@@ -840,7 +854,7 @@ internal fun RoundTableStagePane(
             .fillMaxSize()
             .background(stageBgBrush)
     ) {
-        val active = renderedSpotlight
+        val active = outgoingSpotlight ?: effectiveSpotlight
         val stageContentModifier = Modifier
             .fillMaxSize()
             .graphicsLayer {
@@ -965,13 +979,11 @@ private fun SkinnedSpeakerContent(
 
     Box(modifier = modifier) {
         UILive2DCanvas(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(top = 34.dp),
+            modifier = Modifier.fillMaxSize(),
             expressionCode = expressionCode,
             speaking = spotlight.isActivelySpeaking,
             actionCode = actionCode,
-            framing = Live2DFraming.FULL,
+            framing = Live2DFraming.HALF_BODY,
             modelPath = skinPath,
             onHeadAnchor = { headAnchor = it },
         )
@@ -997,11 +1009,11 @@ private fun SkinnedSpeakerContent(
                     if (fullThought.isNotBlank()) showThoughtDialog = true
                 },
                 onDismissThoughtRecall = { recallDismissed = true },
-                sideMarginDp = COLUMN_WIDTH + 4.dp,
-                topMarginDp = 64.dp,
-                bottomLimitRatio = 0.56f,
-                minWidthDp = 80.dp,
-                maxWidthDp = 112.dp,
+                sideMarginDp = COLUMN_WIDTH + 2.dp,
+                topMarginDp = 62.dp,
+                bottomLimitRatio = 0.54f,
+                minWidthDp = 76.dp,
+                maxWidthDp = 104.dp,
                 nightMode = night,
             )
         }
