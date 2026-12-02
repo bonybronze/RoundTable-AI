@@ -232,7 +232,7 @@ fun UIFriendChatPage(
     val latestAssistantMessage = remember(messages) {
         messages.lastOrNull { it.role == ChatMessage.ASSISTANT }
     }
-    val live2dAction = if (isThinkingPhase) Live2DAction.THINKING else
+    val live2dAction = if (isThinkingPhase) Live2DAction.WORKING else
         Live2DActionDetector.detect(streamingReply.ifBlank { latestAssistantMessage?.content }, speaking)
     val headReplyMessage: ChatMessage? = when {
         isSending && streamingReply.isNotBlank() -> streaming

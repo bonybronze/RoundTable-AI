@@ -4,7 +4,7 @@ package com.core.common.emotion
  * 对话情绪，用来驱动虚拟形象的表现。
  *
  * 刻意只保留少数几种：表情差分做得再多，用户也分辨不出「惆怅」和「失落」的区别，
- * 反而会显得形象在乱切表情。这 8 种刚好对应 Live2D 模型自带的表情文件。
+ * 反而会显得形象在乱切表情。基础八种对应模型表情文件，额外状态由播放器用参数合成。
  *
  * 注意这里只有语义，不含任何模型资源名 —— `F01` 这类编号属于具体模型，
  * 换一个模型编号就变了，映射放在渲染层。
@@ -22,7 +22,11 @@ enum class Emotion(
     SURPRISED("surprised", "惊讶"),
     CONFUSED("confused", "疑惑"),
     SHY("shy", "害羞"),
-    TROUBLED("troubled", "为难");
+    TROUBLED("troubled", "为难"),
+    FOCUSED("focused", "专注"),
+    CURIOUS("curious", "好奇"),
+    SLEEPY("sleepy", "困倦"),
+    PROUD("proud", "自豪");
 
     companion object {
         /**

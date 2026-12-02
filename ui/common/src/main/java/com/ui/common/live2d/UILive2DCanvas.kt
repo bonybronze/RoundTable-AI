@@ -50,7 +50,8 @@ enum class Live2DAction(val jsValue: String) {
     GREETING("greeting"),
     CELEBRATING("celebrating"),
     COMFORTING("comforting"),
-    EXPLAINING("explaining")
+    EXPLAINING("explaining"),
+    WORKING("working")
 }
 
 /**
@@ -294,6 +295,7 @@ object Live2DSpeechCue {
     private val CELEBRATING = Regex("恭喜|太棒了|成功|好耶|赢了|太好啦|转个圈|甩甩|💃|🥳")
     private val COMFORTING = Regex("别难过|别担心|放心|信任|站边|抱抱")
     private val EXPLAINING = Regex("首先|具体来说|原因是|逻辑|复盘|盘一下|验出|金水|查杀|银水|站队")
+    private val WORKING = Regex("我来查一下|我来分析|我来处理|正在检索|让我核对|我先确认")
 
     fun expressionCode(text: String?): String {
         if (text.isNullOrBlank()) return "F01"
@@ -317,6 +319,7 @@ object Live2DSpeechCue {
             CELEBRATING.containsMatchIn(text) -> Live2DAction.CELEBRATING.jsValue
             COMFORTING.containsMatchIn(text) -> Live2DAction.COMFORTING.jsValue
             EXPLAINING.containsMatchIn(text) -> Live2DAction.EXPLAINING.jsValue
+            WORKING.containsMatchIn(text) -> Live2DAction.WORKING.jsValue
             speaking -> Live2DAction.SPEAKING.jsValue
             else -> Live2DAction.IDLE.jsValue
         }
