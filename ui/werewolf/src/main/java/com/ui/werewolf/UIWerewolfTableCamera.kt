@@ -459,7 +459,7 @@ internal fun TableCenterControls(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             ModeTabChip(
-                label = "皮套舞台",
+                label = "形象模式",
                 showLiveDot = hasActiveSkinSpeaker,
                 selected = mode == TableCenterMode.SKIN_STAGE,
                 selectedBg = selectedBg,
@@ -1174,7 +1174,7 @@ private fun AvatarSpeakerContent(
                 text = if (spotlight.isThinking) {
                     "💭 ${spotlight.statusLabel ?: "正在思考中…"}"
                 } else {
-                    "未配置 Live2D 皮套"
+                    "未配置 Live2D 形象"
                 },
                 fontSize = 11.5.sp,
                 color = dimColor,
