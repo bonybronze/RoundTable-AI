@@ -206,22 +206,24 @@ private fun ThoughtCloudOverlay(
         label = "dot_phase",
     )
 
-    Box(
-        modifier = Modifier
-            .offset { IntOffset(placement.smallDotX - smlR, placement.smallDotY - smlR) }
-            .size(5.5.dp)
-            .clip(CircleShape)
-            .background(fill)
-            .border(0.8.dp, stroke, CircleShape)
-    )
-    Box(
-        modifier = Modifier
-            .offset { IntOffset(placement.mediumDotX - medR, placement.mediumDotY - medR) }
-            .size(9.dp)
-            .clip(CircleShape)
-            .background(fill)
-            .border(0.8.dp, stroke, CircleShape)
-    )
+    if (placement.showGuideDots) {
+        Box(
+            modifier = Modifier
+                .offset { IntOffset(placement.smallDotX - smlR, placement.smallDotY - smlR) }
+                .size(5.5.dp)
+                .clip(CircleShape)
+                .background(fill)
+                .border(0.8.dp, stroke, CircleShape)
+        )
+        Box(
+            modifier = Modifier
+                .offset { IntOffset(placement.mediumDotX - medR, placement.mediumDotY - medR) }
+                .size(9.dp)
+                .clip(CircleShape)
+                .background(fill)
+                .border(0.8.dp, stroke, CircleShape)
+        )
+    }
 
     Box(
         modifier = Modifier

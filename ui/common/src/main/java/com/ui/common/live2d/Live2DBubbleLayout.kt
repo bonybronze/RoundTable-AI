@@ -22,6 +22,7 @@ data class SideBubblePlacement(
     val mediumDotY: Int,
     val smallDotX: Int,
     val smallDotY: Int,
+    val showGuideDots: Boolean = true,
 )
 
 /**
@@ -75,14 +76,19 @@ fun computeSideBubblePlacement(
     } else {
         (headRightX + 4f).coerceAtMost(bubbleX + bubbleWidthPx * 0.35f)
     }
-    val tailTipY = (headMidY + (headMidY - crownTopY) * 0.14f).coerceIn(bubbleY + 18f, maxBottomY)
+    val tailTipY = (crownTopY + (headMidY - crownTopY) * 0.56f).coerceIn(bubbleY + 14f, maxBottomY)
 
     val attachX = if (side == BubbleSide.LEFT) {
         bubbleX + bubbleWidthPx * 0.92f
     } else {
         bubbleX + bubbleWidthPx * 0.08f
     }
-    val attachY = bubbleY + effectiveH * 0.72f
+    val attachY = bubbleY + effectiveH * 0.68f
+    val showGuideDots = if (side == BubbleSide.LEFT) {
+        (headLeftX - (bubbleX + bubbleWidthPx)) >= 8f && tailTipX > attachX + 6f
+    } else {
+        (bubbleX - headRightX) >= 8f && tailTipX < attachX - 6f
+    }
 
     val mediumDotX = attachX + (tailTipX - attachX) * 0.36f
     val mediumDotY = attachY + (tailTipY - attachY) * 0.36f
@@ -100,6 +106,7 @@ fun computeSideBubblePlacement(
         mediumDotY = mediumDotY.roundToInt(),
         smallDotX = smallDotX.roundToInt(),
         smallDotY = smallDotY.roundToInt(),
+        showGuideDots = showGuideDots,
     )
 }
 

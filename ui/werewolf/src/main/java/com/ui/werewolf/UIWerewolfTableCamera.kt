@@ -45,6 +45,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Brush
@@ -52,6 +53,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -63,6 +65,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.ui.common.UIAvatar
+import com.ui.common.UIMarkdownText
 import com.ui.common.live2d.Live2DAction
 import com.ui.common.live2d.Live2DFraming
 import com.ui.common.live2d.Live2DHeadAnchor
@@ -71,6 +74,8 @@ import com.ui.common.live2d.MangaSideBubbles
 import com.ui.common.live2d.UILive2DCanvas
 import com.ui.common.live2d.tailThoughtSnippet
 import com.ui.common.theme.UIFriendBarTitleColor
+import com.ui.common.theme.UIGlassStroke
+import com.ui.common.theme.UIGlassSurfaceStrong
 import com.ui.werewolf.data.UIWerewolfLineKind
 import com.ui.werewolf.data.UIWerewolfLive
 import com.ui.werewolf.data.UIWerewolfSeatLive
@@ -1005,12 +1010,6 @@ private fun SkinnedSpeakerContent(
     val showThoughtItem = !hideBubbles &&
         (streamingReasoning.isNotBlank() || (lastThought.isNotBlank() && !recallDismissed))
     val replyContent = if (!hideBubbles) spotlight.text else ""
-    val showBubbles = showThoughtItem || replyContent.isNotBlank()
-    val speechMaxWidthDp = when {
-        showThoughtItem && (spotlight.isThinking || spotlight.text.isBlank()) -> 116.dp
-        showThoughtItem -> 130.dp
-        else -> 142.dp
-    }
 
     Box(modifier = modifier) {
         UILive2DCanvas(
@@ -1023,9 +1022,9 @@ private fun SkinnedSpeakerContent(
             onHeadAnchor = { headAnchor = it },
         )
 
-        // 漫画风双气泡：思考云朵贴头左侧、对白气泡贴头右侧，跟随 Live2D 头部锚点且避让左右头像栏
+        // 思考云朵贴在人物左上方留白（窄宽度避让发型与眼眉），不挡任何五官
         AnimatedVisibility(
-            visible = showBubbles,
+            visible = showThoughtItem,
             modifier = Modifier.fillMaxSize(),
             enter = fadeIn(tween(180)) + scaleIn(tween(200), initialScale = 0.88f),
             exit = fadeOut(tween(150)) + scaleOut(tween(150), targetScale = 0.92f),
@@ -1036,44 +1035,61 @@ private fun SkinnedSpeakerContent(
                 headAnchor = headAnchor,
                 isActivelyThinking = spotlight.isThinking || spotlight.text.isBlank(),
                 showThoughtItem = showThoughtItem,
-                thoughtSnippet = tailThoughtSnippet(fullThought, maxChars = 44),
+                thoughtSnippet = tailThoughtSnippet(fullThought, maxChars = 36),
                 hasExpandableThought = fullThought.isNotBlank(),
-                replyContent = replyContent,
-                isStreamingReply = spotlight.isStreaming && spotlight.isActivelySpeaking,
+                replyContent = "",
+                isStreamingReply = false,
                 onExpandThought = {
                     if (fullThought.isNotBlank()) showThoughtDialog = true
                 },
                 onDismissThoughtRecall = { recallDismissed = true },
-                sideMarginDp = COLUMN_WIDTH + 2.dp,
-                topMarginDp = 62.dp,
-                bottomLimitRatio = 0.54f,
-                minWidthDp = 76.dp,
-                maxWidthDp = 104.dp,
-                speechMaxWidthDp = speechMaxWidthDp,
+                sideMarginDp = COLUMN_WIDTH,
+                topMarginDp = 58.dp,
+                bottomLimitRatio = 0.34f,
+                minWidthDp = 64.dp,
+                maxWidthDp = 82.dp,
                 nightMode = night,
-                onExpandSpeech = {
-                    if (replyContent.isNotBlank()) {
-                        speechDialogSnapshot = "${spotlight.seat.seat}号 ${spotlight.seat.name} 的发言" to replyContent
-                    }
-                },
             )
         }
 
-        // 正文与思考已直接以漫画气泡贴在皮套头部，底部只保留极简身份铭牌，不再重复堆文字框
-        SpeakerCaptionBar(
-            seat = spotlight.seat,
-            text = "",
-            isActivelySpeaking = spotlight.isActivelySpeaking,
-            isThinking = spotlight.isThinking,
-            statusLabel = spotlight.statusLabel,
-            accent = accent,
-            night = night,
-            textColor = textColor,
-            dimColor = dimColor,
+        // 对白气泡置于中区下半部铭牌正上方：宽度铺满双列间安全区（~205dp），五官与口型 100% 露出且一次可读整段
+        Column(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
+                .fillMaxWidth()
                 .padding(horizontal = COLUMN_WIDTH + 6.dp, vertical = 8.dp),
-        )
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            AnimatedVisibility(
+                visible = replyContent.isNotBlank(),
+                enter = fadeIn(tween(180)) + scaleIn(tween(200), initialScale = 0.92f),
+                exit = fadeOut(tween(150)) + scaleOut(tween(150), targetScale = 0.94f),
+            ) {
+                StageSpeechBalloon(
+                    text = replyContent,
+                    isStreaming = spotlight.isStreaming && spotlight.isActivelySpeaking,
+                    night = night,
+                    onExpand = {
+                        if (replyContent.isNotBlank()) {
+                            speechDialogSnapshot = "${spotlight.seat.seat}号 ${spotlight.seat.name} 的发言" to replyContent
+                        }
+                    },
+                )
+            }
+
+            SpeakerCaptionBar(
+                seat = spotlight.seat,
+                text = "",
+                isActivelySpeaking = spotlight.isActivelySpeaking,
+                isThinking = spotlight.isThinking,
+                statusLabel = spotlight.statusLabel,
+                accent = accent,
+                night = night,
+                textColor = textColor,
+                dimColor = dimColor,
+            )
+        }
     }
 
     if (showThoughtDialog && fullThought.isNotBlank()) {
@@ -1135,6 +1151,90 @@ private fun SkinnedSpeakerContent(
             },
         )
     }
+}
+
+@Composable
+private fun StageSpeechBalloon(
+    text: String,
+    isStreaming: Boolean,
+    night: Boolean,
+    onExpand: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val fill = if (night) Color(0xD91A161A) else UIGlassSurfaceStrong
+    val stroke = if (night) Color(0x78E5B869) else UIGlassStroke
+    val bodyColor = if (night) Color(0xFFF3ECE2) else UIFriendBarTitleColor
+    val scrollState = rememberScrollState()
+    LaunchedEffect(text.length, isStreaming) {
+        if (isStreaming) {
+            scrollState.scrollTo(scrollState.maxValue)
+        }
+    }
+
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .heightIn(min = 44.dp, max = 166.dp)
+            .drawBehind {
+                val path = buildTopTailBalloonPath(
+                    width = size.width,
+                    height = size.height,
+                    cornerRadius = 16.dp.toPx(),
+                    tailHeight = 8.dp.toPx(),
+                    tailHalfWidth = 7.dp.toPx(),
+                )
+                drawPath(path = path, color = fill)
+                drawPath(
+                    path = path,
+                    color = stroke,
+                    style = Stroke(width = 1.dp.toPx(), join = StrokeJoin.Round),
+                )
+            }
+            .clickable(onClick = onExpand)
+            .padding(start = 13.dp, end = 13.dp, top = 16.dp, bottom = 10.dp)
+            .verticalScroll(scrollState),
+    ) {
+        UIMarkdownText(
+            text = text,
+            color = bodyColor,
+            baseSize = 12.2.sp,
+            baseLineHeight = 17.5.sp,
+            trailing = if (isStreaming) "▌" else "",
+            maxLines = Int.MAX_VALUE,
+            overflow = TextOverflow.Clip,
+        )
+    }
+}
+
+private fun buildTopTailBalloonPath(
+    width: Float,
+    height: Float,
+    cornerRadius: Float,
+    tailHeight: Float,
+    tailHalfWidth: Float,
+): Path {
+    val path = Path()
+    if (width <= 8f || height <= 8f) return path
+    val topY = tailHeight.coerceAtMost(height * 0.25f)
+    val r = cornerRadius.coerceAtMost(minOf(width, height - topY) * 0.3f)
+    val cx = width * 0.5f
+    val tailLeft = (cx - tailHalfWidth).coerceAtLeast(r + 2f)
+    val tailRight = (cx + tailHalfWidth).coerceAtMost(width - r - 2f)
+
+    path.moveTo(r, topY)
+    path.lineTo(tailLeft, topY)
+    path.quadraticTo(cx - tailHalfWidth * 0.35f, topY * 0.45f, cx, 0f)
+    path.quadraticTo(cx + tailHalfWidth * 0.35f, topY * 0.45f, tailRight, topY)
+    path.lineTo(width - r, topY)
+    path.quadraticTo(width, topY, width, topY + r)
+    path.lineTo(width, height - r)
+    path.quadraticTo(width, height, width - r, height)
+    path.lineTo(r, height)
+    path.quadraticTo(0f, height, 0f, height - r)
+    path.lineTo(0f, topY + r)
+    path.quadraticTo(0f, topY, r, topY)
+    path.close()
+    return path
 }
 
 @Composable
