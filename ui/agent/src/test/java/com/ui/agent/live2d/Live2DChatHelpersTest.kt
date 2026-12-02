@@ -85,4 +85,25 @@ class Live2DChatHelpersTest {
         assertTrue(snippet.length <= 12)
         assertTrue(snippet.endsWith("角度。"))
     }
+
+    @Test
+    fun hidesThoughtGuideDotsWhenNarrowStageLeavesNoGapBeforeHead() {
+        val anchor = Live2DHeadAnchor(
+            centerX = 0.50f,
+            topY = 0.24f,
+            rightX = 0.60f,
+            midY = 0.36f
+        )
+        val tight = computeSideBubblePlacement(
+            stageWidthPx = 1264,
+            stageHeightPx = 2292,
+            headAnchor = anchor,
+            preferredSide = BubbleSide.LEFT,
+            bubbleWidthPx = 287,
+            bubbleHeightPx = 180,
+            sideMarginPx = 252,
+            topMarginPx = 203
+        )
+        assertEquals(false, tight.showGuideDots)
+    }
 }
