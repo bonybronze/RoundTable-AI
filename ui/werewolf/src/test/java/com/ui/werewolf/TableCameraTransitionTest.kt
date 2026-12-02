@@ -149,6 +149,34 @@ class TableCameraTransitionTest {
     }
 
     @Test
+    fun `圆桌角度最短差值绕过180度接缝不倒转，甩镜方向随左右切换翻转`() {
+        assertEquals(20f, TableCameraMath.shortestAngleDelta(170f, -170f), 0.01f)
+        assertEquals(-20f, TableCameraMath.shortestAngleDelta(-170f, 170f), 0.01f)
+
+        val leftToRight = TableCameraMath.computeMotion(fromSeat = 2, toSeat = 8, totalSeats = 12)
+        assertEquals(1f, TableCameraMath.whipDirection(leftToRight, targetSeat = 8), 0.01f)
+
+        val rightToLeft = TableCameraMath.computeMotion(fromSeat = 8, toSeat = 2, totalSeats = 12)
+        assertEquals(-1f, TableCameraMath.whipDirection(rightToLeft, targetSeat = 2), 0.01f)
+    }
+
+    @Test
+    fun `皮套舞台与发言列表互斥，无皮套对局仅展示发言列表`() {
+        assertEquals(
+            TableCenterMode.SKIN_STAGE,
+            resolveEffectiveCenterMode(hasAnySkin = true, selected = TableCenterMode.SKIN_STAGE),
+        )
+        assertEquals(
+            TableCenterMode.MESSAGE_LIST,
+            resolveEffectiveCenterMode(hasAnySkin = true, selected = TableCenterMode.MESSAGE_LIST),
+        )
+        assertEquals(
+            TableCenterMode.MESSAGE_LIST,
+            resolveEffectiveCenterMode(hasAnySkin = false, selected = TableCenterMode.SKIN_STAGE),
+        )
+    }
+
+    @Test
     fun `皮套情绪与动作推断匹配常见狼人杀话术`() {
         assertEquals("F03", Live2DSpeechCue.expressionCode("他是狼，今天必须出！"))
         assertEquals("F06", Live2DSpeechCue.expressionCode("为什么昨天平安夜？"))
