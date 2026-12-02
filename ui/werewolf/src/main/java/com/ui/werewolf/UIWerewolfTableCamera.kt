@@ -47,11 +47,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -626,7 +624,6 @@ internal fun TableSpotlightOverlay(
     )
 
     val beamAccent = if (night) Color(0xFFE5B869) else Color(0xFF38BDF8)
-    val rimColor = if (night) Color(0x36E5B869) else Color(0x28364D7C)
 
     var rootTopLeft by remember { mutableStateOf(Offset.Zero) }
 
@@ -639,19 +636,6 @@ internal fun TableSpotlightOverlay(
             val w = size.width
             val h = size.height
             if (w <= 0f || h <= 0f) return@Canvas
-
-            val insetX = 38.dp.toPx().coerceAtMost(w * 0.16f)
-            val insetY = 16.dp.toPx().coerceAtMost(h * 0.08f)
-            val tableRect = Rect(insetX, insetY, w - insetX, h - insetY)
-            drawOval(
-                color = rimColor,
-                topLeft = tableRect.topLeft,
-                size = tableRect.size,
-                style = Stroke(
-                    width = 1.dp.toPx(),
-                    pathEffect = PathEffect.dashPathEffect(floatArrayOf(8.dp.toPx(), 7.dp.toPx())),
-                ),
-            )
 
             val targetSeat = focusedSeat ?: return@Canvas
             val toRaw = anchors[targetSeat]
