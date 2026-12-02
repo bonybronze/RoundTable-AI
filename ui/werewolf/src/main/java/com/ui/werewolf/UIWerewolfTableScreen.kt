@@ -170,6 +170,13 @@ fun UIWerewolfTableScreen(
     var inspectingSeat by remember { mutableStateOf<Int?>(null) }
     // 顶栏「台账」一键速查弹窗
     var showLedger by remember { mutableStateOf(false) }
+    // 皮套舞台 / 发言列表互斥切换状态与本轮发言浮层开关
+    val hasAnySkin = remember(live.seats) { live.seats.any { !it.skinModelPath.isNullOrBlank() } }
+    var selectedCenterMode by remember(seatRosterKey, hasAnySkin) {
+        mutableStateOf(if (hasAnySkin) TableCenterMode.SKIN_STAGE else TableCenterMode.MESSAGE_LIST)
+    }
+    var showRoundSpeeches by remember(seatRosterKey) { mutableStateOf(false) }
+    val effectiveCenterMode = resolveEffectiveCenterMode(hasAnySkin, selectedCenterMode)
 
     // 自爆与骑士决斗确认。不可撤销，点一下不直接执行。
     val explodeAction = onExplode?.takeIf { live.canExplode }
@@ -317,6 +324,13 @@ fun UIWerewolfTableScreen(
                 anchors = seatAnchors,
                 manualMarks = manualMarks,
                 onSeatClick = { inspectingSeat = it },
+                selectedCenterMode = effectiveCenterMode,
+                onCenterModeChange = { mode ->
+                    selectedCenterMode = mode
+                    if (mode == TableCenterMode.MESSAGE_LIST) showRoundSpeeches = false
+                },
+                showRoundSpeeches = showRoundSpeeches,
+                onToggleRoundSpeeches = { showRoundSpeeches = !showRoundSpeeches },
                 modifier = Modifier.weight(1f)
             )
 
@@ -410,7 +424,10 @@ fun UIWerewolfTableScreen(
             if (thinkingTimerKey != null) System.currentTimeMillis() else 0L
         }
         val anchor = stream?.let { seatAnchors[it.seat] }
-        if (stream != null && anchor != null && stream.reasoning.isNotBlank()) {
+        val handledBySkinBubbles = effectiveCenterMode == TableCenterMode.SKIN_STAGE &&
+            !showRoundSpeeches &&
+            live.seats.firstOrNull { it.seat == stream?.seat }?.skinModelPath?.isNotBlank() == true
+        if (stream != null && anchor != null && stream.reasoning.isNotBlank() && !handledBySkinBubbles) {
             ThinkingBubble(
                 reasoning = stream.reasoning,
                 anchor = anchor,

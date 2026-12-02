@@ -84,6 +84,10 @@ internal fun SeatColumns(
     manualMarks: Map<Int, UIWerewolfPlayerMark> = emptyMap(),
     /** 点击座位头像查看该座位档案与历史发言。 */
     onSeatClick: ((Int) -> Unit)? = null,
+    selectedCenterMode: TableCenterMode = TableCenterMode.SKIN_STAGE,
+    onCenterModeChange: ((TableCenterMode) -> Unit)? = null,
+    showRoundSpeeches: Boolean = false,
+    onToggleRoundSpeeches: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     // 座位号升序排一次再分栏。引擎给的是按座位排好的，但这里不依赖那个隐式约定
@@ -105,12 +109,17 @@ internal fun SeatColumns(
     var lastStreamingSeat by remember(live.day, live.phaseLabel) { mutableStateOf<Int?>(null) }
     var holdSeat by remember(live.day, live.phaseLabel) { mutableStateOf<Int?>(null) }
     var holdLineIndex by remember(live.day, live.phaseLabel) { mutableStateOf<Int?>(null) }
-    LaunchedEffect(resolvedStreaming?.seat, live.lines.size, live.speakingSeat, live.turn != null, live.finished) {
+    LaunchedEffect(live.streaming?.seat, resolvedStreaming?.seat, live.lines.size, live.speakingSeat, live.turn != null, live.finished) {
         if (live.turn != null || live.finished) {
             lastStreamingSeat = null
             holdSeat = null
             holdLineIndex = null
             return@LaunchedEffect
+        }
+        val incomingThinkingSeat = live.streaming?.seat
+        if (incomingThinkingSeat != null && holdSeat != null && incomingThinkingSeat != holdSeat) {
+            holdSeat = null
+            holdLineIndex = null
         }
         val activeStreamSeat = resolvedStreaming?.seat
         if (activeStreamSeat != null) {
@@ -170,11 +179,24 @@ internal fun SeatColumns(
     }
 
     val hasAnySkin = remember(ordered) { ordered.any { !it.skinModelPath.isNullOrBlank() } }
-    var selectedCenterMode by remember(hasAnySkin) {
+    var localCenterMode by remember(hasAnySkin) {
         mutableStateOf(if (hasAnySkin) TableCenterMode.SKIN_STAGE else TableCenterMode.MESSAGE_LIST)
     }
-    val effectiveCenterMode = resolveEffectiveCenterMode(hasAnySkin, selectedCenterMode)
-    var showRoundSpeeches by remember { mutableStateOf(false) }
+    var localShowRoundSpeeches by remember { mutableStateOf(false) }
+    val activeSelectedMode = if (onCenterModeChange != null) selectedCenterMode else localCenterMode
+    val activeShowRoundSpeeches = if (onToggleRoundSpeeches != null) showRoundSpeeches else localShowRoundSpeeches
+    val setCenterMode: (TableCenterMode) -> Unit = { mode ->
+        if (onCenterModeChange != null) {
+            onCenterModeChange(mode)
+        } else {
+            localCenterMode = mode
+            if (mode == TableCenterMode.MESSAGE_LIST) localShowRoundSpeeches = false
+        }
+    }
+    val toggleRoundSpeeches: () -> Unit = {
+        if (onToggleRoundSpeeches != null) onToggleRoundSpeeches() else localShowRoundSpeeches = !localShowRoundSpeeches
+    }
+    val effectiveCenterMode = resolveEffectiveCenterMode(hasAnySkin, activeSelectedMode)
     val roundLineCount = remember(live.lines, live.day) { countCurrentRoundLines(live) }
 
     Box(modifier = modifier.fillMaxWidth()) {
@@ -184,7 +206,9 @@ internal fun SeatColumns(
                 spotlight = spotlight,
                 motion = cameraMotion,
                 seats = ordered,
+                streaming = live.streaming,
                 waiting = live.waiting,
+                hideSkinBubbles = activeShowRoundSpeeches,
                 night = night,
                 textColor = textColor,
                 dimColor = dimColor,
@@ -224,25 +248,20 @@ internal fun SeatColumns(
                         mode = effectiveCenterMode,
                         lineCount = live.lines.size,
                         roundLineCount = roundLineCount,
-                        showRoundSpeeches = showRoundSpeeches,
+                        showRoundSpeeches = activeShowRoundSpeeches,
                         hasActiveSkinSpeaker = spotlight?.hasSkin == true,
                         night = night,
                         textColor = textColor,
                         dimColor = dimColor,
-                        onSelectMode = { mode ->
-                            selectedCenterMode = mode
-                            if (mode == TableCenterMode.MESSAGE_LIST) {
-                                showRoundSpeeches = false
-                            }
-                        },
-                        onToggleRoundSpeeches = { showRoundSpeeches = !showRoundSpeeches },
+                        onSelectMode = setCenterMode,
+                        onToggleRoundSpeeches = toggleRoundSpeeches,
                     )
                 }
 
                 // 严格互斥：选「皮套舞台」时不显示完整长消息流（仅在点开「本轮发言」时居中浮层展示）；
                 // 选「发言列表」时隐藏底层 Live2D 舞台，中区完整展示消息列表。
                 if (effectiveCenterMode == TableCenterMode.SKIN_STAGE) {
-                    if (showRoundSpeeches) {
+                    if (activeShowRoundSpeeches) {
                         RoundSpeechOverlayCard(
                             live = live,
                             night = night,
@@ -250,7 +269,7 @@ internal fun SeatColumns(
                             dimColor = dimColor,
                             surface = surface,
                             resolvedStreamingOverride = resolvedStreaming,
-                            onClose = { showRoundSpeeches = false },
+                            onClose = toggleRoundSpeeches,
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .weight(1f)
