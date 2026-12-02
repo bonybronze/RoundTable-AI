@@ -130,6 +130,24 @@ class TableCameraTransitionTest {
     }
 
     @Test
+    fun `有皮套的AI思考阶段不隐藏皮套，返回thinking聚光态`() {
+        val thinkingStream = UIWerewolfStreaming(seat = 2, speaker = "2号玩家", text = "")
+        val live = baseLive(
+            seats = seats(skinnedSeat = 2),
+            waiting = UIWerewolfWaiting(key = "day1-2", seat = 2, actionLabel = "正在组织语言"),
+        ).copy(streaming = thinkingStream)
+
+        val spotlight = resolveTableSpotlight(live, streaming = null, holdSeat = null, holdLineIndex = null)
+
+        assertNotNull(spotlight)
+        assertEquals(2, spotlight!!.seat.seat)
+        assertTrue(spotlight.hasSkin)
+        assertTrue("思考中应处于 thinking 态而不是消失", spotlight.isThinking)
+        assertFalse(spotlight.isActivelySpeaking)
+        assertEquals("正在组织语言", spotlight.statusLabel)
+    }
+
+    @Test
     fun `夜间遮罩或人类回合与终局不触发聚光舞台`() {
         val maskedLive = baseLive(
             waiting = UIWerewolfWaiting(
