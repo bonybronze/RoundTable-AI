@@ -129,6 +129,7 @@ internal fun Feed(
     resolvedStreamingOverride: UIWerewolfStreaming? = null,
     hiddenLineIndex: Int? = null,
     hideStreamingBubble: Boolean = false,
+    currentRoundOnly: Boolean = false,
     cameraSeat: Int? = null,
     cameraMotion: TableCameraMotion? = null,
     hasActiveSpotlight: Boolean = false,
@@ -140,8 +141,15 @@ internal fun Feed(
     SideEffect { if (allowed != null) pinned = allowed }
     val streaming = resolvedStreamingOverride ?: resolveFeedStreaming(live, allowed, pinned)
     val visibleStreaming = streaming?.takeUnless { hideStreamingBubble }
-    val visibleLines = remember(live.lines, hiddenLineIndex) {
-        if (hiddenLineIndex == null) live.lines else live.lines.filterNot { it.index == hiddenLineIndex }
+    val roundFilteredLines = remember(live.lines, currentRoundOnly, live.day) {
+        if (currentRoundOnly) {
+            live.lines.filter { it.day == live.day }
+        } else {
+            live.lines
+        }
+    }
+    val visibleLines = remember(roundFilteredLines, hiddenLineIndex) {
+        if (hiddenLineIndex == null) roundFilteredLines else roundFilteredLines.filterNot { it.index == hiddenLineIndex }
     }
     val waiting = if (live.running && live.turn == null && streaming == null && !live.speechBusy) {
         live.waiting
