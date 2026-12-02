@@ -224,4 +224,49 @@ class TableCameraTransitionTest {
         assertEquals(Live2DAction.EXPLAINING.jsValue, Live2DSpeechCue.actionCode("先盘一下 3 号金水的逻辑", speaking = true))
         assertEquals(Live2DAction.GREETING.jsValue, Live2DSpeechCue.actionCode("大家好，我前置位过一下麦", speaking = true))
     }
+
+    @Test
+    fun `发言阅读停留时长随字数延伸且不被下一位静默思考立即顶掉`() {
+        val shortMs = computeSpeechHoldDurationMs("过麦", afterTts = false)
+        val longMs = computeSpeechHoldDurationMs("我报一下警徽流，先验五号再验七号，如果昨晚平安夜说明女巫可能开了盲毒或者狼人自刀骗药。", afterTts = false)
+        val ttsMs = computeSpeechHoldDurationMs("我报一下警徽流，先验五号再验七号。", afterTts = true)
+        assertTrue(shortMs >= 6500L)
+        assertTrue(longMs > shortMs && longMs <= 14000L)
+        assertTrue(ttsMs in 3800L..7000L)
+
+        val line = UIWerewolfLine(
+            index = 4,
+            kind = UIWerewolfLineKind.SPEECH,
+            seat = 2,
+            speaker = "2号玩家",
+            text = "我是预言家，昨晚查杀五号。",
+        )
+        val nextThinking = UIWerewolfStreaming(seat = 3, speaker = "3号玩家", text = "")
+        val heldDuringNextThinking = resolveTableSpotlight(
+            live = baseLive(
+                seats = seats(skinnedSeat = 2),
+                lines = listOf(line),
+                waiting = UIWerewolfWaiting(key = "day1-3", seat = 3, actionLabel = "正在组织语言"),
+            ).copy(streaming = nextThinking),
+            streaming = null,
+            holdSeat = 2,
+            holdLineIndex = 4,
+        )
+        assertNotNull(heldDuringNextThinking)
+        assertEquals(2, heldDuringNextThinking!!.seat.seat)
+        assertEquals("我是预言家，昨晚查杀五号。", heldDuringNextThinking.text)
+
+        val heldBeforeHumanTurn = resolveTableSpotlight(
+            live = baseLive(
+                seats = seats(skinnedSeat = 2),
+                lines = listOf(line),
+                turn = UIWerewolfTurn(kind = UIWerewolfTurnKind.SPEECH, seat = 9, title = "该你发言"),
+            ),
+            streaming = null,
+            holdSeat = 2,
+            holdLineIndex = 4,
+        )
+        assertNotNull(heldBeforeHumanTurn)
+        assertEquals("我是预言家，昨晚查杀五号。", heldBeforeHumanTurn!!.text)
+    }
 }

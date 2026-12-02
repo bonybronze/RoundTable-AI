@@ -91,15 +91,17 @@ fun MangaSideBubbles(
     bottomLimitRatio: Float = 0.42f,
     minWidthDp: Dp = 84.dp,
     maxWidthDp: Dp = 118.dp,
+    speechMaxWidthDp: Dp = maxWidthDp,
     nightMode: Boolean = false,
+    onExpandSpeech: (() -> Unit)? = null,
 ) {
     val density = LocalDensity.current
     val sideMarginPx = with(density) { sideMarginDp.roundToPx() }
     val topMarginPx = with(density) { topMarginDp.roundToPx() }
     val defaultThoughtWidthPx = with(density) { (maxWidthDp - 2.dp).roundToPx() }
     val defaultThoughtHeightPx = with(density) { 64.dp.roundToPx() }
-    val defaultSpeechWidthPx = with(density) { (maxWidthDp - 2.dp).roundToPx() }
-    val defaultSpeechHeightPx = with(density) { 88.dp.roundToPx() }
+    val defaultSpeechWidthPx = with(density) { (speechMaxWidthDp - 2.dp).roundToPx() }
+    val defaultSpeechHeightPx = with(density) { 96.dp.roundToPx() }
 
     Box(modifier = Modifier.fillMaxSize()) {
         if (showThoughtItem) {
@@ -132,12 +134,13 @@ fun MangaSideBubbles(
                 topMarginPx = topMarginPx,
                 bottomLimitRatio = bottomLimitRatio,
                 minWidthDp = minWidthDp,
-                maxWidthDp = maxWidthDp,
+                maxWidthDp = speechMaxWidthDp,
                 defaultWidthPx = defaultSpeechWidthPx,
                 defaultHeightPx = defaultSpeechHeightPx,
                 replyContent = replyContent,
                 isStreamingReply = isStreamingReply,
                 nightMode = nightMode,
+                onClick = onExpandSpeech,
             )
         }
     }
@@ -317,6 +320,7 @@ private fun SpeechBalloonOverlay(
     replyContent: String,
     isStreamingReply: Boolean,
     nightMode: Boolean,
+    onClick: (() -> Unit)? = null,
 ) {
     val density = LocalDensity.current
     var size by remember { mutableStateOf(IntSize.Zero) }
@@ -351,9 +355,6 @@ private fun SpeechBalloonOverlay(
     val fill = if (nightMode) Color(0xEB231D1A) else UIGlassSurfaceStrong
     val stroke = if (nightMode) Color(0x6BE5B869) else UIGlassStroke
     val bodyColor = if (nightMode) Color(0xFFF3ECE2) else UIFriendBarTitleColor
-    val availableLines = ((placement.maxHeightPx / density.density - 20f) / 17.5f)
-        .toInt()
-        .coerceIn(3, 7)
 
     Box(
         modifier = Modifier
@@ -378,19 +379,20 @@ private fun SpeechBalloonOverlay(
                     style = Stroke(width = 1.dp.toPx(), join = StrokeJoin.Round),
                 )
             }
-            .padding(horizontal = 11.dp, vertical = 9.dp)
             .then(
-                if (isStreamingReply) Modifier.verticalScroll(scrollState) else Modifier
+                if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier
             )
+            .padding(horizontal = 10.dp, vertical = 8.dp)
+            .verticalScroll(scrollState)
     ) {
         UIMarkdownText(
             text = replyContent,
             color = bodyColor,
-            baseSize = 12.sp,
-            baseLineHeight = 16.5.sp,
+            baseSize = 11.8.sp,
+            baseLineHeight = 16.sp,
             trailing = if (isStreamingReply) "▌" else "",
-            maxLines = if (isStreamingReply) Int.MAX_VALUE else availableLines,
-            overflow = if (isStreamingReply) TextOverflow.Clip else TextOverflow.Ellipsis,
+            maxLines = Int.MAX_VALUE,
+            overflow = TextOverflow.Clip,
         )
     }
 }
