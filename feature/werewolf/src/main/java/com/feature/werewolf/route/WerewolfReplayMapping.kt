@@ -105,6 +105,7 @@ internal fun WerewolfReplay.toLive(
             innerLabel = innerLabelOf(message),
             secret = !message.isPublic,
             sheriffRoster = sheriffRoster,
+            emotion = message.emotion,
         )
     }
 

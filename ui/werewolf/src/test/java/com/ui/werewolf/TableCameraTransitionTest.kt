@@ -218,11 +218,26 @@ class TableCameraTransitionTest {
     }
 
     @Test
-    fun `皮套情绪与动作推断匹配常见狼人杀话术`() {
-        assertEquals("F03", Live2DSpeechCue.expressionCode("他是狼，今天必须出！"))
+    fun `皮套情绪与动作推断匹配常见狼人杀话术与显式标签`() {
+        assertEquals("F03", Live2DSpeechCue.expressionCode("胡说八道，别甩锅给我，真气死人了！"))
+        assertEquals("F01", Live2DSpeechCue.expressionCode("我是好人，认为 5 号像狼。"))
         assertEquals("F06", Live2DSpeechCue.expressionCode("为什么昨天平安夜？"))
+        assertEquals("F09", Live2DSpeechCue.expressionCode("我先冷静分析一下 2 号的逻辑链。"))
+        assertEquals("F12", Live2DSpeechCue.expressionCode("这局稳了，听我的票出 4 号。"))
+        assertEquals("F09", Live2DSpeechCue.expressionCode(explicitKey = "focused", text = "普通的发言"))
+        assertEquals("F12", Live2DSpeechCue.expressionCode(explicitKey = "F12", text = "普通的发言"))
         assertEquals(Live2DAction.EXPLAINING.jsValue, Live2DSpeechCue.actionCode("先盘一下 3 号金水的逻辑", speaking = true))
         assertEquals(Live2DAction.GREETING.jsValue, Live2DSpeechCue.actionCode("大家好，我前置位过一下麦", speaking = true))
+        assertEquals(Live2DAction.WORKING.jsValue, Live2DSpeechCue.actionCode("让我核对一下昨夜票型", speaking = true))
+
+        val taggedStream = UIWerewolfStreaming(
+            seat = 2,
+            speaker = "2号玩家",
+            text = "普通的发言",
+            emotion = "curious",
+        )
+        val spot = resolveTableSpotlight(baseLive(seats = seats(skinnedSeat = 2)), taggedStream, null, null)
+        assertEquals("curious", spot?.emotion)
     }
 
     @Test

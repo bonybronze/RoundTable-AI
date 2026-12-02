@@ -7,6 +7,7 @@ import com.core.ai.model.TokenUsage
 import com.core.ai.structured.StructuredOutcome
 import com.core.ai.structured.StructuredSpec
 import com.core.ai.structured.decide
+import com.core.common.emotion.EmotionTagParser
 import com.feature.werewolf.decision.SeatChoice
 import com.feature.werewolf.decision.DirectionChoice
 import com.feature.werewolf.decision.ExplodeChoice
@@ -744,6 +745,7 @@ class WerewolfDirector(
                     reasoning = text.reasoning,
                     usage = text.usage,
                     audience = audience,
+                    emotion = text.emotion,
                 )
             )
             // 头狼的战术原文单独存一份。白天的上下文只喂公开消息，
@@ -889,6 +891,7 @@ class WerewolfDirector(
                 text.text,
                 reasoning = text.reasoning,
                 usage = text.usage,
+                emotion = text.emotion,
             )
             // 先把刚说完的完整发言立刻推上牌桌，再去做狼队插爆判断：
             // 否则插爆询问期间牌桌还冻在半句话光标「▌」上，体感上像整局卡死。
@@ -1030,6 +1033,7 @@ class WerewolfDirector(
                 text.text,
                 reasoning = text.reasoning,
                 usage = text.usage,
+                emotion = text.emotion,
             )
             onTranscript(current)
             val speechIdx = current.transcript.indexOfLast {
@@ -1267,6 +1271,7 @@ class WerewolfDirector(
                         text = text.text,
                         reasoning = text.reasoning,
                         usage = text.usage,
+                        emotion = text.emotion,
                     )
                 )
             }
@@ -1765,6 +1770,7 @@ class WerewolfDirector(
             // 不给就会把还没开口的人当成已经表过态。
             roundBoard = RoundBoard.of(table.game, seat),
             webSearch = webSearchFor(agent),
+            includeEmotionTag = agent.ai !is HumanSeatAI,
         )
         // 如果所在并发批（如多人投票/上警）已经被玩家「催过」一次，排队候补进来的座位直接跳过慢思考，
         // 避免点完一次催促后，下一批排队座位又各自陷入几十秒慢思考。
@@ -1848,14 +1854,16 @@ class WerewolfDirector(
                     val now = System.currentTimeMillis()
                     if (lastPush == 0L || now - lastPush >= streamIntervalMs) {
                         lastPush = now
+                        val parsedLive = EmotionTagParser.parse(content.toString(), isStreaming = true)
                         onLive(
                             WerewolfLive(
                                 seat = seat,
                                 phase = game.phase,
-                                text = content.toString(),
+                                text = parsedLive.visibleText,
                                 reasoning = reasoning.toString(),
                                 isDecision = false,
                                 usage = currentUsage(),
+                                emotion = parsedLive.emotion?.key,
                             )
                         )
                     }
@@ -2046,12 +2054,14 @@ class WerewolfDirector(
                 else retry()
             }
         }
+        val parsedFinal = EmotionTagParser.parse(raw, isStreaming = false)
         return SpeechResult(
-            text = sanitize(raw, seat, game.playerAt(seat).name),
+            text = sanitize(parsedFinal.visibleText, seat, game.playerAt(seat).name),
             // 思考过程只留给复盘：对局里不显示，但存进 transcript，
             // 局结束后「他当时是怎么想的」是复盘最有意思的部分之一
             reasoning = reasoning.toString().trim(),
             usage = currentUsage(),
+            emotion = parsedFinal.emotion?.key,
         )
     }
 
@@ -2061,6 +2071,8 @@ class WerewolfDirector(
         val reasoning: String,
         /** 这次发言的 token 用量；服务端不回 usage 时是带「约」的估算值。 */
         val usage: TokenUsage,
+        /** 解析出的表情语义键，已从正文剥离。 */
+        val emotion: String? = null,
     )
 
     /**
@@ -2940,6 +2952,7 @@ class WerewolfDirector(
         raw: String,
         reasoning: String = "",
         usage: TokenUsage = TokenUsage.EMPTY,
+        emotion: String? = null,
     ): WerewolfTable {
         val trimmed = raw.trimStart()
         val duelMatch = KNIGHT_DUEL_TAG.find(trimmed)
@@ -2988,6 +3001,7 @@ class WerewolfDirector(
                 text = text,
                 reasoning = reasoning,
                 usage = usage,
+                emotion = emotion,
             )
         )
     }
