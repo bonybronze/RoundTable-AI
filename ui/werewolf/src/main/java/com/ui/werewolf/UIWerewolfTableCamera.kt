@@ -1,11 +1,11 @@
 package com.ui.werewolf
 
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
@@ -18,20 +18,16 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -40,7 +36,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
@@ -74,12 +69,11 @@ import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.hypot
 import kotlin.math.sign
-import kotlin.math.sin
 
 /**
  * 牌桌中区互斥展示模式：
- * - [SKIN_STAGE]：全屏显示 Live2D 围桌镜头舞台（隐藏发言消息列表与两侧栏）；
- * - [MESSAGE_LIST]：显示经典双列座位 + 完整发言消息列表（隐藏 Live2D 皮套舞台）。
+ * - [SKIN_STAGE]：全幅 Live2D 舞台铺在双列座位背后，同时隐藏完整长消息流（可按需呼出「本轮发言」浮层）；
+ * - [MESSAGE_LIST]：隐藏 Live2D 皮套舞台，恢复中间完整历史发言消息列表。
  */
 internal enum class TableCenterMode {
     SKIN_STAGE,
@@ -91,6 +85,10 @@ internal fun resolveEffectiveCenterMode(
     hasAnySkin: Boolean,
     selected: TableCenterMode,
 ): TableCenterMode = if (hasAnySkin) selected else TableCenterMode.MESSAGE_LIST
+
+/** 统计当前天数/本轮记录条数，用于皮套模式下「本轮发言」快捷开关角标。 */
+internal fun countCurrentRoundLines(live: UIWerewolfLive): Int =
+    live.lines.count { it.day == live.day }
 
 /**
  * 12 人围桌镜头空间向量：
@@ -325,7 +323,7 @@ internal fun resolveTableSpotlight(
         }
     }
 
-    // 5. 白天/观战可见的活跃席位（仅在非屏蔽状态下）
+    // 5. 白天/观战可见的活跃席位
     if (live.running && (!live.night || live.spectating)) {
         val activeSeat = live.seats.firstOrNull { it.active && !it.skinModelPath.isNullOrBlank() }
             ?: live.seats.firstOrNull { it.active }
@@ -346,17 +344,22 @@ internal fun resolveTableSpotlight(
 }
 
 /**
- * 牌桌中区顶部的互斥模式切换胶囊：「皮套舞台」与「发言列表」二选一，选谁另一个即完全隐藏。
+ * 牌桌中区顶部的互斥模式控制条：
+ * - 主切换：「皮套舞台 | 发言列表 N」二选一，选谁另一个即隐藏；
+ * - 处于「皮套舞台」时附带「本轮发言」开关，一键在舞台上方浮层浏览本轮完整发言而不退出皮套。
  */
 @Composable
-internal fun CenterModeToggle(
+internal fun TableCenterControls(
     mode: TableCenterMode,
     lineCount: Int,
+    roundLineCount: Int,
+    showRoundSpeeches: Boolean,
     hasActiveSkinSpeaker: Boolean,
     night: Boolean,
     textColor: Color,
     dimColor: Color,
-    onSelect: (TableCenterMode) -> Unit,
+    onSelectMode: (TableCenterMode) -> Unit,
+    onToggleRoundSpeeches: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val pillShape = RoundedCornerShape(50)
@@ -365,11 +368,12 @@ internal fun CenterModeToggle(
     val selectedBg = if (night) Color(0xFFE5B869) else Color(0xFF0EA5E9)
     val selectedTextColor = if (night) Color(0xFF1A140D) else Color.White
 
-    Box(
+    Column(
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = 8.dp, vertical = 4.dp),
-        contentAlignment = Alignment.Center,
+            .padding(horizontal = 4.dp, vertical = 4.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(5.dp),
     ) {
         Row(
             modifier = Modifier
@@ -377,7 +381,7 @@ internal fun CenterModeToggle(
                 .background(trackBg)
                 .border(0.75.dp, trackBorder, pillShape)
                 .padding(3.dp),
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            horizontalArrangement = Arrangement.spacedBy(3.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             ModeTabChip(
@@ -388,7 +392,7 @@ internal fun CenterModeToggle(
                 selectedTextColor = selectedTextColor,
                 idleTextColor = textColor.copy(alpha = 0.82f),
                 dotColor = if (mode == TableCenterMode.SKIN_STAGE) selectedTextColor else selectedBg,
-                onClick = { onSelect(TableCenterMode.SKIN_STAGE) },
+                onClick = { onSelectMode(TableCenterMode.SKIN_STAGE) },
             )
             ModeTabChip(
                 label = if (lineCount > 0) "发言列表 $lineCount" else "发言列表",
@@ -398,7 +402,35 @@ internal fun CenterModeToggle(
                 selectedTextColor = selectedTextColor,
                 idleTextColor = dimColor.coerceVisibleOn(textColor),
                 dotColor = selectedBg,
-                onClick = { onSelect(TableCenterMode.MESSAGE_LIST) },
+                onClick = { onSelectMode(TableCenterMode.MESSAGE_LIST) },
+            )
+        }
+
+        if (mode == TableCenterMode.SKIN_STAGE) {
+            val btnBg = if (showRoundSpeeches) {
+                selectedBg.copy(alpha = if (night) 0.24f else 0.16f)
+            } else {
+                trackBg.copy(alpha = 0.82f)
+            }
+            val btnBorder = if (showRoundSpeeches) selectedBg.copy(alpha = 0.72f) else trackBorder
+            val btnTextColor = if (showRoundSpeeches) selectedBg else textColor.copy(alpha = 0.86f)
+            val label = buildString {
+                append(if (showRoundSpeeches) "收起本轮发言" else "显示本轮发言")
+                if (roundLineCount > 0) append(" ($roundLineCount)")
+            }
+            Text(
+                text = label,
+                fontSize = 10.5.sp,
+                fontWeight = if (showRoundSpeeches) FontWeight.SemiBold else FontWeight.Medium,
+                color = btnTextColor,
+                maxLines = 1,
+                softWrap = false,
+                modifier = Modifier
+                    .clip(pillShape)
+                    .background(btnBg)
+                    .border(0.7.dp, btnBorder, pillShape)
+                    .clickable(onClick = onToggleRoundSpeeches)
+                    .padding(horizontal = 10.dp, vertical = 4.dp),
             )
         }
     }
@@ -424,9 +456,9 @@ private fun ModeTabChip(
             .clip(shape)
             .background(if (selected) selectedBg else Color.Transparent)
             .clickable(onClick = onClick)
-            .padding(horizontal = 12.dp, vertical = 5.dp),
+            .padding(horizontal = 10.dp, vertical = 5.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(5.dp),
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         if (showLiveDot) {
             Box(
@@ -438,7 +470,7 @@ private fun ModeTabChip(
         }
         Text(
             text = label,
-            fontSize = 11.5.sp,
+            fontSize = 11.sp,
             fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
             color = if (selected) selectedTextColor else idleTextColor,
             maxLines = 1,
@@ -448,7 +480,79 @@ private fun ModeTabChip(
 }
 
 /**
- * 12 人共享圆桌与发言切换聚光束（在「发言列表」模式下沿两侧座位列扫描高亮）。
+ * 皮套模式下的「本轮发言」半透明浮层面板，直接复用 `Feed(currentRoundOnly = true)` 渲染本天发言与正在说的话。
+ */
+@Composable
+internal fun RoundSpeechOverlayCard(
+    live: UIWerewolfLive,
+    night: Boolean,
+    textColor: Color,
+    dimColor: Color,
+    surface: Color,
+    resolvedStreamingOverride: UIWerewolfStreaming?,
+    onClose: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val cardShape = RoundedCornerShape(16.dp)
+    val bg = if (night) Color(0xCC14172B) else Color(0xDDFBF7EE)
+    val border = if (night) Color(0x4DE5B869) else Color(0x33364D7C)
+    val accent = if (night) Color(0xFFE5B869) else Color(0xFF0EA5E9)
+
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = 4.dp, vertical = 4.dp)
+            .clip(cardShape)
+            .background(bg)
+            .border(0.8.dp, border, cardShape)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(if (night) Color(0x33E5B869) else Color(0x1A0EA5E9))
+                .padding(horizontal = 11.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = "第 ${live.day} ${if (live.night) "夜" else "天"} · 本轮发言",
+                fontSize = 11.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = textColor,
+                modifier = Modifier.weight(1f),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                text = "收起",
+                fontSize = 10.5.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = accent,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(50))
+                    .clickable(onClick = onClose)
+                    .padding(horizontal = 6.dp, vertical = 2.dp),
+            )
+        }
+        Feed(
+            live = live,
+            night = night,
+            textColor = textColor,
+            dimColor = dimColor,
+            surface = surface,
+            resolvedStreamingOverride = resolvedStreamingOverride,
+            hiddenLineIndex = null,
+            hideStreamingBubble = false,
+            currentRoundOnly = true,
+            hasActiveSpotlight = false,
+            modifier = Modifier
+                .fillMaxWidth()
+                .weight(1f),
+        )
+    }
+}
+
+/**
+ * 12 人共享圆桌与发言切换聚光束（沿着真实左右两列座位之间投出圆桌桌面弧线与慢速扫镜聚光）。
  */
 @Composable
 internal fun TableSpotlightOverlay(
@@ -460,12 +564,13 @@ internal fun TableSpotlightOverlay(
     modifier: Modifier = Modifier,
 ) {
     val beamProgress = remember { Animatable(1f) }
+    val beamEasing = remember { CubicBezierEasing(0.22f, 1f, 0.36f, 1f) }
     LaunchedEffect(focusedSeat) {
         if (focusedSeat != null) {
             beamProgress.snapTo(0f)
             beamProgress.animateTo(
                 targetValue = 1f,
-                animationSpec = tween(durationMillis = 540, easing = FastOutSlowInEasing),
+                animationSpec = tween(durationMillis = 1050, easing = beamEasing),
             )
         }
     }
@@ -475,7 +580,7 @@ internal fun TableSpotlightOverlay(
         initialValue = 0.72f,
         targetValue = 1.0f,
         animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 1500, easing = LinearEasing),
+            animation = tween(durationMillis = 1800, easing = LinearEasing),
             repeatMode = RepeatMode.Reverse,
         ),
         label = "ambient_pulse",
@@ -534,7 +639,7 @@ internal fun TableSpotlightOverlay(
                 )
             } ?: previousSeat?.let(::fallbackPoint)
 
-            val center = Offset(w * 0.5f, h * 0.44f)
+            val center = Offset(w * 0.5f, h * 0.46f)
             val p = beamProgress.value
             val currentFocus = if (fromPt != null && previousSeat != targetSeat) {
                 val u = 1f - p
@@ -556,13 +661,13 @@ internal fun TableSpotlightOverlay(
                     brush = Brush.linearGradient(
                         colors = listOf(
                             Color.Transparent,
-                            beamAccent.copy(alpha = (1f - p) * 0.55f),
-                            beamAccent.copy(alpha = 0.85f),
+                            beamAccent.copy(alpha = (1f - p) * 0.62f),
+                            beamAccent.copy(alpha = 0.90f),
                         ),
                         start = fromPt,
                         end = currentFocus,
                     ),
-                    style = Stroke(width = 2.6.dp.toPx(), cap = StrokeCap.Round),
+                    style = Stroke(width = 2.8.dp.toPx(), cap = StrokeCap.Round),
                 )
             }
 
@@ -593,7 +698,7 @@ internal fun TableSpotlightOverlay(
             drawCircle(
                 brush = Brush.radialGradient(
                     colors = listOf(
-                        beamAccent.copy(alpha = 0.52f * ambientPulse),
+                        beamAccent.copy(alpha = 0.54f * ambientPulse),
                         Color.Transparent,
                     ),
                     center = currentFocus,
@@ -607,28 +712,25 @@ internal fun TableSpotlightOverlay(
 }
 
 /**
- * 全屏 12 人围桌 Live2D 舞台（选择「皮套舞台」时独占整块桌面：隐藏左右双列与发言消息列表）：
- * 1. 画布横跨全屏宽 × 整区高度，给足全身 Live2D 表现空间；
- * 2. 顶部悬浮「模式切换胶囊 + 12 席圆桌机位罗盘」：切人时镜头光束围绕圆桌旋转，并触发 3D 甩镜转场；
- * 3. 思考中不隐藏皮套，切换为 `THINKING` 动作 + `F06` 思考神态；空闲时展示待机呼吸动作。
+ * 全屏 12 人围桌 Live2D 背景舞台（铺满整个 `SeatColumns` 底层，复用真实左右双列头像与思考气泡）：
+ * 1. 画布占满 100% 屏幕宽度与牌桌高度，不受左右侧栏挤压；
+ * 2. 换人时以更舒缓、有分量的 3D 圆桌甩镜推拉镜头切换（约 1.1s~1.25s）；
+ * 3. 思考中不隐藏皮套，切换为 `THINKING` 动作 + `F06` 思考神态；空闲时维持 `IDLE` 待机呼吸。
  */
 @Composable
 internal fun RoundTableStagePane(
     spotlight: TableSpotlight?,
-    previousSeat: Int?,
     motion: TableCameraMotion,
     seats: List<UIWerewolfSeatLive>,
     waiting: UIWerewolfWaiting?,
-    lineCount: Int,
     night: Boolean,
     textColor: Color,
     dimColor: Color,
-    onSelectMode: (TableCenterMode) -> Unit,
-    onSeatClick: ((Int) -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val orderedSeats = remember(seats) { seats.sortedBy { it.seat } }
     val density = LocalDensity.current.density
+    val settleEasing = remember { CubicBezierEasing(0.22f, 1.0f, 0.36f, 1.0f) }
 
     // 记录最近一次登台的皮套作为待机代理，确保思考或等待期间画面不断档
     var lastSkinnedSeat by remember { mutableStateOf<UIWerewolfSeatLive?>(null) }
@@ -644,7 +746,6 @@ internal fun RoundTableStagePane(
             ?: orderedSeats.firstOrNull { !it.skinModelPath.isNullOrBlank() }
     }
 
-    // 把当前应呈现的舞台焦点归并为「真实聚光」或「待机/思考代理」
     val effectiveSpotlight = spotlight ?: standbyProxySeat?.let { proxy ->
         TableSpotlight(
             seat = proxy,
@@ -677,29 +778,31 @@ internal fun RoundTableStagePane(
                 1f
             }
             val panY = motion.panY.coerceIn(-1f, 1f)
-            val pullScale = if (motion.isCrossTable) 0.78f else 0.86f
-            val outMs = if (motion.isCrossTable) 190 else 150
-            val inMs = if (motion.isCrossTable) 380 else 300
+            val pullScale = if (motion.isCrossTable) 0.74f else 0.84f
+            val outMs = if (motion.isCrossTable) 420 else 320
+            val inMs = if (motion.isCrossTable) 820 else 640
 
+            // 第一拍：慢速拉远并沿反方向甩离旧发言人
             coroutineScope {
                 launch { camOffsetX.animateTo(-dir, tween(outMs, easing = FastOutSlowInEasing)) }
-                launch { camOffsetY.animateTo(-panY * 0.45f, tween(outMs, easing = FastOutSlowInEasing)) }
+                launch { camOffsetY.animateTo(-panY * 0.42f, tween(outMs, easing = FastOutSlowInEasing)) }
                 launch { camScale.animateTo(pullScale, tween(outMs, easing = FastOutSlowInEasing)) }
-                launch { camAlpha.animateTo(0f, tween(outMs - 20)) }
+                launch { camAlpha.animateTo(0f, tween(outMs - 40)) }
                 launch { camSweepFlash.animateTo(1f, tween(outMs)) }
             }
 
             renderedSpotlight = effectiveSpotlight
             renderedSeat = targetSeat
 
+            // 第二拍：沿着圆桌切向方位慢镜头推近新发言人
             camOffsetX.snapTo(dir)
-            camOffsetY.snapTo(panY * 0.45f)
+            camOffsetY.snapTo(panY * 0.42f)
             camScale.snapTo(pullScale)
             coroutineScope {
-                launch { camAlpha.animateTo(1f, tween(240)) }
-                launch { camOffsetX.animateTo(0f, tween(inMs, easing = FastOutSlowInEasing)) }
-                launch { camOffsetY.animateTo(0f, tween(inMs, easing = FastOutSlowInEasing)) }
-                launch { camScale.animateTo(1.0f, tween(inMs, easing = FastOutSlowInEasing)) }
+                launch { camAlpha.animateTo(1f, tween(520, easing = settleEasing)) }
+                launch { camOffsetX.animateTo(0f, tween(inMs, easing = settleEasing)) }
+                launch { camOffsetY.animateTo(0f, tween(inMs, easing = settleEasing)) }
+                launch { camScale.animateTo(1.0f, tween(inMs, easing = settleEasing)) }
                 launch { camSweepFlash.animateTo(0f, tween(inMs)) }
             }
         } else {
@@ -709,9 +812,9 @@ internal fun RoundTableStagePane(
 
     val stageBgBrush = Brush.verticalGradient(
         colors = if (night) {
-            listOf(Color(0x5212162E), Color(0x8A0D1022))
+            listOf(Color(0x4212162E), Color(0x780D1022))
         } else {
-            listOf(Color(0x3DF7F2E7), Color(0x70EEE5D4))
+            listOf(Color(0x2EF7F2E7), Color(0x5CEEE5D4))
         }
     )
     val sweepColor = if (night) Color(0xFFE5B869) else Color(0xFF38BDF8)
@@ -756,8 +859,23 @@ internal fun RoundTableStagePane(
             }
         }
 
+        // 左右侧栏柔和渐变暗角保护：不遮挡中央皮套，同时保证侧栏头像与文字始终清晰可读
+        val edgeScrim = if (night) Color(0x4D090C1C) else Color(0x45EFE7D7)
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(
+                    Brush.horizontalGradient(
+                        0.0f to edgeScrim,
+                        0.19f to Color.Transparent,
+                        0.81f to Color.Transparent,
+                        1.0f to edgeScrim,
+                    )
+                )
+        )
+
         // 甩镜瞬间桌面掠光
-        val flashAlpha = camSweepFlash.value * 0.24f
+        val flashAlpha = camSweepFlash.value * 0.22f
         if (flashAlpha > 0.01f) {
             Box(
                 modifier = Modifier
@@ -772,238 +890,6 @@ internal fun RoundTableStagePane(
                         )
                     )
             )
-        }
-
-        // 顶部悬浮 HUD：互斥开关 + 12 席圆桌机位罗盘
-        Column(
-            modifier = Modifier
-                .align(Alignment.TopCenter)
-                .fillMaxWidth()
-                .padding(horizontal = 10.dp, vertical = 4.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp),
-        ) {
-            CenterModeToggle(
-                mode = TableCenterMode.SKIN_STAGE,
-                lineCount = lineCount,
-                hasActiveSkinSpeaker = spotlight?.hasSkin == true,
-                night = night,
-                textColor = textColor,
-                dimColor = dimColor,
-                onSelect = onSelectMode,
-            )
-            RoundTableCameraDial(
-                seats = orderedSeats,
-                focusedSeat = effectiveSpotlight?.seat?.seat,
-                previousSeat = previousSeat,
-                motion = motion,
-                isSpeaking = effectiveSpotlight?.isActivelySpeaking == true,
-                isThinking = effectiveSpotlight?.isThinking == true,
-                night = night,
-                textColor = textColor,
-                dimColor = dimColor,
-                onSeatClick = onSeatClick,
-            )
-        }
-    }
-}
-
-/**
- * 12 席圆桌机位罗盘：实时展示圆桌视角、可点击查看任意座位档案，并在换人时按最短圆弧把相机扇区转到新座位。
- */
-@Composable
-private fun RoundTableCameraDial(
-    seats: List<UIWerewolfSeatLive>,
-    focusedSeat: Int?,
-    previousSeat: Int?,
-    motion: TableCameraMotion,
-    isSpeaking: Boolean,
-    isThinking: Boolean,
-    night: Boolean,
-    textColor: Color,
-    dimColor: Color,
-    onSeatClick: ((Int) -> Unit)? = null,
-) {
-    val total = seats.size.coerceAtLeast(2)
-    val initialAngle = focusedSeat?.let { TableCameraMath.roundTableAngleDeg(it, total) } ?: -90f
-    var continuousTargetAngle by remember { mutableFloatStateOf(initialAngle) }
-    LaunchedEffect(focusedSeat, total) {
-        if (focusedSeat != null) {
-            val targetDeg = TableCameraMath.roundTableAngleDeg(focusedSeat, total)
-            continuousTargetAngle += TableCameraMath.shortestAngleDelta(continuousTargetAngle, targetDeg)
-        }
-    }
-    val animatedAngle by animateFloatAsState(
-        targetValue = continuousTargetAngle,
-        animationSpec = tween(durationMillis = if (motion.isCrossTable) 480 else 340, easing = FastOutSlowInEasing),
-        label = "camera_orbit_angle",
-    )
-
-    val accent = if (night) Color(0xFFE5B869) else Color(0xFF0EA5E9)
-    val cardBg = if (night) Color(0xA815172C) else Color(0xBDFFFBF2)
-    val border = if (night) Color(0x45E5B869) else Color(0x30364D7C)
-    val focusSeatObj = seats.firstOrNull { it.seat == focusedSeat }
-
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(14.dp))
-            .background(cardBg)
-            .border(0.75.dp, border, RoundedCornerShape(14.dp))
-            .padding(horizontal = 10.dp, vertical = 6.dp),
-        verticalArrangement = Arrangement.spacedBy(5.dp),
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            Canvas(modifier = Modifier.size(width = 62.dp, height = 42.dp)) {
-                val cx = size.width * 0.5f
-                val cy = size.height * 0.5f
-                val rx = size.width * 0.40f
-                val ry = size.height * 0.38f
-
-                drawOval(
-                    color = border.copy(alpha = 0.65f),
-                    topLeft = Offset(cx - rx, cy - ry),
-                    size = Size(rx * 2f, ry * 2f),
-                    style = Stroke(width = 1.dp.toPx()),
-                )
-
-                if (focusedSeat != null) {
-                    val arcRadius = rx.coerceAtLeast(ry) * 1.15f
-                    drawArc(
-                        brush = Brush.radialGradient(
-                            colors = listOf(
-                                accent.copy(alpha = if (isSpeaking) 0.50f else 0.28f),
-                                accent.copy(alpha = 0.06f),
-                                Color.Transparent,
-                            ),
-                            center = Offset(cx, cy),
-                            radius = arcRadius,
-                        ),
-                        startAngle = animatedAngle - 22f,
-                        sweepAngle = 44f,
-                        useCenter = true,
-                        topLeft = Offset(cx - arcRadius, cy - arcRadius),
-                        size = Size(arcRadius * 2f, arcRadius * 2f),
-                    )
-                    val rad = animatedAngle * PI.toFloat() / 180f
-                    val aimX = cx + cos(rad) * rx
-                    val aimY = cy + sin(rad) * ry
-                    drawLine(
-                        color = accent.copy(alpha = 0.92f),
-                        start = Offset(cx, cy),
-                        end = Offset(aimX, aimY),
-                        strokeWidth = 1.6.dp.toPx(),
-                        cap = StrokeCap.Round,
-                    )
-                }
-
-                drawCircle(
-                    color = accent.copy(alpha = if (focusedSeat != null) 0.9f else 0.45f),
-                    radius = 2.4.dp.toPx(),
-                    center = Offset(cx, cy),
-                )
-
-                seats.forEach { seat ->
-                    val angleRad = TableCameraMath.roundTableAngleDeg(seat.seat, total) * PI.toFloat() / 180f
-                    val px = cx + cos(angleRad) * rx
-                    val py = cy + sin(angleRad) * ry
-                    val isCurrent = seat.seat == focusedSeat
-                    val hasSkin = !seat.skinModelPath.isNullOrBlank()
-                    val dotColor = when {
-                        isCurrent -> accent
-                        !seat.alive -> dimColor.copy(alpha = 0.22f)
-                        hasSkin -> accent.copy(alpha = 0.65f)
-                        else -> dimColor.copy(alpha = 0.45f)
-                    }
-                    drawCircle(
-                        color = dotColor,
-                        radius = if (isCurrent) 3.5.dp.toPx() else if (hasSkin) 2.2.dp.toPx() else 1.7.dp.toPx(),
-                        center = Offset(px, py),
-                    )
-                }
-            }
-
-            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                val header = when {
-                    focusSeatObj != null && previousSeat != null && previousSeat != focusSeatObj.seat ->
-                        "镜头转向：${previousSeat}号 → ${focusSeatObj.seat}号 ${focusSeatObj.name}"
-                    focusSeatObj != null ->
-                        "镜头聚焦：${focusSeatObj.seat}号 ${focusSeatObj.name}"
-                    else -> "圆桌机位待命"
-                }
-                Text(
-                    text = header,
-                    fontSize = 11.5.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = textColor,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                val sub = when {
-                    focusSeatObj != null && isThinking ->
-                        "思考酝酿中 · 皮套思考态${if (!focusSeatObj.skinModelPath.isNullOrBlank()) "" else "（代理）"}"
-                    focusSeatObj != null && isSpeaking && !focusSeatObj.skinModelPath.isNullOrBlank() ->
-                        "Live2D 发言演出中${if (motion.isCrossTable) " · 跨桌摇镜" else ""}"
-                    focusSeatObj != null && !focusSeatObj.skinModelPath.isNullOrBlank() ->
-                        "待机呼吸中 · 点击下方座位号可看档案"
-                    focusSeatObj != null ->
-                        "该席位未配皮套 · 聚焦发言"
-                    else -> "等待下一位发言"
-                }
-                Text(
-                    text = sub,
-                    fontSize = 10.sp,
-                    color = dimColor,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-        }
-
-        // 12 席微缩号牌条：全屏舞台下依然一目了然谁在场、谁有皮套、谁在发言，点击可看档案
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(3.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            seats.forEach { seat ->
-                val isCurrent = seat.seat == focusedSeat
-                val isSkinned = !seat.skinModelPath.isNullOrBlank()
-                val chipBg = when {
-                    isCurrent -> accent
-                    !seat.alive -> dimColor.copy(alpha = 0.12f)
-                    isSkinned -> accent.copy(alpha = 0.18f)
-                    else -> textColor.copy(alpha = 0.08f)
-                }
-                val chipTextColor = when {
-                    isCurrent -> if (night) Color(0xFF1A140D) else Color.White
-                    !seat.alive -> dimColor.copy(alpha = 0.42f)
-                    isSkinned -> accent
-                    else -> textColor.copy(alpha = 0.78f)
-                }
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .clip(RoundedCornerShape(6.dp))
-                        .background(chipBg)
-                        .then(
-                            if (onSeatClick != null) Modifier.clickable { onSeatClick(seat.seat) } else Modifier
-                        )
-                        .padding(vertical = 2.dp),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text(
-                        text = seat.seat.toString(),
-                        fontSize = 9.5.sp,
-                        fontWeight = if (isCurrent || isSkinned) FontWeight.Bold else FontWeight.Medium,
-                        color = chipTextColor,
-                        maxLines = 1,
-                    )
-                }
-            }
         }
     }
 }
@@ -1037,7 +923,7 @@ private fun SkinnedSpeakerContent(
         UILive2DCanvas(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(top = 64.dp),
+                .padding(top = 34.dp),
             expressionCode = expressionCode,
             speaking = spotlight.isActivelySpeaking,
             actionCode = actionCode,
@@ -1055,7 +941,9 @@ private fun SkinnedSpeakerContent(
             night = night,
             textColor = textColor,
             dimColor = dimColor,
-            modifier = Modifier.align(Alignment.BottomCenter),
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .padding(horizontal = COLUMN_WIDTH + 6.dp, vertical = 8.dp),
         )
     }
 }
@@ -1069,18 +957,25 @@ private fun AvatarSpeakerContent(
     modifier: Modifier = Modifier,
 ) {
     val accent = if (night) Color(0xFFE5B869) else Color(0xFF0EA5E9)
-    Box(modifier = modifier.padding(top = 110.dp, bottom = 12.dp, start = 16.dp, end = 16.dp)) {
+    Box(
+        modifier = modifier.padding(
+            start = COLUMN_WIDTH + 8.dp,
+            end = COLUMN_WIDTH + 8.dp,
+            top = 60.dp,
+            bottom = 8.dp,
+        )
+    ) {
         Column(
             modifier = Modifier
                 .align(Alignment.Center)
                 .fillMaxWidth()
-                .padding(bottom = 64.dp),
+                .padding(bottom = 68.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Box(
                 modifier = Modifier
-                    .size(104.dp)
+                    .size(100.dp)
                     .clip(CircleShape)
                     .background(accent.copy(alpha = 0.14f))
                     .border(
@@ -1094,13 +989,13 @@ private fun AvatarSpeakerContent(
                 UIAvatar(
                     name = spotlight.seat.name,
                     avatarPath = spotlight.seat.avatarPath,
-                    size = 88.dp,
+                    size = 84.dp,
                     shape = CircleShape,
                 )
             }
             Text(
                 text = "${spotlight.seat.seat}号 · ${spotlight.seat.name}",
-                fontSize = 15.5.sp,
+                fontSize = 15.sp,
                 fontWeight = FontWeight.Bold,
                 color = textColor,
             )
@@ -1143,29 +1038,27 @@ private fun SpeakerCaptionBar(
     dimColor: Color,
     modifier: Modifier = Modifier,
 ) {
+    val captionShape = RoundedCornerShape(16.dp)
+    val bg = if (night) Color(0xBA0B0F24) else Color(0xCEF7F2E7)
+    val border = if (night) Color(0x45E5B869) else Color(0x2E364D7C)
+
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .background(
-                Brush.verticalGradient(
-                    colors = listOf(
-                        Color.Transparent,
-                        if (night) Color(0xBA0B0F24) else Color(0xBAF6F1E6),
-                        if (night) Color(0xE80A0D1F) else Color(0xE0EFE7D8),
-                    )
-                )
-            )
-            .padding(horizontal = 16.dp, vertical = 12.dp),
+            .clip(captionShape)
+            .background(bg)
+            .border(0.75.dp, border, captionShape)
+            .padding(horizontal = 12.dp, vertical = 9.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(5.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            horizontalArrangement = Arrangement.spacedBy(5.dp),
         ) {
             Box(
                 modifier = Modifier
-                    .size(7.dp)
+                    .size(6.5.dp)
                     .clip(CircleShape)
                     .background(
                         when {
@@ -1177,7 +1070,7 @@ private fun SpeakerCaptionBar(
             )
             Text(
                 text = "${seat.seat}号 · ${seat.name}",
-                fontSize = 13.sp,
+                fontSize = 12.sp,
                 fontWeight = FontWeight.Bold,
                 color = textColor,
                 maxLines = 1,
@@ -1189,33 +1082,27 @@ private fun SpeakerCaptionBar(
                     isThinking -> statusLabel ?: "思考中"
                     else -> statusLabel ?: "待机"
                 },
-                fontSize = 10.sp,
+                fontSize = 9.5.sp,
                 fontWeight = FontWeight.SemiBold,
                 color = if (isActivelySpeaking || isThinking) accent else dimColor,
                 modifier = Modifier
                     .clip(RoundedCornerShape(50))
                     .background(accent.copy(alpha = if (isActivelySpeaking || isThinking) 0.16f else 0.08f))
-                    .padding(horizontal = 7.dp, vertical = 2.dp),
+                    .padding(horizontal = 6.dp, vertical = 1.5.dp),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
             )
-            seat.roleLabel?.let { role ->
-                Text(
-                    text = role,
-                    fontSize = 10.sp,
-                    fontWeight = FontWeight.Medium,
-                    color = if (night) Color(0xFFE5B869) else Color(0xFFC84B2A),
-                )
-            }
         }
         if (text.isNotBlank()) {
             val tailText = remember(text) {
                 val clean = text.replace('\n', ' ').trim()
-                if (clean.length > 108) "…" + clean.takeLast(106) else clean
+                if (clean.length > 96) "…" + clean.takeLast(94) else clean
             }
             Text(
                 text = tailText,
-                fontSize = 12.5.sp,
-                lineHeight = 18.sp,
-                color = textColor.copy(alpha = 0.94f),
+                fontSize = 11.5.sp,
+                lineHeight = 16.5.sp,
+                color = textColor.copy(alpha = 0.92f),
                 textAlign = TextAlign.Center,
                 maxLines = 3,
                 overflow = TextOverflow.Ellipsis,

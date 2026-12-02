@@ -195,6 +195,17 @@ class TableCameraTransitionTest {
     }
 
     @Test
+    fun `本轮发言数仅统计当前天数的消息条目`() {
+        val lines = listOf(
+            UIWerewolfLine(index = 0, day = 1, kind = UIWerewolfLineKind.SPEECH, seat = 1, speaker = "1号", text = "昨天消息"),
+            UIWerewolfLine(index = 1, day = 2, kind = UIWerewolfLineKind.DIVINE, seat = null, speaker = null, text = "第2天天亮"),
+            UIWerewolfLine(index = 2, day = 2, kind = UIWerewolfLineKind.SPEECH, seat = 2, speaker = "2号", text = "今天第一句"),
+        )
+        val liveDay2 = baseLive(lines = lines).copy(day = 2)
+        assertEquals(2, countCurrentRoundLines(liveDay2))
+    }
+
+    @Test
     fun `皮套情绪与动作推断匹配常见狼人杀话术`() {
         assertEquals("F03", Live2DSpeechCue.expressionCode("他是狼，今天必须出！"))
         assertEquals("F06", Live2DSpeechCue.expressionCode("为什么昨天平安夜？"))
