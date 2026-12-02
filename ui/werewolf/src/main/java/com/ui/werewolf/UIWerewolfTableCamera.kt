@@ -37,6 +37,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -234,6 +235,38 @@ internal object TableCameraMath {
 }
 
 /**
+ * 计算流式结束或语音落定后的对白气泡停留时长，避免下一位刚进入思考就把前一位的发言秒切走。
+ */
+internal fun computeSpeechHoldDurationMs(text: String, afterTts: Boolean = false): Long {
+    val cleanLen = text.replace(Regex("\\s+"), "").length
+    return if (afterTts) {
+        (3600L + cleanLen * 20L).coerceIn(3800L, 7000L)
+    } else {
+        (5500L + cleanLen * 50L).coerceIn(6500L, 14000L)
+    }
+}
+
+private fun resolveHeldSeatSpotlight(
+    live: UIWerewolfLive,
+    holdSeat: Int?,
+    holdLineIndex: Int?,
+): TableSpotlight? {
+    if (holdSeat == null || holdLineIndex == null) return null
+    val seat = live.seats.firstOrNull { it.seat == holdSeat } ?: return null
+    val line = live.lines.firstOrNull { it.index == holdLineIndex } ?: return null
+    if (seat.skinModelPath.isNullOrBlank() || line.seat != holdSeat) return null
+    return TableSpotlight(
+        seat = seat,
+        text = line.text,
+        isActivelySpeaking = false,
+        isStreaming = false,
+        hiddenLineIndex = line.index,
+        hideStreamingBubble = false,
+        isThinking = false,
+    )
+}
+
+/**
  * 解析当前牌桌应聚焦的席位状态（严格遵守夜间防剧透规则；思考期间保留皮套并切换思考状态）。
  */
 internal fun resolveTableSpotlight(
@@ -242,7 +275,8 @@ internal fun resolveTableSpotlight(
     holdSeat: Int?,
     holdLineIndex: Int?,
 ): TableSpotlight? {
-    if (live.turn != null || live.finished || live.waiting?.maskedNight == true) return null
+    if (live.finished || live.waiting?.maskedNight == true) return null
+    if (live.turn != null) return resolveHeldSeatSpotlight(live, holdSeat, holdLineIndex)
 
     // 1. 正在逐字输出的公开发言 / 狼人可见密谈
     if (streaming != null && streaming.text.isNotBlank()) {
@@ -279,22 +313,8 @@ internal fun resolveTableSpotlight(
         )
     }
 
-    // 3. 静音流式刚落定后的短暂停留，让有皮套 AI 收完尾巴动作后再换镜头
-    if (holdSeat != null && holdLineIndex != null) {
-        val seat = live.seats.firstOrNull { it.seat == holdSeat } ?: return null
-        val line = live.lines.firstOrNull { it.index == holdLineIndex } ?: return null
-        if (!seat.skinModelPath.isNullOrBlank() && line.seat == holdSeat) {
-            return TableSpotlight(
-                seat = seat,
-                text = line.text,
-                isActivelySpeaking = false,
-                isStreaming = false,
-                hiddenLineIndex = line.index,
-                hideStreamingBubble = false,
-                isThinking = false,
-            )
-        }
-    }
+    // 3. 发言落定后的阅读停留期：让玩家完整看清气泡内容后再切换到下一位思考
+    resolveHeldSeatSpotlight(live, holdSeat, holdLineIndex)?.let { return it }
 
     // 4. 正在深度思考或准备发言（还没吐正文）：绝不隐藏皮套，转为思考表情与动作
     val thinkingStreaming = live.streaming?.takeIf { live.running && !live.speechBusy && it.text.isBlank() }
@@ -776,9 +796,15 @@ internal fun RoundTableStagePane(
     }
 
     // 只在「切换座位/换皮套」瞬间保留旧角色做抽离甩镜；同一座位内的思考→吐字→朗读实时透传，绝不冻住旧文本
+    var lastStableSpotlight by remember { mutableStateOf(effectiveSpotlight) }
     var displaySeat by remember { mutableStateOf(effectiveSpotlight?.seat?.seat) }
     var displaySkin by remember { mutableStateOf(effectiveSpotlight?.seat?.skinModelPath) }
     var outgoingSpotlight by remember { mutableStateOf<TableSpotlight?>(null) }
+    SideEffect {
+        if (outgoingSpotlight == null && effectiveSpotlight?.seat?.seat == displaySeat) {
+            lastStableSpotlight = effectiveSpotlight
+        }
+    }
     val camOffsetX = remember { Animatable(0f) }
     val camOffsetY = remember { Animatable(0f) }
     val camScale = remember { Animatable(1f) }
@@ -791,18 +817,21 @@ internal fun RoundTableStagePane(
         val changed = displaySeat != targetSeat || displaySkin != targetSkin
         if (changed) {
             val prevSeatNum = displaySeat
-            outgoingSpotlight = prevSeatNum?.let { seatNum ->
-                orderedSeats.firstOrNull { it.seat == seatNum }?.let { seatObj ->
-                    TableSpotlight(
-                        seat = seatObj,
-                        text = "",
-                        isActivelySpeaking = false,
-                        isStreaming = false,
-                        hiddenLineIndex = null,
-                        hideStreamingBubble = false,
-                    )
+            outgoingSpotlight = lastStableSpotlight
+                ?.takeIf { it.seat.seat == prevSeatNum }
+                ?.copy(isActivelySpeaking = false, isStreaming = false, isThinking = false)
+                ?: prevSeatNum?.let { seatNum ->
+                    orderedSeats.firstOrNull { it.seat == seatNum }?.let { seatObj ->
+                        TableSpotlight(
+                            seat = seatObj,
+                            text = "",
+                            isActivelySpeaking = false,
+                            isStreaming = false,
+                            hiddenLineIndex = null,
+                            hideStreamingBubble = false,
+                        )
+                    }
                 }
-            }
             val dir = if (targetSeat != null) {
                 TableCameraMath.whipDirection(motion, targetSeat)
             } else {
@@ -961,6 +990,7 @@ private fun SkinnedSpeakerContent(
     var lastThought by remember(spotlight.seat.seat) { mutableStateOf("") }
     var recallDismissed by remember(spotlight.seat.seat) { mutableStateOf(false) }
     var showThoughtDialog by remember(spotlight.seat.seat) { mutableStateOf(false) }
+    var speechDialogSnapshot by remember { mutableStateOf<Pair<String, String>?>(null) }
     LaunchedEffect(spotlight.seat.seat, streamingReasoning) {
         if (streamingReasoning.isNotBlank()) {
             lastThought = streamingReasoning
@@ -976,6 +1006,11 @@ private fun SkinnedSpeakerContent(
         (streamingReasoning.isNotBlank() || (lastThought.isNotBlank() && !recallDismissed))
     val replyContent = if (!hideBubbles) spotlight.text else ""
     val showBubbles = showThoughtItem || replyContent.isNotBlank()
+    val speechMaxWidthDp = when {
+        showThoughtItem && (spotlight.isThinking || spotlight.text.isBlank()) -> 116.dp
+        showThoughtItem -> 130.dp
+        else -> 142.dp
+    }
 
     Box(modifier = modifier) {
         UILive2DCanvas(
@@ -1014,7 +1049,13 @@ private fun SkinnedSpeakerContent(
                 bottomLimitRatio = 0.54f,
                 minWidthDp = 76.dp,
                 maxWidthDp = 104.dp,
+                speechMaxWidthDp = speechMaxWidthDp,
                 nightMode = night,
+                onExpandSpeech = {
+                    if (replyContent.isNotBlank()) {
+                        speechDialogSnapshot = "${spotlight.seat.seat}号 ${spotlight.seat.name} 的发言" to replyContent
+                    }
+                },
             )
         }
 
@@ -1059,6 +1100,36 @@ private fun SkinnedSpeakerContent(
             },
             confirmButton = {
                 TextButton(onClick = { showThoughtDialog = false }) {
+                    Text("关闭")
+                }
+            },
+        )
+    }
+
+    speechDialogSnapshot?.let { (dialogTitle, dialogBody) ->
+        AlertDialog(
+            onDismissRequest = { speechDialogSnapshot = null },
+            title = {
+                Text(
+                    text = dialogTitle,
+                    fontSize = 15.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = if (night) Color(0xFFF3ECE2) else UIFriendBarTitleColor,
+                )
+            },
+            text = {
+                Text(
+                    text = dialogBody,
+                    modifier = Modifier
+                        .heightIn(max = 360.dp)
+                        .verticalScroll(rememberScrollState()),
+                    fontSize = 13.5.sp,
+                    lineHeight = 20.sp,
+                    color = if (night) Color(0xFFE3D8C8) else UIFriendBarTitleColor,
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = { speechDialogSnapshot = null }) {
                     Text("关闭")
                 }
             },

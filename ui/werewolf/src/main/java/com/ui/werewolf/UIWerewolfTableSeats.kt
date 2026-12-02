@@ -53,6 +53,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.ui.common.UIAvatar
 import com.ui.common.theme.UIFieldFill
+import com.ui.werewolf.data.UIWerewolfLineKind
 import com.ui.werewolf.data.UIWerewolfLive
 import com.ui.werewolf.data.UIWerewolfPlayerMark
 import com.ui.werewolf.data.UIWerewolfSeatLive
@@ -105,45 +106,93 @@ internal fun SeatColumns(
     SideEffect { if (allowed != null) pinned = allowed }
     val resolvedStreaming = resolveFeedStreaming(live, allowed, pinned)
 
-    // 静音模式下流式结束后让有皮套的 AI 在台上短暂停留收尾，直到下一位开口或超时
+    // 发言（流式或语音）结束后在舞台上保持完整阅读窗口，不被下一位刚起步的静默思考打断
+    val activeSpeechStream = resolvedStreaming?.takeIf { it.text.isNotBlank() }
+    val activeSpeechSeat = activeSpeechStream?.seat
     var lastStreamingSeat by remember(live.day, live.phaseLabel) { mutableStateOf<Int?>(null) }
+    var lastSpeakingSeat by remember(live.day, live.phaseLabel) { mutableStateOf<Int?>(null) }
+    var lastObservedLineIndex by remember(live.day, live.phaseLabel) {
+        mutableStateOf(live.lines.lastOrNull()?.index ?: -1)
+    }
     var holdSeat by remember(live.day, live.phaseLabel) { mutableStateOf<Int?>(null) }
     var holdLineIndex by remember(live.day, live.phaseLabel) { mutableStateOf<Int?>(null) }
-    LaunchedEffect(live.streaming?.seat, resolvedStreaming?.seat, live.lines.size, live.speakingSeat, live.turn != null, live.finished) {
-        if (live.turn != null || live.finished) {
+    var holdAfterTts by remember(live.day, live.phaseLabel) { mutableStateOf(false) }
+
+    LaunchedEffect(
+        activeSpeechSeat,
+        live.lines.lastOrNull()?.index,
+        live.speakingSeat,
+        live.finished,
+        live.waiting?.maskedNight,
+    ) {
+        if (live.finished || live.waiting?.maskedNight == true) {
             lastStreamingSeat = null
+            lastSpeakingSeat = null
             holdSeat = null
             holdLineIndex = null
+            holdAfterTts = false
+            lastObservedLineIndex = live.lines.lastOrNull()?.index ?: lastObservedLineIndex
             return@LaunchedEffect
         }
-        val incomingThinkingSeat = live.streaming?.seat
-        if (incomingThinkingSeat != null && holdSeat != null && incomingThinkingSeat != holdSeat) {
-            holdSeat = null
-            holdLineIndex = null
-        }
-        val activeStreamSeat = resolvedStreaming?.seat
-        if (activeStreamSeat != null) {
-            lastStreamingSeat = activeStreamSeat
-            holdSeat = null
-            holdLineIndex = null
-        } else if (live.speakingSeat != null) {
-            lastStreamingSeat = null
-            holdSeat = null
-            holdLineIndex = null
-        } else if (lastStreamingSeat != null) {
-            val landed = live.lines.lastOrNull()
-            if (landed != null && landed.seat == lastStreamingSeat) {
-                holdSeat = lastStreamingSeat
-                holdLineIndex = landed.index
+        val latestIndex = live.lines.lastOrNull()?.index ?: lastObservedLineIndex
+        when {
+            activeSpeechSeat != null -> {
+                lastStreamingSeat = activeSpeechSeat
+                lastSpeakingSeat = null
+                holdSeat = null
+                holdLineIndex = null
+                holdAfterTts = false
+                lastObservedLineIndex = latestIndex
             }
-            lastStreamingSeat = null
+            live.speakingSeat != null -> {
+                lastSpeakingSeat = live.speakingSeat
+                lastStreamingSeat = null
+                holdSeat = null
+                holdLineIndex = null
+                holdAfterTts = false
+                lastObservedLineIndex = latestIndex
+            }
+            else -> {
+                val activePrevSeat = lastStreamingSeat ?: lastSpeakingSeat
+                val landedFromPrev = activePrevSeat?.let { prevSeat ->
+                    live.lines.lastOrNull {
+                        it.seat == prevSeat &&
+                            (it.kind == UIWerewolfLineKind.SPEECH || it.kind == UIWerewolfLineKind.PRIVATE)
+                    }
+                }
+                val newlyAddedSpeech = if (landedFromPrev == null) {
+                    live.lines.lastOrNull {
+                        it.index > lastObservedLineIndex &&
+                            it.seat != null &&
+                            (it.kind == UIWerewolfLineKind.SPEECH || it.kind == UIWerewolfLineKind.PRIVATE)
+                    }
+                } else {
+                    null
+                }
+                val targetLine = landedFromPrev ?: newlyAddedSpeech
+                val targetSeat = targetLine?.seat
+                val hasSkin = targetSeat != null &&
+                    live.seats.any { it.seat == targetSeat && !it.skinModelPath.isNullOrBlank() }
+                if (targetLine != null && hasSkin) {
+                    holdSeat = targetSeat
+                    holdLineIndex = targetLine.index
+                    holdAfterTts = lastStreamingSeat == null && lastSpeakingSeat != null && landedFromPrev != null
+                }
+                lastStreamingSeat = null
+                lastSpeakingSeat = null
+                lastObservedLineIndex = latestIndex
+            }
         }
     }
-    LaunchedEffect(holdSeat, holdLineIndex) {
-        if (holdSeat != null) {
-            delay(2600L)
+    LaunchedEffect(holdSeat, holdLineIndex, holdAfterTts) {
+        val seat = holdSeat ?: return@LaunchedEffect
+        val lineIdx = holdLineIndex ?: return@LaunchedEffect
+        val text = live.lines.firstOrNull { it.index == lineIdx }?.text.orEmpty()
+        delay(computeSpeechHoldDurationMs(text = text, afterTts = holdAfterTts))
+        if (holdSeat == seat && holdLineIndex == lineIdx) {
             holdSeat = null
             holdLineIndex = null
+            holdAfterTts = false
         }
     }
 
