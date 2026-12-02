@@ -262,14 +262,19 @@ class CustomProviderSettings(context: Context) {
         if (persist(configs + config)) config else null
     }
 
-    /** 在指定自定义接口下新增一个空白分组（共享同一 Base URL，使用独立 API Key）。 */
-    suspend fun addGroup(providerId: String, preferredName: String? = null): CustomApiGroup? = mutex.withLock {
+    /** 在指定自定义接口下新增一个分组（共享同一 Base URL，可附带独立 API Key）。 */
+    suspend fun addGroup(
+        providerId: String,
+        preferredName: String? = null,
+        apiKey: String = "",
+    ): CustomApiGroup? = mutex.withLock {
         val current = byId(providerId) ?: return@withLock null
         val existing = current.effectiveGroups()
         val groupName = uniqueGroupName(preferredName, existing)
         val created = CustomApiGroup(
             id = newGroupId(),
             name = groupName,
+            apiKey = apiKey.trim(),
         )
         val updated = normalizeConfig(current.copy(groups = existing + created))
         val next = configs.map { if (it.id == providerId) updated else it }
