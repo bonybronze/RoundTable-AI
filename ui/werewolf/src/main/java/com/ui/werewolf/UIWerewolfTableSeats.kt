@@ -168,68 +168,73 @@ internal fun SeatColumns(
         }
     }
 
-    Box(modifier = modifier.fillMaxWidth()) {
-        TableSpotlightOverlay(
-            focusedSeat = spotlightSeatNum,
-            previousSeat = previousSpeakerSeat,
-            seatCount = ordered.size,
-            anchors = anchors,
-            night = night,
-        )
+    val hasAnySkin = remember(ordered) { ordered.any { !it.skinModelPath.isNullOrBlank() } }
+    var selectedCenterMode by remember(hasAnySkin) {
+        mutableStateOf(if (hasAnySkin) TableCenterMode.SKIN_STAGE else TableCenterMode.MESSAGE_LIST)
+    }
+    val effectiveCenterMode = resolveEffectiveCenterMode(hasAnySkin, selectedCenterMode)
+    SideEffect {
+        if (effectiveCenterMode == TableCenterMode.SKIN_STAGE) {
+            anchors.clear()
+        }
+    }
 
-        Row(modifier = Modifier.fillMaxSize()) {
-            SeatColumn(
-                seats = left,
+    Box(modifier = modifier.fillMaxWidth()) {
+        // 严格互斥：选「皮套舞台」时独占整块桌面（全屏宽且隐藏左右两列和发言列表）
+        if (effectiveCenterMode == TableCenterMode.SKIN_STAGE) {
+            RoundTableStagePane(
+                spotlight = spotlight,
+                previousSeat = previousSpeakerSeat,
+                motion = cameraMotion,
+                seats = ordered,
+                waiting = live.waiting,
+                lineCount = live.lines.size,
                 night = night,
                 textColor = textColor,
                 dimColor = dimColor,
-                anchors = anchors,
-                manualMarks = activeMarks,
-                focusedSeat = spotlightSeatNum,
+                onSelectMode = { selectedCenterMode = it },
                 onSeatClick = onSeatClick,
-                modifier = Modifier.width(COLUMN_WIDTH).fillMaxHeight()
+                modifier = Modifier.fillMaxSize(),
+            )
+        } else {
+            TableSpotlightOverlay(
+                focusedSeat = spotlightSeatNum,
+                previousSeat = previousSpeakerSeat,
+                seatCount = ordered.size,
+                anchors = anchors,
+                night = night,
             )
 
-            val hasAnySkin = remember(ordered) { ordered.any { !it.skinModelPath.isNullOrBlank() } }
-            var selectedCenterMode by remember(hasAnySkin) {
-                mutableStateOf(if (hasAnySkin) TableCenterMode.SKIN_STAGE else TableCenterMode.MESSAGE_LIST)
-            }
-            val effectiveCenterMode = resolveEffectiveCenterMode(hasAnySkin, selectedCenterMode)
+            Row(modifier = Modifier.fillMaxSize()) {
+                SeatColumn(
+                    seats = left,
+                    night = night,
+                    textColor = textColor,
+                    dimColor = dimColor,
+                    anchors = anchors,
+                    manualMarks = activeMarks,
+                    focusedSeat = spotlightSeatNum,
+                    onSeatClick = onSeatClick,
+                    modifier = Modifier.width(COLUMN_WIDTH).fillMaxHeight()
+                )
 
-            Column(
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxHeight()
-            ) {
-                if (hasAnySkin) {
-                    CenterModeToggle(
-                        mode = effectiveCenterMode,
-                        lineCount = live.lines.size,
-                        hasActiveSkinSpeaker = spotlight?.hasSkin == true,
-                        night = night,
-                        textColor = textColor,
-                        dimColor = dimColor,
-                        onSelect = { selectedCenterMode = it },
-                    )
-                }
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight()
+                ) {
+                    if (hasAnySkin) {
+                        CenterModeToggle(
+                            mode = effectiveCenterMode,
+                            lineCount = live.lines.size,
+                            hasActiveSkinSpeaker = spotlight?.hasSkin == true,
+                            night = night,
+                            textColor = textColor,
+                            dimColor = dimColor,
+                            onSelect = { selectedCenterMode = it },
+                        )
+                    }
 
-                // 严格互斥：选「皮套舞台」则隐藏发言消息列表，选「发言列表」则隐藏皮套舞台
-                if (effectiveCenterMode == TableCenterMode.SKIN_STAGE) {
-                    RoundTableStagePane(
-                        spotlight = spotlight,
-                        previousSeat = previousSpeakerSeat,
-                        motion = cameraMotion,
-                        seats = ordered,
-                        waiting = live.waiting,
-                        night = night,
-                        textColor = textColor,
-                        dimColor = dimColor,
-                        onSwitchToFeed = { selectedCenterMode = TableCenterMode.MESSAGE_LIST },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .weight(1f),
-                    )
-                } else {
                     Feed(
                         live = live,
                         night = night,
@@ -247,19 +252,19 @@ internal fun SeatColumns(
                             .weight(1f),
                     )
                 }
-            }
 
-            SeatColumn(
-                seats = right,
-                night = night,
-                textColor = textColor,
-                dimColor = dimColor,
-                anchors = anchors,
-                manualMarks = activeMarks,
-                focusedSeat = spotlightSeatNum,
-                onSeatClick = onSeatClick,
-                modifier = Modifier.width(COLUMN_WIDTH).fillMaxHeight()
-            )
+                SeatColumn(
+                    seats = right,
+                    night = night,
+                    textColor = textColor,
+                    dimColor = dimColor,
+                    anchors = anchors,
+                    manualMarks = activeMarks,
+                    focusedSeat = spotlightSeatNum,
+                    onSeatClick = onSeatClick,
+                    modifier = Modifier.width(COLUMN_WIDTH).fillMaxHeight()
+                )
+            }
         }
     }
 }
