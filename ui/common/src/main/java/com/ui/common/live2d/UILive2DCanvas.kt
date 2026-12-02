@@ -285,21 +285,55 @@ private fun mimeOf(path: String): String = when {
 
 /** 轻量情绪/动作推断，供跨模块演出场景（如狼人杀台面）在无 core:common 依赖时驱动 Live2D 表情。 */
 object Live2DSpeechCue {
+    private val KEY_TO_CODE: Map<String, String> = mapOf(
+        "neutral" to "F01",
+        "surprised" to "F02",
+        "angry" to "F03",
+        "sad" to "F04",
+        "happy" to "F05",
+        "confused" to "F06",
+        "shy" to "F07",
+        "troubled" to "F08",
+        "focused" to "F09",
+        "curious" to "F10",
+        "sleepy" to "F11",
+        "proud" to "F12",
+    )
+
     private val HAPPY = Regex("哈哈|嘿嘿|嘻嘻|开心|高兴|太好了|好耶|棒|喜欢|转个圈|摇呀摇|甩甩|[😄😊🙂😆🥰😍✨🥳💃♪]")
-    private val ANGRY = Regex("生气|愤怒|发怒|炸毛|气死|讨厌|哼|可恶|狼|别甩锅|胡说|[😠😡💢]")
+    private val ANGRY = Regex("生气|愤怒|发怒|炸毛|气死|讨厌|哼|可恶|别甩锅|胡说|乱踩|血口喷人|[😠😡💢]")
     private val SAD = Regex("难过|伤心|委屈|呜呜|抱歉|遗憾|可惜|出局|唉|[😢😭🥺]")
     private val SURPRISED = Regex("天哪|天啊|竟然|居然|没想到|真的假的|卧槽|什么情况|[😮😲😯]|!{2,}|！{2,}")
     private val CONFUSED = Regex("疑惑|不懂|奇怪|什么意思|咦|为什么|怎么会|[🤔?？]")
     private val SHY = Regex("害羞|脸红|不好意思|才不是|[😳🙈]")
+    private val FOCUSED = Regex("专注|冷静分析|认真盘|仔细看|逻辑链|核对一下|我来分析")
+    private val CURIOUS = Regex("好奇|想知道|真有意思|有趣|试探|看看表态")
+    private val SLEEPY = Regex("困了|困倦|打哈欠|睡意|好困|想睡觉")
+    private val PROUD = Regex("自豪|骄傲|做得漂亮|稳了|听我的|交给我|带队")
     private val GREETING = Regex("你好|嗨|早安|晚安|哈喽|早上好|晚上好|大家好|各位好")
     private val CELEBRATING = Regex("恭喜|太棒了|成功|好耶|赢了|太好啦|转个圈|甩甩|💃|🥳")
     private val COMFORTING = Regex("别难过|别担心|放心|信任|站边|抱抱")
     private val EXPLAINING = Regex("首先|具体来说|原因是|逻辑|复盘|盘一下|验出|金水|查杀|银水|站队")
     private val WORKING = Regex("我来查一下|我来分析|我来处理|正在检索|让我核对|我先确认")
 
+    fun expressionCode(explicitKey: String?, text: String?): String {
+        val normalized = explicitKey?.trim()?.lowercase()?.takeIf { it.isNotEmpty() }
+        if (normalized != null) {
+            KEY_TO_CODE[normalized]?.let { return it }
+            if (Regex("^f(0[1-9]|1[0-2])$").matches(normalized)) {
+                return normalized.uppercase()
+            }
+        }
+        return expressionCode(text)
+    }
+
     fun expressionCode(text: String?): String {
         if (text.isNullOrBlank()) return "F01"
         return when {
+            FOCUSED.containsMatchIn(text) -> "F09"
+            PROUD.containsMatchIn(text) -> "F12"
+            CURIOUS.containsMatchIn(text) -> "F10"
+            SLEEPY.containsMatchIn(text) -> "F11"
             ANGRY.containsMatchIn(text) -> "F03"
             SURPRISED.containsMatchIn(text) -> "F02"
             HAPPY.containsMatchIn(text) -> "F05"

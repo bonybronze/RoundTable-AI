@@ -1,5 +1,6 @@
 package com.feature.werewolf.prompt
 
+import com.core.common.emotion.EmotionTagParser
 import com.feature.werewolf.game.DeathCause
 import com.feature.werewolf.game.GameEvent
 import com.feature.werewolf.game.Phase
@@ -43,6 +44,7 @@ object WerewolfPrompt {
         roundBoard: String? = null,
         includeReading: Boolean = true,
         readingScope: ReadingTells.Scope = ReadingTells.Scope.ALL,
+        includeEmotionTag: Boolean = false,
     ): String {
         val player = game.playerAt(seat)
         // 警上竞选流程自动收窄为警上专属准则，不再塞整套白天讨论长文。
@@ -124,6 +126,9 @@ object WerewolfPrompt {
             }
             if (speechLength != null) {
                 append("\n\n").append(speechLengthBrief(speechLength))
+            }
+            if (includeEmotionTag) {
+                append("\n\n").append(EmotionTagParser.WEREWOLF_PROMPT_INSTRUCTION)
             }
             if (!custom.isNullOrBlank()) {
                 append("\n\n")

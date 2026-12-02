@@ -39,4 +39,6 @@ data class WerewolfLive(
      * 思考阶段正文还没有，这里也能给出输入 + 思维链的近似量级。
      */
     val usage: TokenUsage = TokenUsage.EMPTY,
+    /** 解析出的显式表情语义键（已从流式正文剥离，供舞台形象驱动表情）。 */
+    val emotion: String? = null,
 )

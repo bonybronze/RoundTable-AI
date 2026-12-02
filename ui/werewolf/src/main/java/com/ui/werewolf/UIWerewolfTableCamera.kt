@@ -137,6 +137,7 @@ internal data class TableSpotlight(
     val hideStreamingBubble: Boolean,
     val isThinking: Boolean = false,
     val statusLabel: String? = null,
+    val emotion: String? = null,
 ) {
     val hasSkin: Boolean get() = !seat.skinModelPath.isNullOrBlank()
 }
@@ -303,6 +304,7 @@ private fun resolveHeldSeatSpotlight(
         hideStreamingBubble = false,
         isThinking = false,
         statusLabel = "发言阅读",
+        emotion = line.emotion,
     )
 }
 
@@ -330,6 +332,7 @@ internal fun resolveTableSpotlight(
             hiddenLineIndex = null,
             hideStreamingBubble = skinned,
             isThinking = false,
+            emotion = streaming.emotion,
         )
     }
 
@@ -350,6 +353,7 @@ internal fun resolveTableSpotlight(
             hiddenLineIndex = if (skinned) activeLine?.index else null,
             hideStreamingBubble = false,
             isThinking = false,
+            emotion = activeLine?.emotion,
         )
     }
 
@@ -953,10 +957,11 @@ private fun SkinnedSpeakerContent(
     modifier: Modifier = Modifier,
 ) {
     val skinPath = spotlight.seat.skinModelPath ?: return
-    val expressionCode = remember(spotlight.text, spotlight.isThinking, spotlight.isActivelySpeaking) {
+    val expressionCode = remember(spotlight.emotion, spotlight.text, spotlight.isThinking, spotlight.isActivelySpeaking) {
         when {
             spotlight.isThinking -> "F06"
-            spotlight.text.isNotBlank() -> Live2DSpeechCue.expressionCode(spotlight.text)
+            spotlight.text.isNotBlank() || !spotlight.emotion.isNullOrBlank() ->
+                Live2DSpeechCue.expressionCode(explicitKey = spotlight.emotion, text = spotlight.text)
             else -> "F01"
         }
     }

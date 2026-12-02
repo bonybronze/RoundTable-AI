@@ -160,6 +160,8 @@ data class WerewolfMessage(
      * 某位玩家花了多少、裁判花了多少要分得清清楚楚。
      */
     val gmUsage: TokenUsage = TokenUsage.EMPTY,
+    /** 可选：AI 发言自带的解析后情绪语义键（如 "focused"、"happy"），不污染正文文本。 */
+    val emotion: String? = null,
 ) {
     val isPublic: Boolean get() = audience == null
 

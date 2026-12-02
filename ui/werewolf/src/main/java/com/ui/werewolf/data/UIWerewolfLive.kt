@@ -292,6 +292,8 @@ data class UIWerewolfLine(
     val ballot: UIWerewolfBallotCard? = null,
     /** 上警名单气泡卡数据。只有 [UIWerewolfLineKind.SHERIFF_ROSTER] 才非 null。 */
     val sheriffRoster: UIWerewolfSheriffRoster? = null,
+    /** AI 发言附带的情绪语义键（已从正文剥离）。 */
+    val emotion: String? = null,
 )
 
 /**
@@ -328,6 +330,8 @@ data class UIWerewolfStreaming(
     val isDecision: Boolean = false,
     /** 到这一刻为止这次调用消耗的 token（服务端没回时是估算值）。 */
     val usage: UITokenUsage? = null,
+    /** AI 发言附带的情绪语义键（已从流式正文剥离）。 */
+    val emotion: String? = null,
 )
 
 /** 轮到人类时要做的事。UI 按这个决定弹哪种输入面板。 */

@@ -22,6 +22,7 @@ import com.core.ai.model.trimToBudget
 import com.core.common.BaseViewModel
 import com.core.common.GlobalUiEvent
 import com.core.common.GlobalUiEventManager
+import com.core.common.emotion.EmotionTagParser
 import com.core.network.withModelHint
 import com.core.persona.Persona
 import com.core.repository.balance.BalanceQuery
@@ -928,7 +929,16 @@ class AgentViewModel(application: Application) : BaseViewModel(application) {
         val reasoning = StringBuilder()
         var lastPush = 0L
         val requestMessages = history.trimToBudget()
-        val estimatedInput = TokenCounter.estimateInput(requestMessages, friend.systemPrompt)
+        val effectiveSystemPrompt = if (_uiState.value.live2dEnabled) {
+            buildString {
+                append(friend.systemPrompt.trimEnd())
+                append("\n\n")
+                append(EmotionTagParser.PROMPT_INSTRUCTION)
+            }
+        } else {
+            friend.systemPrompt
+        }
+        val estimatedInput = TokenCounter.estimateInput(requestMessages, effectiveSystemPrompt)
         var usage = TokenUsage.EMPTY
         fun currentUsage(): TokenUsage = if (usage.total > 0) usage else TokenUsage(
             input = estimatedInput,
@@ -952,7 +962,7 @@ class AgentViewModel(application: Application) : BaseViewModel(application) {
             ai.chatStream(
                 messages = requestMessages,
                 model = friend.model,
-                systemPrompt = friend.systemPrompt,
+                systemPrompt = effectiveSystemPrompt,
                 enableThinking = friend.thinkingEnabled
             ).collect { delta ->
                 delta.usage?.let { usage = it }
@@ -1009,10 +1019,12 @@ class AgentViewModel(application: Application) : BaseViewModel(application) {
         reasoning: StringBuilder,
         usage: TokenUsage = TokenUsage.EMPTY,
     ) {
+        val parsed = EmotionTagParser.parse(content.toString(), isStreaming = true)
         val snapshot = ChatMessage.assistant(
-            content.toString(),
-            reasoning.ifNotBlank(),
-            usage.takeIf { it.total > 0 },
+            content = parsed.visibleText,
+            reasoning = reasoning.ifNotBlank(),
+            usage = usage.takeIf { it.total > 0 },
+            emotion = parsed.emotion?.key,
         )
         streamingByFriend[friendId] = snapshot
         if (_uiState.value.activeFriendId != friendId) return
@@ -1036,9 +1048,19 @@ class AgentViewModel(application: Application) : BaseViewModel(application) {
         }
         if (content.isBlank()) return
         if (_uiState.value.friends.none { it.id == friendId }) return
+        val parsed = EmotionTagParser.parse(content, isStreaming = false)
+        val visible = parsed.visibleText.ifBlank {
+            if (parsed.emotion == null) content else ""
+        }
+        if (visible.isBlank()) return
         appendMessage(
             friendId,
-            ChatMessage.assistant(content, reasoning.takeIf { it.isNotBlank() }, usage.takeIf { it.total > 0 })
+            ChatMessage.assistant(
+                content = visible,
+                reasoning = reasoning.takeIf { it.isNotBlank() },
+                usage = usage.takeIf { it.total > 0 },
+                emotion = parsed.emotion?.key,
+            )
         )
     }
 

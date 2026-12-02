@@ -259,6 +259,7 @@ internal fun WerewolfUiState.toLive(
                 )
             },
             sheriffRoster = sheriffRoster,
+            emotion = message.emotion,
         )
     }
 
@@ -343,6 +344,7 @@ internal fun WerewolfUiState.toLive(
                     } else {
                         ""
                     },
+                    emotion = item.emotion,
                 )
             }
         }

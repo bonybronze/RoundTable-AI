@@ -91,6 +91,7 @@ import com.core.ai.model.ChatMessage
 import com.core.ai.model.Live2DSkin
 import com.core.ai.model.Live2DSkinCatalog
 import com.core.ai.model.TokenUsage
+import com.core.common.emotion.Emotion
 import com.core.common.emotion.EmotionDetector
 import com.ui.agent.live2d.Live2DActionDetector
 import com.ui.agent.live2d.MangaSideBubbles
@@ -188,11 +189,18 @@ fun UIFriendChatPage(
         messages.lastOrNull { it.role == ChatMessage.ASSISTANT }?.reasoning.orEmpty()
     }
 
-    // 情绪优先从正在流式输出的正文或最近一条 AI 回复推断。
-    val emotion = remember(messages, streamingReply) {
-        val sample = streamingReply.takeIf { it.isNotBlank() }
-            ?: messages.lastOrNull { it.role == ChatMessage.ASSISTANT }?.content
-        EmotionDetector.detect(sample)
+    val latestAssistantMessage = remember(messages) {
+        messages.lastOrNull { it.role == ChatMessage.ASSISTANT }
+    }
+
+    // 情绪优先采用 AI 显式输出的表情标签，缺失时退回本地关键词推断
+    val explicitEmotion = remember(streaming?.emotion, latestAssistantMessage?.emotion, streamingReply) {
+        Emotion.fromKey(streaming?.emotion)
+            ?: Emotion.fromKey(latestAssistantMessage?.emotion).takeIf { streamingReply.isBlank() }
+    }
+    val emotion = remember(explicitEmotion, latestAssistantMessage?.content, streamingReply) {
+        val sample = streamingReply.takeIf { it.isNotBlank() } ?: latestAssistantMessage?.content
+        explicitEmotion ?: EmotionDetector.detect(sample)
     }
 
     // 口型驱动：流式出字时实时张合；非流式返回时在消息落地瞬间补一小段说话动画。
@@ -229,9 +237,6 @@ fun UIFriendChatPage(
     }
 
     val isThinkingPhase = isSending && streamingReply.isEmpty()
-    val latestAssistantMessage = remember(messages) {
-        messages.lastOrNull { it.role == ChatMessage.ASSISTANT }
-    }
     val live2dAction = if (isThinkingPhase) Live2DAction.WORKING else
         Live2DActionDetector.detect(streamingReply.ifBlank { latestAssistantMessage?.content }, speaking)
     val headReplyMessage: ChatMessage? = when {
