@@ -1,5 +1,6 @@
 package com.ui.werewolf
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -9,6 +10,10 @@ import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -20,11 +25,16 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -54,8 +64,12 @@ import androidx.compose.ui.unit.sp
 import com.ui.common.UIAvatar
 import com.ui.common.live2d.Live2DAction
 import com.ui.common.live2d.Live2DFraming
+import com.ui.common.live2d.Live2DHeadAnchor
 import com.ui.common.live2d.Live2DSpeechCue
+import com.ui.common.live2d.MangaSideBubbles
 import com.ui.common.live2d.UILive2DCanvas
+import com.ui.common.live2d.tailThoughtSnippet
+import com.ui.common.theme.UIFriendBarTitleColor
 import com.ui.werewolf.data.UIWerewolfLineKind
 import com.ui.werewolf.data.UIWerewolfLive
 import com.ui.werewolf.data.UIWerewolfSeatLive
@@ -722,7 +736,9 @@ internal fun RoundTableStagePane(
     spotlight: TableSpotlight?,
     motion: TableCameraMotion,
     seats: List<UIWerewolfSeatLive>,
+    streaming: UIWerewolfStreaming?,
     waiting: UIWerewolfWaiting?,
+    hideSkinBubbles: Boolean = false,
     night: Boolean,
     textColor: Color,
     dimColor: Color,
@@ -842,6 +858,10 @@ internal fun RoundTableStagePane(
             active != null && active.hasSkin -> {
                 SkinnedSpeakerContent(
                     spotlight = active,
+                    streamingReasoning = streaming?.takeIf { it.seat == active.seat.seat }?.reasoning.orEmpty(),
+                    hideBubbles = hideSkinBubbles,
+                    stageWidthPx = constraints.maxWidth,
+                    stageHeightPx = constraints.maxHeight,
                     night = night,
                     textColor = textColor,
                     dimColor = dimColor,
@@ -897,6 +917,10 @@ internal fun RoundTableStagePane(
 @Composable
 private fun SkinnedSpeakerContent(
     spotlight: TableSpotlight,
+    streamingReasoning: String,
+    hideBubbles: Boolean,
+    stageWidthPx: Int,
+    stageHeightPx: Int,
     night: Boolean,
     textColor: Color,
     dimColor: Color,
@@ -919,6 +943,26 @@ private fun SkinnedSpeakerContent(
     }
     val accent = if (night) Color(0xFFE5B869) else Color(0xFF0EA5E9)
 
+    var headAnchor by remember { mutableStateOf(Live2DHeadAnchor()) }
+    var lastThought by remember(spotlight.seat.seat) { mutableStateOf("") }
+    var recallDismissed by remember(spotlight.seat.seat) { mutableStateOf(false) }
+    var showThoughtDialog by remember(spotlight.seat.seat) { mutableStateOf(false) }
+    LaunchedEffect(spotlight.seat.seat, streamingReasoning) {
+        if (streamingReasoning.isNotBlank()) {
+            lastThought = streamingReasoning
+            recallDismissed = false
+        }
+    }
+    val fullThought = when {
+        streamingReasoning.isNotBlank() -> streamingReasoning
+        lastThought.isNotBlank() -> lastThought
+        else -> ""
+    }
+    val showThoughtItem = !hideBubbles &&
+        (streamingReasoning.isNotBlank() || (lastThought.isNotBlank() && !recallDismissed))
+    val replyContent = if (!hideBubbles) spotlight.text else ""
+    val showBubbles = showThoughtItem || replyContent.isNotBlank()
+
     Box(modifier = modifier) {
         UILive2DCanvas(
             modifier = Modifier
@@ -929,11 +973,43 @@ private fun SkinnedSpeakerContent(
             actionCode = actionCode,
             framing = Live2DFraming.FULL,
             modelPath = skinPath,
+            onHeadAnchor = { headAnchor = it },
         )
 
+        // 漫画风双气泡：思考云朵贴头左侧、对白气泡贴头右侧，跟随 Live2D 头部锚点且避让左右头像栏
+        AnimatedVisibility(
+            visible = showBubbles,
+            modifier = Modifier.fillMaxSize(),
+            enter = fadeIn(tween(180)) + scaleIn(tween(200), initialScale = 0.88f),
+            exit = fadeOut(tween(150)) + scaleOut(tween(150), targetScale = 0.92f),
+        ) {
+            MangaSideBubbles(
+                stageWidthPx = stageWidthPx,
+                stageHeightPx = stageHeightPx,
+                headAnchor = headAnchor,
+                isActivelyThinking = spotlight.isThinking || spotlight.text.isBlank(),
+                showThoughtItem = showThoughtItem,
+                thoughtSnippet = tailThoughtSnippet(fullThought, maxChars = 44),
+                hasExpandableThought = fullThought.isNotBlank(),
+                replyContent = replyContent,
+                isStreamingReply = spotlight.isStreaming && spotlight.isActivelySpeaking,
+                onExpandThought = {
+                    if (fullThought.isNotBlank()) showThoughtDialog = true
+                },
+                onDismissThoughtRecall = { recallDismissed = true },
+                sideMarginDp = COLUMN_WIDTH + 4.dp,
+                topMarginDp = 64.dp,
+                bottomLimitRatio = 0.56f,
+                minWidthDp = 80.dp,
+                maxWidthDp = 112.dp,
+                nightMode = night,
+            )
+        }
+
+        // 正文与思考已直接以漫画气泡贴在皮套头部，底部只保留极简身份铭牌，不再重复堆文字框
         SpeakerCaptionBar(
             seat = spotlight.seat,
-            text = spotlight.text,
+            text = "",
             isActivelySpeaking = spotlight.isActivelySpeaking,
             isThinking = spotlight.isThinking,
             statusLabel = spotlight.statusLabel,
@@ -944,6 +1020,36 @@ private fun SkinnedSpeakerContent(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .padding(horizontal = COLUMN_WIDTH + 6.dp, vertical = 8.dp),
+        )
+    }
+
+    if (showThoughtDialog && fullThought.isNotBlank()) {
+        AlertDialog(
+            onDismissRequest = { showThoughtDialog = false },
+            title = {
+                Text(
+                    text = "${spotlight.seat.seat}号 ${spotlight.seat.name} 的思考过程",
+                    fontSize = 15.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = if (night) Color(0xFFF3ECE2) else UIFriendBarTitleColor,
+                )
+            },
+            text = {
+                Text(
+                    text = fullThought,
+                    modifier = Modifier
+                        .heightIn(max = 320.dp)
+                        .verticalScroll(rememberScrollState()),
+                    fontSize = 13.sp,
+                    lineHeight = 19.sp,
+                    color = if (night) Color(0xFFE3D8C8) else UIFriendBarTitleColor,
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = { showThoughtDialog = false }) {
+                    Text("关闭")
+                }
+            },
         )
     }
 }
