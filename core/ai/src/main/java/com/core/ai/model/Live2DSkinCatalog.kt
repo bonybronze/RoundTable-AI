@@ -45,6 +45,7 @@ internal data class Live2DSkinManifestEntry(
 object Live2DSkinCatalog {
 
     private const val ASSETS_ROOT = "live2d"
+    private const val CORE_JS_PATH = "$ASSETS_ROOT/core/live2dcubismcore.min.js"
     private const val MANIFEST_PATH = "$ASSETS_ROOT/skins.json"
     private const val FOLDER_META_FILE = "skin.json"
     private val SKIP_DIRS = setOf("core", "lib")
@@ -54,6 +55,13 @@ object Live2DSkinCatalog {
 
     @Volatile
     private var cached: List<Live2DSkin>? = null
+
+    /**
+     * 检查专有运行时 `live2dcubismcore.min.js` 是否已打包进 APK assets。
+     * GitHub 源码仓库默认不包含该文件；缺失时退回纯文本模式而不展示空白 WebView。
+     */
+    fun isCoreAvailable(context: Context): Boolean =
+        assetExists(context.applicationContext.assets, CORE_JS_PATH)
 
     /**
      * 读取应用内置皮套目录（线程安全缓存一次）。
@@ -75,6 +83,7 @@ object Live2DSkinCatalog {
     }
 
     internal fun loadFromAssets(assets: AssetManager): List<Live2DSkin> {
+        if (!assetExists(assets, CORE_JS_PATH)) return emptyList()
         val manifest = runCatching {
             assets.open(MANIFEST_PATH).bufferedReader(Charsets.UTF_8).use { it.readText() }
         }.getOrNull()?.let(::parseCatalogJson).orEmpty()
@@ -154,7 +163,7 @@ object Live2DSkinCatalog {
         }.getOrElse { return emptyList() }
         return entries.mapNotNull { entry ->
             val modelPath = entry.modelPath.trim().trimStart('/')
-            if (modelPath.isEmpty()) return@mapNotNull null
+            if (modelPath.isEmpty() || modelPath.contains("..")) return@mapNotNull null
             val id = entry.id.trim().ifEmpty { deriveId(modelPath.substringBeforeLast('/', ""), modelPath.substringAfterLast('/')) }
             Live2DSkin(
                 id = id,
