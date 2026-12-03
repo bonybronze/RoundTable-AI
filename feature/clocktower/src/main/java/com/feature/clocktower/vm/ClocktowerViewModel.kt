@@ -1,0 +1,372 @@
+package com.feature.clocktower.vm
+
+import android.app.Application
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import com.core.ai.entity.IAI
+import com.core.ai.factory.AIFactory
+import com.core.ai.model.Friend
+import com.core.ai.model.toFriend
+import com.core.ai.probe.ApiCheck
+import com.core.ai.probe.FriendProbeStore
+import com.core.ai.probe.ProbeModelKey
+import com.core.repository.settings.CustomGroupCodec
+import com.core.repository.storage.AIProviderSettings
+import com.core.repository.storage.FriendRepository
+import com.core.repository.storage.TTSProviderSettings
+import com.core.table.RetryDecision
+import com.core.table.RetryableAI
+import com.core.table.TableHumanSeatAI
+import com.core.table.TableRetryPrompt
+import com.core.tts.CloudSpeechEngine
+import com.core.tts.SpeechEngine
+import com.feature.clocktower.engine.ClocktowerController
+import com.feature.clocktower.engine.ClocktowerSeatAgent
+import com.feature.clocktower.engine.ClocktowerTable
+import com.feature.clocktower.engine.ClocktowerUiState
+import com.feature.clocktower.game.ClocktowerPlayer
+import com.feature.clocktower.game.ClocktowerRole
+import com.feature.clocktower.game.ClocktowerSeatProfile
+import com.feature.clocktower.game.ClocktowerSetupRules
+import com.feature.clocktower.game.SELF_PLAYER_ID
+import com.feature.clocktower.store.ClocktowerGameSummary
+import com.feature.clocktower.store.ClocktowerStore
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+
+data class ClocktowerRecordView(
+    val id: String,
+    val table: ClocktowerTable,
+)
+
+class ClocktowerViewModel(application: Application) : AndroidViewModel(application) {
+
+    private val store = ClocktowerStore(application)
+    private val friendRepository = FriendRepository(application)
+    private val providerSettings = AIProviderSettings(application)
+    private val ttsSettings = TTSProviderSettings(application)
+    private val aiFactory = AIFactory()
+
+    private val speechEngine: SpeechEngine = CloudSpeechEngine(application)
+    private val speechPlayer = ClocktowerSpeechPlayer(
+        scope = viewModelScope,
+        engine = speechEngine,
+    )
+
+    val autoSpeak: StateFlow<Boolean> = speechPlayer.autoSpeak
+    val speechReady: StateFlow<Boolean> = speechPlayer.speechReady
+    val speakingSeat: StateFlow<Int?> = speechPlayer.speakingSeat
+
+    private val _showThinking = MutableStateFlow(false)
+    val showThinking: StateFlow<Boolean> = _showThinking.asStateFlow()
+
+    private val _friends = MutableStateFlow<List<Friend>>(emptyList())
+    val friends: StateFlow<List<Friend>> = _friends.asStateFlow()
+
+    private val _summaries = MutableStateFlow<List<ClocktowerGameSummary>>(emptyList())
+    val summaries: StateFlow<List<ClocktowerGameSummary>> = _summaries.asStateFlow()
+
+    private val _apiChecks = MutableStateFlow<Map<String, ApiCheck>>(emptyMap())
+    val apiChecks: StateFlow<Map<String, ApiCheck>> = _apiChecks.asStateFlow()
+
+    private val _probing = MutableStateFlow(false)
+    val probing: StateFlow<Boolean> = _probing.asStateFlow()
+
+    private val _starting = MutableStateFlow(false)
+    val starting: StateFlow<Boolean> = _starting.asStateFlow()
+
+    private val _historyError = MutableStateFlow<String?>(null)
+    val historyError: StateFlow<String?> = _historyError.asStateFlow()
+
+    private val _setupError = MutableStateFlow<String?>(null)
+    val setupError: StateFlow<String?> = _setupError.asStateFlow()
+
+    private val _recordView = MutableStateFlow<ClocktowerRecordView?>(null)
+    val recordView: StateFlow<ClocktowerRecordView?> = _recordView.asStateFlow()
+
+    private val ais = mutableMapOf<String, IAI>()
+    private var friendById: Map<String, Friend> = emptyMap()
+    private var playJob: Job? = null
+    private val humanSeatAi = TableHumanSeatAI()
+
+    private val controller = ClocktowerController(
+        store = store,
+        agentsFor = ::buildSeatAgent,
+        awaitSpeechCatchUp = { t -> speechPlayer.awaitCaughtUp(t.transcript.size) },
+    )
+    val state: StateFlow<ClocktowerUiState> = controller.state
+    val retryPrompt: StateFlow<TableRetryPrompt?> = controller.retryCoordinator.prompt
+
+    init {
+        viewModelScope.launch {
+            runCatching { providerSettings.load() }
+            runCatching { ttsSettings.load() }
+            speechPlayer.refreshAfterCredentialsLoaded()
+        }
+        viewModelScope.launch {
+            friendRepository.observe().collect { list ->
+                val converted = list.map { it.toFriend() }
+                _friends.value = converted
+                friendById = converted.associateBy { it.id }
+                _apiChecks.value = FriendProbeStore.resolveForFriends(converted)
+            }
+        }
+        viewModelScope.launch {
+            FriendProbeStore.checks.collect { _: Map<ProbeModelKey, ApiCheck> ->
+                _apiChecks.value = FriendProbeStore.resolveForFriends(_friends.value)
+            }
+        }
+        viewModelScope.launch {
+            controller.state.collect { ui ->
+                val t = ui.table
+                if (t != null) {
+                    val humanSeat = t.game.players.firstOrNull { it.isHuman }?.seat
+                    speechPlayer.offer(t.transcript, humanSeat)
+                }
+            }
+        }
+        refreshSummaries()
+    }
+
+    fun refresh() = refreshSummaries()
+
+    private fun refreshSummaries() {
+        viewModelScope.launch {
+            _summaries.value = runCatching { store.summaries() }.getOrDefault(emptyList())
+        }
+    }
+
+    fun probeAll(force: Boolean = true) {
+        if (_probing.value || _starting.value) return
+        viewModelScope.launch {
+            _probing.value = true
+            try {
+                FriendProbeStore.probe(
+                    friends = _friends.value,
+                    force = force,
+                    loadCredentials = { runCatching { providerSettings.load() } },
+                    aiFor = ::aiFor,
+                )
+            } finally {
+                _probing.value = false
+            }
+        }
+    }
+
+    fun startNewGame(
+        selectedFriendIds: List<String>,
+        humanPlays: Boolean,
+        turnLimitKey: String,
+        forcedRoleKey: String?,
+        customPrompt: String,
+    ) {
+        if (_starting.value || _probing.value) return
+        _setupError.value = null
+        val pickedFriends = selectedFriendIds.mapNotNull { friendById[it] }
+        val roster = buildList {
+            if (humanPlays) add(ClocktowerSeatProfile(friendId = SELF_PLAYER_ID, name = "我", isHuman = true))
+            pickedFriends.forEach { f -> add(ClocktowerSeatProfile(friendId = f.id, name = f.name, avatarPath = f.avatarPath, isHuman = false)) }
+        }
+        if (roster.size !in ClocktowerSetupRules.MIN_PLAYERS..ClocktowerSetupRules.MAX_PLAYERS) {
+            _setupError.value = "暗流涌动需要 ${ClocktowerSetupRules.MIN_PLAYERS}–${ClocktowerSetupRules.MAX_PLAYERS} 名玩家"
+            return
+        }
+        val forcedRole = forcedRoleKey?.let { key -> ClocktowerRole.entries.firstOrNull { it.name == key } }
+
+        playJob?.cancel()
+        playJob = viewModelScope.launch {
+            _starting.value = true
+            val ready = try {
+                runCatching { providerSettings.load() }
+                FriendProbeStore.probe(
+                    friends = pickedFriends,
+                    force = false,
+                    loadCredentials = { runCatching { providerSettings.load() } },
+                    aiFor = ::aiFor,
+                )
+            } finally {
+                _starting.value = false
+            }
+            if (!ready) {
+                _setupError.value = "部分选中好友的模型未通过连通性检测，请先检查 API Key 或更换成员"
+                return@launch
+            }
+            speechPlayer.stop(clearQueue = true)
+            speechPlayer.reset(0)
+            configureSeatVoices(pickedFriends, humanPlays)
+            try {
+                controller.startNew(
+                    roster = roster,
+                    limitName = turnLimitKey,
+                    customPrompt = customPrompt.trim().takeIf { it.isNotEmpty() },
+                    forcedHumanRole = forcedRole,
+                )
+            } catch (ce: CancellationException) {
+                throw ce
+            } finally {
+                refreshSummaries()
+            }
+        }
+    }
+
+    fun cancelStart() {
+        if (!_starting.value) return
+        playJob?.cancel()
+        playJob = null
+        _starting.value = false
+    }
+
+    fun resumeGame(id: String) {
+        playJob?.cancel()
+        playJob = viewModelScope.launch {
+            _historyError.value = null
+            runCatching { providerSettings.load() }
+            val snap = store.load(id)
+            if (snap == null) {
+                _historyError.value = "该存档无法读取"
+                return@launch
+            }
+            val aiPlayers = snap.table.game.players.mapNotNull { p ->
+                if (p.isHuman) null else friendById[p.friendId]
+            }
+            if (aiPlayers.size < snap.table.game.players.count { !it.isHuman }) {
+                _historyError.value = "部分原局好友已被删除，暂无法继续这一局"
+                return@launch
+            }
+            speechPlayer.stop(clearQueue = true)
+            speechPlayer.reset(snap.table.transcript.size)
+            configureSeatVoices(aiPlayers, snap.table.game.players.any { it.isHuman })
+            try {
+                controller.resume(id)
+            } catch (ce: CancellationException) {
+                throw ce
+            } finally {
+                refreshSummaries()
+            }
+        }
+    }
+
+    fun openRecord(id: String) {
+        viewModelScope.launch {
+            val snap = store.load(id)
+            if (snap == null) {
+                _historyError.value = "该对局记录读取失败"
+                return@launch
+            }
+            _recordView.value = ClocktowerRecordView(id = id, table = snap.table)
+        }
+    }
+
+    fun closeRecord() {
+        _recordView.value = null
+    }
+
+    fun deleteGame(id: String) {
+        viewModelScope.launch {
+            if (state.value.gameId == id) leaveTable()
+            store.delete(id)
+            refreshSummaries()
+        }
+    }
+
+    fun clearFinished() {
+        viewModelScope.launch {
+            store.deleteFinished()
+            refreshSummaries()
+        }
+    }
+
+    fun leaveTable() {
+        playJob?.cancel()
+        playJob = null
+        speechPlayer.stop(clearQueue = true)
+        controller.closeTable()
+        refreshSummaries()
+    }
+
+    fun toggleAutoSpeak() {
+        val size = state.value.table?.transcript?.size ?: 0
+        speechPlayer.setAutoSpeak(!speechPlayer.autoSpeak.value, size)
+    }
+
+    fun toggleShowThinking() {
+        _showThinking.value = !_showThinking.value
+    }
+
+    fun nudgeThinking() = controller.nudgeThinking()
+
+    fun resolveRetry(retry: Boolean) {
+        controller.retryCoordinator.resolve(if (retry) RetryDecision.RETRY else RetryDecision.GIVE_UP)
+    }
+
+    fun submitHumanTarget(target: Int?) {
+        val json = if (target == null) """{"target":null}""" else """{"target":$target}"""
+        humanSeatAi.submit(json)
+    }
+
+    fun submitHumanPair(first: Int, second: Int) {
+        humanSeatAi.submit("""{"first":$first,"second":$second}""")
+    }
+
+    fun submitHumanVote(vote: Boolean) {
+        humanSeatAi.submit("""{"vote":$vote}""")
+    }
+
+    fun submitHumanText(text: String) {
+        humanSeatAi.submit(text)
+    }
+
+    fun clearHistoryError() {
+        _historyError.value = null
+    }
+
+    fun clearSetupError() {
+        _setupError.value = null
+    }
+
+    private fun configureSeatVoices(friends: List<Friend>, humanPlays: Boolean) {
+        val offset = if (humanPlays) 2 else 1
+        val voiceMap = friends.mapIndexed { idx, f -> (idx + offset) to f.voiceId }.toMap()
+        val cfgMap = friends.mapIndexed { idx, f -> (idx + offset) to f.ttsConfigId }.toMap()
+        speechPlayer.configureVoices(voiceMap, cfgMap)
+    }
+
+    private fun buildSeatAgent(player: ClocktowerPlayer): ClocktowerSeatAgent {
+        if (player.isHuman) {
+            return ClocktowerSeatAgent(
+                friendId = SELF_PLAYER_ID,
+                model = "人类",
+                thinkingEnabled = false,
+                ai = humanSeatAi,
+            )
+        }
+        val friend = friendById[player.friendId]
+        val rawAi = friend?.let { aiFor(it.brand) } ?: error("找不到好友模型配置：${player.name}")
+        val wrapped = RetryableAI(
+            delegate = rawAi,
+            seat = player.seat,
+            seatName = player.name,
+            coordinator = controller.retryCoordinator,
+            modelIdFormatter = CustomGroupCodec::rawModelId,
+        )
+        val roleTag = friend.role.takeIf { it.isNotBlank() }?.let { "身份/气质：$it\n" }.orEmpty()
+        return ClocktowerSeatAgent(
+            friendId = friend.id,
+            model = friend.model,
+            thinkingEnabled = friend.thinkingEnabled,
+            ai = wrapped,
+            personaPrompt = (roleTag + friend.prompt.trim()).trim(),
+        )
+    }
+
+    private fun aiFor(brand: String): IAI? = ais[brand] ?: aiFactory.createAI(brand)?.also { ais[brand] = it }
+
+    override fun onCleared() {
+        super.onCleared()
+        speechPlayer.release()
+    }
+}

@@ -1,0 +1,962 @@
+package com.feature.clocktower.engine
+
+import com.core.ai.isTimeoutLike
+import com.core.ai.model.ChatMessage
+import com.core.ai.model.TokenCounter
+import com.core.ai.model.TokenUsage
+import com.core.ai.structured.StructuredOutcome
+import com.core.ai.structured.StructuredSpec
+import com.core.ai.structured.decide
+import com.core.table.NudgeBatchAnchor
+import com.core.table.SpeechDegeneration
+import com.core.table.TablePacing
+import com.core.table.TableTokenUsage
+import com.core.table.TableVisibility
+import com.core.table.ThinkingBubbleCoordinator
+import com.core.table.TurnKind
+import com.core.table.windowedAsync
+import com.feature.clocktower.decision.ClocktowerDecisions
+import com.feature.clocktower.game.ClocktowerGame
+import com.feature.clocktower.game.ClocktowerPhase
+import com.feature.clocktower.game.ClocktowerPlayer
+import com.feature.clocktower.game.ClocktowerRole
+import com.feature.clocktower.prompt.ClocktowerPrompt
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.takeWhile
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
+import kotlin.random.Random
+
+/** 轮到人类操作时附加给 UI 的结构化上下文（经 TableHumanSeatAI 统一挂起提交）。 */
+sealed interface ClocktowerHumanRequest {
+    val seat: Int
+    val day: Int
+    val phase: ClocktowerPhase
+
+    data class NightTarget(
+        override val seat: Int,
+        override val day: Int,
+        override val phase: ClocktowerPhase,
+        val role: ClocktowerRole,
+        val title: String,
+        val validTargets: List<Int>,
+    ) : ClocktowerHumanRequest
+
+    data class NightPair(
+        override val seat: Int,
+        override val day: Int,
+        override val phase: ClocktowerPhase,
+        val role: ClocktowerRole,
+        val validTargets: List<Int>,
+    ) : ClocktowerHumanRequest
+
+    data class WhisperPick(
+        override val seat: Int,
+        override val day: Int,
+        override val phase: ClocktowerPhase,
+        val candidates: List<Int>,
+    ) : ClocktowerHumanRequest
+
+    data class WhisperSay(
+        override val seat: Int,
+        override val day: Int,
+        override val phase: ClocktowerPhase,
+        val partnerSeat: Int,
+        val partnerName: String,
+    ) : ClocktowerHumanRequest
+
+    data class SlayerShot(
+        override val seat: Int,
+        override val day: Int,
+        override val phase: ClocktowerPhase,
+        val candidates: List<Int>,
+    ) : ClocktowerHumanRequest
+
+    data class PublicSpeech(
+        override val seat: Int,
+        override val day: Int,
+        override val phase: ClocktowerPhase,
+    ) : ClocktowerHumanRequest
+
+    data class Nomination(
+        override val seat: Int,
+        override val day: Int,
+        override val phase: ClocktowerPhase,
+        val nominees: List<Int>,
+    ) : ClocktowerHumanRequest
+
+    data class ClockwiseVote(
+        override val seat: Int,
+        override val day: Int,
+        override val phase: ClocktowerPhase,
+        val nominatorSeat: Int,
+        val nomineeSeat: Int,
+        val yesSoFar: Int,
+        val requiredVotes: Int,
+        val isGhostVote: Boolean,
+        val mustAbstainByButler: Boolean,
+    ) : ClocktowerHumanRequest
+}
+
+class ClocktowerDirector(
+    private val agents: Map<Int, ClocktowerSeatAgent>,
+    private val random: Random = Random.Default,
+    private val clock: () -> Long = System::currentTimeMillis,
+    private val pacing: TablePacing = TablePacing(),
+    private val customPrompt: String? = null,
+    private val streamIntervalMs: Long = 80L,
+    private val onProgress: suspend (ClocktowerProgress) -> Unit = {},
+    private val onTranscript: suspend (ClocktowerTable) -> Unit = {},
+    private val onLive: suspend (ClocktowerLive?) -> Unit = {},
+    private val onHumanRequest: suspend (ClocktowerHumanRequest?) -> Unit = {},
+    private val awaitSpeechCatchUp: suspend (ClocktowerTable) -> Unit = {},
+) {
+    private val bubbleCoordinator = ThinkingBubbleCoordinator()
+
+    suspend fun play(
+        initial: ClocktowerTable,
+        onUpdate: suspend (ClocktowerTable) -> Unit = {},
+    ): ClocktowerTable {
+        var current = initial
+        while (!current.game.isFinished) {
+            current = when (current.game.phase) {
+                ClocktowerPhase.FIRST_NIGHT -> runFirstNight(current, onUpdate)
+                ClocktowerPhase.DAWN_REPORT -> current.copy(game = current.game.copy(phase = ClocktowerPhase.DAY_WHISPER))
+                ClocktowerPhase.DAY_WHISPER -> runWhisperPhase(current, onUpdate)
+                ClocktowerPhase.DAY_PUBLIC -> runPublicSpeechPhase(current, onUpdate)
+                ClocktowerPhase.DAY_NOMINATION,
+                ClocktowerPhase.DAY_VOTE -> runNominationAndVotePhase(current, onUpdate)
+                ClocktowerPhase.DUSK_EXECUTION -> runDusk(current, onUpdate)
+                ClocktowerPhase.OTHER_NIGHT -> runOtherNight(current, onUpdate)
+                ClocktowerPhase.FINISHED -> current
+            }
+        }
+        return current
+    }
+
+    private suspend fun runFirstNight(
+        initial: ClocktowerTable,
+        onUpdate: suspend (ClocktowerTable) -> Unit,
+    ): ClocktowerTable {
+        var table = initial
+        onProgress(ClocktowerProgress(day = 1, phase = ClocktowerPhase.FIRST_NIGHT, step = 0, total = 4, note = "首夜降临"))
+
+        // 1. 投毒者先手下毒
+        val poisoner = table.game.alivePlayers.firstOrNull { it.effectiveRole == ClocktowerRole.POISONER }
+        if (poisoner != null) {
+            val targets = table.game.alivePlayers.filter { it.seat != poisoner.seat }.map { it.seat }
+            val chosen = askSeatTarget(
+                table = table,
+                seat = poisoner.seat,
+                targets = targets,
+                allowPass = false,
+                actionDesc = "首夜【投毒者】选择一名玩家下毒，使其能力失效。",
+                humanBuilder = {
+                    ClocktowerHumanRequest.NightTarget(
+                        seat = poisoner.seat, day = 1, phase = ClocktowerPhase.FIRST_NIGHT,
+                        role = ClocktowerRole.POISONER, title = "投毒者：选择今晚下毒目标", validTargets = targets,
+                    )
+                },
+            )
+            table = table.copy(game = table.game.applyPoison(chosen.value ?: targets.random(random)))
+                .appendSecret(poisoner.seat, "【第 1 夜·投毒者】你向 ${chosen.value} 号下毒。", chosen.reasoning, chosen.usage)
+            onTranscript(table)
+        }
+
+        // 2. 给小恶魔发送三个不在场伪装身份
+        table.game.players.firstOrNull { it.isDemon }?.let { demon ->
+            val bluffText = if (table.game.demonBluffs.isNotEmpty()) {
+                "【首夜·小恶魔密信】场外三个不在场的善良伪装角色：${table.game.demonBluffs.joinToString("、") { it.zhName }}。"
+            } else {
+                "【首夜·小恶魔密信】准备迎战善良阵营。"
+            }
+            val g = table.game.appendStoryHint(demon.seat, bluffText)
+            table = table.copy(game = g).appendSecret(demon.seat, bluffText)
+        }
+
+        // 3. 按首夜唤醒顺序分发信息 & 占卜师/管家选择目标
+        val firstNightRoles = listOf(
+            ClocktowerRole.WASHERWOMAN,
+            ClocktowerRole.LIBRARIAN,
+            ClocktowerRole.INVESTIGATOR,
+            ClocktowerRole.CHEF,
+            ClocktowerRole.EMPATH,
+            ClocktowerRole.FORTUNE_TELLER,
+            ClocktowerRole.BUTLER,
+            ClocktowerRole.SPY,
+        )
+        for ((idx, role) in firstNightRoles.withIndex()) {
+            val actor = table.game.alivePlayers.firstOrNull { it.apparentRole == role } ?: continue
+            onProgress(ClocktowerProgress(1, ClocktowerPhase.FIRST_NIGHT, idx + 1, firstNightRoles.size, seat = actor.seat))
+            table = executeInfoOrChoiceRole(table, actor, role)
+            onTranscript(table)
+        }
+
+        val dawnGame = table.game.enterDawn(nightDeathSeat = null)
+        table = table.copy(game = dawnGame).appendStoryteller(dawnGame.publicHistory.last())
+        onTranscript(table)
+        onUpdate(table)
+        return table
+    }
+
+    private suspend fun runOtherNight(
+        initial: ClocktowerTable,
+        onUpdate: suspend (ClocktowerTable) -> Unit,
+    ): ClocktowerTable {
+        var table = initial
+        val day = table.game.day
+        onProgress(ClocktowerProgress(day, ClocktowerPhase.OTHER_NIGHT, 0, 5, note = "第 $day 夜降临"))
+
+        // 1. 投毒者
+        table.game.alivePlayers.firstOrNull { it.effectiveRole == ClocktowerRole.POISONER }?.let { poisoner ->
+            val targets = table.game.alivePlayers.filter { it.seat != poisoner.seat }.map { it.seat }
+            if (targets.isNotEmpty()) {
+                val chosen = askSeatTarget(
+                    table, poisoner.seat, targets, false,
+                    "第 $day 夜【投毒者】选择今晚下毒目标。",
+                ) {
+                    ClocktowerHumanRequest.NightTarget(poisoner.seat, day, ClocktowerPhase.OTHER_NIGHT, ClocktowerRole.POISONER, "投毒者：选择今晚下毒目标", targets)
+                }
+                val target = chosen.value ?: targets.random(random)
+                table = table.copy(game = table.game.applyPoison(target))
+                    .appendSecret(poisoner.seat, "【第 $day 夜·投毒者】你向 $target 号下毒。", chosen.reasoning, chosen.usage)
+                onTranscript(table)
+            }
+        }
+
+        // 2. 僧侣保护
+        table.game.alivePlayers.firstOrNull { it.apparentRole == ClocktowerRole.MONK }?.let { monk ->
+            val targets = table.game.alivePlayers.filter { it.seat != monk.seat }.map { it.seat }
+            if (targets.isNotEmpty()) {
+                val chosen = askSeatTarget(
+                    table, monk.seat, targets, false,
+                    "第 $day 夜【僧侣】选择今晚保护的目标（不能选自己）。",
+                ) {
+                    ClocktowerHumanRequest.NightTarget(monk.seat, day, ClocktowerPhase.OTHER_NIGHT, ClocktowerRole.MONK, "僧侣：选择今晚保护目标", targets)
+                }
+                val target = chosen.value ?: targets.random(random)
+                table = table.copy(game = table.game.applyMonkProtect(monk.seat, target))
+                    .appendSecret(monk.seat, "【第 $day 夜·僧侣】你今晚守护了 $target 号。", chosen.reasoning, chosen.usage)
+                onTranscript(table)
+            }
+        }
+
+        // 3. 小恶魔下刀
+        var nightDeath: Int? = null
+        table.game.alivePlayers.firstOrNull { it.isDemon }?.let { imp ->
+            val targets = table.game.alivePlayers.map { it.seat }
+            val chosen = askSeatTarget(
+                table, imp.seat, targets, false,
+                "第 $day 夜【小恶魔】选择今晚要杀害的玩家（若选择自己自杀，将传位给存活爪牙）。",
+            ) {
+                ClocktowerHumanRequest.NightTarget(imp.seat, day, ClocktowerPhase.OTHER_NIGHT, ClocktowerRole.IMP, "小恶魔：选择今晚击杀目标", targets)
+            }
+            val target = chosen.value ?: targets.firstOrNull { it != imp.seat } ?: imp.seat
+            val outcome = table.game.resolveImpKill(target, random)
+            nightDeath = outcome.diedSeat
+            table = table.copy(game = outcome.game)
+                .appendSecret(imp.seat, "【第 $day 夜·小恶魔】你今晚选择了对 $target 号下手。", chosen.reasoning, chosen.usage)
+            if (outcome.impPassSeat != null) {
+                table = table.appendSecret(outcome.impPassSeat, "【紧急密信】原小恶魔夜间自杀，你已继承成为新的【小恶魔】！")
+            }
+            onTranscript(table)
+
+            // 守鸦人夜间死亡触发遗讯
+            outcome.ravenkeeperTriggerSeat?.let { rkSeat ->
+                val inspectTargets = table.game.players.filter { it.seat != rkSeat }.map { it.seat }
+                val rkChoice = askSeatTarget(
+                    table, rkSeat, inspectTargets, false,
+                    "你在夜间倒下！发动【守鸦人】遗讯选择一名玩家查看其真实角色。",
+                ) {
+                    ClocktowerHumanRequest.NightTarget(rkSeat, day, ClocktowerPhase.OTHER_NIGHT, ClocktowerRole.RAVENKEEPER, "守鸦人：选择要查验的玩家", inspectTargets)
+                }
+                val inspected = rkChoice.value ?: inspectTargets.random(random)
+                val info = table.game.computeNightInfo(rkSeat, targetA = inspected, random = random)
+                table = table.copy(game = table.game.appendStoryHint(rkSeat, info))
+                    .appendSecret(rkSeat, info, rkChoice.reasoning, rkChoice.usage)
+                onTranscript(table)
+            }
+        }
+
+        if (table.game.isFinished) {
+            table = table.appendStoryteller(table.game.winReason ?: table.game.winner!!.label)
+            onTranscript(table)
+            onUpdate(table)
+            return table
+        }
+
+        // 4. 其余每夜信息角色（共情者 / 占卜师 / 管家 / 送葬者 / 间谍）
+        val otherNightRoles = listOf(
+            ClocktowerRole.EMPATH,
+            ClocktowerRole.FORTUNE_TELLER,
+            ClocktowerRole.BUTLER,
+            ClocktowerRole.UNDERTAKER,
+            ClocktowerRole.SPY,
+        )
+        for ((idx, role) in otherNightRoles.withIndex()) {
+            val actor = table.game.alivePlayers.firstOrNull { it.apparentRole == role } ?: continue
+            onProgress(ClocktowerProgress(day, ClocktowerPhase.OTHER_NIGHT, idx + 1, otherNightRoles.size, seat = actor.seat))
+            table = executeInfoOrChoiceRole(table, actor, role)
+            onTranscript(table)
+        }
+
+        val dawnGame = table.game.enterDawn(nightDeathSeat = nightDeath)
+        table = table.copy(game = dawnGame).appendStoryteller(dawnGame.publicHistory.last())
+        if (dawnGame.isFinished && dawnGame.winReason != null) {
+            table = table.appendStoryteller(dawnGame.winReason)
+        }
+        onTranscript(table)
+        onUpdate(table)
+        return table
+    }
+
+    private suspend fun executeInfoOrChoiceRole(
+        initial: ClocktowerTable,
+        actor: ClocktowerPlayer,
+        role: ClocktowerRole,
+    ): ClocktowerTable {
+        var table = initial
+        val day = table.game.day
+        val seat = actor.seat
+        val others = table.game.players.filter { it.seat != seat }.map { it.seat }
+        val aliveOthers = table.game.alivePlayers.filter { it.seat != seat }.map { it.seat }
+
+        return when (role) {
+            ClocktowerRole.FORTUNE_TELLER -> {
+                val valid = table.game.players.map { it.seat }
+                val pair = askPairTarget(table, seat, valid)
+                val info = table.game.computeNightInfo(seat, pair.first, pair.second, random)
+                table.copy(game = table.game.appendStoryHint(seat, info))
+                    .appendSecret(seat, info, pair.reasoning, pair.usage)
+            }
+
+            ClocktowerRole.BUTLER -> {
+                if (aliveOthers.isEmpty()) return table
+                val chosen = askSeatTarget(
+                    table, seat, aliveOthers, false,
+                    "第 $day 夜【管家】选择明天白天你的主人（只有在主人投赞成票时你才能投票）。",
+                ) {
+                    ClocktowerHumanRequest.NightTarget(seat, day, table.game.phase, ClocktowerRole.BUTLER, "管家：选择明日主人", aliveOthers)
+                }
+                val master = chosen.value ?: aliveOthers.random(random)
+                table.copy(game = table.game.applyButlerMaster(seat, master))
+                    .appendSecret(seat, "【第 $day 夜·管家】你选定 $master 号为明日主人。", chosen.reasoning, chosen.usage)
+            }
+
+            ClocktowerRole.UNDERTAKER -> {
+                if (table.game.lastExecutedSeat == null) return table
+                val info = table.game.computeNightInfo(seat, random = random)
+                if (info.isBlank()) return table
+                table.copy(game = table.game.appendStoryHint(seat, info)).appendSecret(seat, info)
+            }
+
+            else -> {
+                val info = table.game.computeNightInfo(seat, random = random)
+                if (info.isBlank()) return table
+                table.copy(game = table.game.appendStoryHint(seat, info)).appendSecret(seat, info)
+            }
+        }
+    }
+
+    private suspend fun runWhisperPhase(
+        initial: ClocktowerTable,
+        onUpdate: suspend (ClocktowerTable) -> Unit,
+    ): ClocktowerTable {
+        var table = initial
+        val day = table.game.day
+        val alive = table.game.alivePlayers.map { it.seat }
+        onProgress(ClocktowerProgress(day, ClocktowerPhase.DAY_WHISPER, 0, alive.size, seats = alive, note = "选择私聊对象"))
+
+        // 并发决定每名存活玩家想找谁私聊（允许 pass）
+        val invites = windowedAsync(
+            items = alive,
+            window = 3,
+            nudgeEpoch = pacing.nudgeEpoch.value,
+        ) { seat ->
+            val candidates = alive.filter { it != seat }
+            val chosen = askSeatTarget(
+                table, seat, candidates, allowPass = true,
+                actionDesc = "第 $day 天进入自由私聊阶段。你希望和哪位玩家单独私聊一句？（可填 null 跳过）",
+            ) {
+                ClocktowerHumanRequest.WhisperPick(seat, day, ClocktowerPhase.DAY_WHISPER, candidates)
+            }
+            seat to chosen.value
+        }
+
+        // 配对去重，最多进行 4 组双人短私聊，控制耗时与 token
+        val pairs = mutableListOf<Pair<Int, Int>>()
+        val busy = mutableSetOf<Int>()
+        for ((from, to) in invites) {
+            if (to != null && from !in busy && to !in busy && from != to) {
+                busy += from
+                busy += to
+                pairs += (from to to)
+                if (pairs.size >= 4) break
+            }
+        }
+
+        for ((idx, pair) in pairs.withIndex()) {
+            val (a, b) = pair
+            val visibility = TableVisibility.Participants(setOf(a, b))
+            val bName = table.game.player(b).name
+            val aName = table.game.player(a).name
+
+            onProgress(ClocktowerProgress(day, ClocktowerPhase.DAY_WHISPER, idx + 1, pairs.size, seat = a, note = "私聊 $a↔$b"))
+            val msgA = askFreeText(
+                table, a, isWhisper = true,
+                prompt = "你正在和 $b 号「$bName」进行私密悄悄话（旁人听不到，但对方可能转述）。请说一句试探或交换信息的话（35–80字）。",
+                humanRequest = ClocktowerHumanRequest.WhisperSay(a, day, ClocktowerPhase.DAY_WHISPER, b, bName),
+            )
+            table = table.append(
+                ClocktowerMessage(
+                    day = day, phase = ClocktowerPhase.DAY_WHISPER, seat = a,
+                    kind = ClocktowerMsgKind.WHISPER, visibility = visibility,
+                    text = msgA.text, reasoning = msgA.reasoning, usage = msgA.usage, createdAt = clock(),
+                ),
+            )
+            onTranscript(table)
+
+            onProgress(ClocktowerProgress(day, ClocktowerPhase.DAY_WHISPER, idx + 1, pairs.size, seat = b, note = "私聊 $b↔$a"))
+            val msgB = askFreeText(
+                table, b, isWhisper = true,
+                prompt = "$a 号「$aName」刚在私聊中对你说了上述内容（旁人听不到）。请简洁回应一句（35–80字）。",
+                humanRequest = ClocktowerHumanRequest.WhisperSay(b, day, ClocktowerPhase.DAY_WHISPER, a, aName),
+            )
+            table = table.append(
+                ClocktowerMessage(
+                    day = day, phase = ClocktowerPhase.DAY_WHISPER, seat = b,
+                    kind = ClocktowerMsgKind.WHISPER, visibility = visibility,
+                    text = msgB.text, reasoning = msgB.reasoning, usage = msgB.usage, createdAt = clock(),
+                ),
+            )
+            onTranscript(table)
+        }
+
+        table = table.copy(
+            game = table.game.copy(
+                phase = ClocktowerPhase.DAY_PUBLIC,
+                whisperPairsToday = pairs,
+            ),
+        )
+        onUpdate(table)
+        return table
+    }
+
+    private suspend fun runPublicSpeechPhase(
+        initial: ClocktowerTable,
+        onUpdate: suspend (ClocktowerTable) -> Unit,
+    ): ClocktowerTable {
+        var table = initial
+        val day = table.game.day
+
+        // 1. 猎手白天开枪时机
+        val slayer = table.game.alivePlayers.firstOrNull { it.apparentRole == ClocktowerRole.SLAYER && !it.slayerUsed }
+        if (slayer != null) {
+            val targets = table.game.alivePlayers.filter { it.seat != slayer.seat }.map { it.seat }
+            val shot = askSeatTarget(
+                table, slayer.seat, targets, allowPass = true,
+                actionDesc = "你是【猎手】（全局限一次）。是否现在公开指定一名玩家开枪？若不确定可填 null 保留。",
+            ) {
+                ClocktowerHumanRequest.SlayerShot(slayer.seat, day, ClocktowerPhase.DAY_PUBLIC, targets)
+            }
+            val chosenTarget = shot.value
+            if (chosenTarget != null) {
+                val res = table.game.applySlayerShot(slayer.seat, chosenTarget, random)
+                table = table.copy(game = res.game)
+                    .appendStoryteller(res.game.publicHistory.last())
+                if (res.scarletSuccessionSeat != null) {
+                    table = table.appendSecret(res.scarletSuccessionSeat, "【紧急密信】小恶魔白天被猎手射杀，你已继承成为新的【小恶魔】！")
+                }
+                onTranscript(table)
+                if (table.game.isFinished) {
+                    table = table.appendStoryteller(table.game.winReason ?: table.game.winner!!.label)
+                    onTranscript(table)
+                    onUpdate(table)
+                    return table
+                }
+            }
+        }
+
+        // 2. 广场顺时针轮流公聊
+        val ordered = table.game.clockwiseSeatsStartingAfter((day - 1) % table.game.players.size + 1)
+        for ((idx, seat) in ordered.withIndex()) {
+            onProgress(ClocktowerProgress(day, ClocktowerPhase.DAY_PUBLIC, idx + 1, ordered.size, seat = seat))
+            val reply = askFreeText(
+                table, seat, isWhisper = false,
+                prompt = "第 $day 天广场公开发言轮到你了！结合你收到的信息或刚刚私聊内容（邪恶方请打好伪装），发表 50–120 字广场发言，指出可疑对象或报出身份。",
+                humanRequest = ClocktowerHumanRequest.PublicSpeech(seat, day, ClocktowerPhase.DAY_PUBLIC),
+            )
+            table = table.append(
+                ClocktowerMessage(
+                    day = day, phase = ClocktowerPhase.DAY_PUBLIC, seat = seat,
+                    kind = ClocktowerMsgKind.SPEECH, visibility = TableVisibility.Public,
+                    text = reply.text, reasoning = reply.reasoning, usage = reply.usage, createdAt = clock(),
+                ),
+            )
+            onTranscript(table)
+        }
+
+        awaitSpeechCatchUp(table)
+        table = table.copy(game = table.game.copy(phase = ClocktowerPhase.DAY_NOMINATION))
+        onUpdate(table)
+        return table
+    }
+
+    private suspend fun runNominationAndVotePhase(
+        initial: ClocktowerTable,
+        onUpdate: suspend (ClocktowerTable) -> Unit,
+    ): ClocktowerTable {
+        var table = initial
+        val day = table.game.day
+        val aliveSeats = table.game.alivePlayers.map { it.seat }
+        var voteRounds = 0
+
+        for ((idx, nominator) in aliveSeats.withIndex()) {
+            if (table.game.isFinished || table.game.executedToday || voteRounds >= 3) break
+            val availableNominees = table.game.players
+                .filter { it.seat !in table.game.nomineesToday }
+                .map { it.seat }
+            if (availableNominees.isEmpty()) break
+
+            onProgress(ClocktowerProgress(day, ClocktowerPhase.DAY_NOMINATION, idx + 1, aliveSeats.size, seat = nominator))
+            val nomChoice = askSeatTarget(
+                table, nominator, availableNominees, allowPass = true,
+                actionDesc = "第 $day 天提名阶段，是否提名一名玩家上处决台？（每人每天最多提名一次；填 null 跳过）",
+            ) {
+                ClocktowerHumanRequest.Nomination(nominator, day, ClocktowerPhase.DAY_NOMINATION, availableNominees)
+            }
+            val nominee = nomChoice.value ?: continue
+
+            val nomOutcome = table.game.beginNomination(nominator, nominee, random)
+            table = table.copy(game = nomOutcome.game)
+            if (nomOutcome.virginExecutedNominator != null) {
+                table = table.appendStoryteller(nomOutcome.game.publicHistory.last())
+                if (table.game.isFinished && table.game.winReason != null) {
+                    table = table.appendStoryteller(table.game.winReason)
+                }
+                onTranscript(table)
+                onUpdate(table)
+                return if (table.game.isFinished) {
+                    table
+                } else {
+                    table.copy(game = table.game.copy(phase = ClocktowerPhase.DUSK_EXECUTION))
+                }
+            }
+
+            // 宣布提名并开始顺时针公开投票
+            val reqVotes = table.game.requiredVotesToExecute
+            table = table.append(
+                ClocktowerMessage(
+                    day = day, phase = ClocktowerPhase.DAY_VOTE, seat = null,
+                    kind = ClocktowerMsgKind.NOMINATION, visibility = TableVisibility.Public,
+                    text = "$nominator 号提名了 $nominee 号上处决台（至少需要 $reqVotes 票才能暂列处决席）。",
+                    createdAt = clock(),
+                ),
+            )
+            onTranscript(table)
+
+            val clockOrder = table.game.clockwiseSeatsStartingAfter(nominee)
+            val eligibleVoters = clockOrder.filter { table.game.player(it).canVote }
+            val yesVoters = mutableListOf<Int>()
+            val votesSoFar = mutableMapOf<Int, Boolean>()
+
+            for ((vIdx, voter) in eligibleVoters.withIndex()) {
+                val voterPlayer = table.game.player(voter)
+                val mustAbstain = voterPlayer.trueRole == ClocktowerRole.BUTLER &&
+                    table.game.isSoberAndHealthy(voter) &&
+                    voterPlayer.butlerMasterSeat?.let { master -> votesSoFar[master] != true } == true
+
+                onProgress(
+                    ClocktowerProgress(
+                        day, ClocktowerPhase.DAY_VOTE, vIdx + 1, eligibleVoters.size,
+                        seat = voter, note = "目前 ${yesVoters.size}/$reqVotes 票",
+                    ),
+                )
+                val vote = askVote(
+                    table = table,
+                    seat = voter,
+                    nominator = nominator,
+                    nominee = nominee,
+                    yesSoFar = yesVoters.size,
+                    requiredVotes = reqVotes,
+                    isGhost = !voterPlayer.alive,
+                    mustAbstain = mustAbstain,
+                )
+                votesSoFar[voter] = vote.yes
+                if (vote.yes) yesVoters += voter
+                val label = if (vote.yes) {
+                    if (!voterPlayer.alive) "投出唯一幽灵赞成票" else "投赞成票"
+                } else {
+                    "弃权"
+                }
+                table = table.append(
+                    ClocktowerMessage(
+                        day = day, phase = ClocktowerPhase.DAY_VOTE, seat = voter,
+                        kind = ClocktowerMsgKind.VOTE, visibility = TableVisibility.Public,
+                        text = "$label（当前累计 ${yesVoters.size}/$reqVotes 票）",
+                        reasoning = vote.reasoning, usage = vote.usage, createdAt = clock(),
+                    ),
+                )
+                onTranscript(table)
+            }
+
+            table = table.copy(
+                game = table.game.resolveNominationVote(nominator, nominee, yesVoters),
+            ).let { it.appendStoryteller(it.game.publicHistory.last()) }
+            onTranscript(table)
+            voteRounds++
+        }
+
+        table = table.copy(game = table.game.copy(phase = ClocktowerPhase.DUSK_EXECUTION))
+        onUpdate(table)
+        return table
+    }
+
+    private suspend fun runDusk(
+        initial: ClocktowerTable,
+        onUpdate: suspend (ClocktowerTable) -> Unit,
+    ): ClocktowerTable {
+        val nextGame = initial.game.settleDuskAndAdvanceNight()
+        var table = initial.copy(game = nextGame)
+        if (nextGame.publicHistory.size > initial.game.publicHistory.size) {
+            nextGame.publicHistory.drop(initial.game.publicHistory.size).forEach { msg ->
+                table = table.appendStoryteller(msg)
+            }
+        }
+        if (nextGame.isFinished && nextGame.winReason != null) {
+            table = table.appendStoryteller(nextGame.winReason)
+        }
+        onTranscript(table)
+        onUpdate(table)
+        return table
+    }
+
+    // ---------------------------------------------------------------------
+    // 基础问答与流式守护（复用 :core:table 底座）
+    // ---------------------------------------------------------------------
+
+    private data class DecisionResult<T>(
+        val value: T,
+        val reasoning: String = "",
+        val usage: TableTokenUsage = TableTokenUsage(),
+    )
+
+    private data class VoteDecision(
+        val yes: Boolean,
+        val reasoning: String = "",
+        val usage: TableTokenUsage = TableTokenUsage(),
+    )
+
+    private data class PairDecision(
+        val first: Int,
+        val second: Int,
+        val reasoning: String = "",
+        val usage: TableTokenUsage = TableTokenUsage(),
+    )
+
+    private data class SpeechReply(
+        val text: String,
+        val reasoning: String = "",
+        val usage: TableTokenUsage = TableTokenUsage(),
+    )
+
+    private suspend fun askSeatTarget(
+        table: ClocktowerTable,
+        seat: Int,
+        targets: List<Int>,
+        allowPass: Boolean,
+        actionDesc: String,
+        humanBuilder: () -> ClocktowerHumanRequest,
+    ): DecisionResult<Int?> {
+        val agent = agents.getValue(seat)
+        val systemPrompt = ClocktowerPrompt.buildSystemPrompt(table.game, seat, agent.personaPrompt, customPrompt)
+        val conv = ClocktowerPrompt.buildConversation(table, seat, actionDesc)
+        val fallbackValue = if (allowPass) null else targets.randomOrNull(random)
+        val spec = ClocktowerDecisions.seatTargetSpec(targets, actionDesc, allowPass)
+        val res = askStructured(table, seat, agent, systemPrompt, conv, spec, { com.feature.clocktower.decision.ClocktowerTargetChoice(fallbackValue) }, humanBuilder)
+        return DecisionResult(res.first.target, res.second, res.third)
+    }
+
+    private suspend fun askPairTarget(
+        table: ClocktowerTable,
+        seat: Int,
+        targets: List<Int>,
+    ): PairDecision {
+        val agent = agents.getValue(seat)
+        val desc = "发动【占卜师】技能：选择两名不同的玩家查验其中是否含恶魔。"
+        val systemPrompt = ClocktowerPrompt.buildSystemPrompt(table.game, seat, agent.personaPrompt, customPrompt)
+        val conv = ClocktowerPrompt.buildConversation(table, seat, desc)
+        val shuffled = targets.shuffled(random)
+        val fb = com.feature.clocktower.decision.ClocktowerPairChoice(shuffled[0], shuffled[1])
+        val spec = ClocktowerDecisions.pairTargetSpec(targets)
+        val res = askStructured(table, seat, agent, systemPrompt, conv, spec, { fb }) {
+            ClocktowerHumanRequest.NightPair(seat, table.game.day, table.game.phase, ClocktowerRole.FORTUNE_TELLER, targets)
+        }
+        return PairDecision(res.first.first, res.first.second, res.second, res.third)
+    }
+
+    private suspend fun askVote(
+        table: ClocktowerTable,
+        seat: Int,
+        nominator: Int,
+        nominee: Int,
+        yesSoFar: Int,
+        requiredVotes: Int,
+        isGhost: Boolean,
+        mustAbstain: Boolean,
+    ): VoteDecision {
+        val agent = agents.getValue(seat)
+        val desc = "$nominator 号提名 $nominee 号上处决台，顺时针投票轮到你。" +
+            "当前已有 $yesSoFar 票赞成（至少需 $requiredVotes 票）；" +
+            if (isGhost) "你已死亡，本次投赞成票将消耗全场唯一幽灵票。" else "请决定是否投赞成票。"
+        val systemPrompt = ClocktowerPrompt.buildSystemPrompt(table.game, seat, agent.personaPrompt, customPrompt)
+        val conv = ClocktowerPrompt.buildConversation(table, seat, desc)
+        val spec = ClocktowerDecisions.voteSpec(mustAbstain)
+        val fb = com.feature.clocktower.decision.ClocktowerVoteChoice(false)
+        val res = askStructured(table, seat, agent, systemPrompt, conv, spec, { fb }) {
+            ClocktowerHumanRequest.ClockwiseVote(
+                seat = seat, day = table.game.day, phase = table.game.phase,
+                nominatorSeat = nominator, nomineeSeat = nominee,
+                yesSoFar = yesSoFar, requiredVotes = requiredVotes,
+                isGhostVote = isGhost, mustAbstainByButler = mustAbstain,
+            )
+        }
+        val effectiveVote = if (mustAbstain) false else res.first.vote
+        return VoteDecision(effectiveVote, res.second, res.third)
+    }
+
+    private suspend fun <T> askStructured(
+        table: ClocktowerTable,
+        seat: Int,
+        agent: ClocktowerSeatAgent,
+        systemPrompt: String,
+        messages: List<ChatMessage>,
+        spec: StructuredSpec<T>,
+        fallback: () -> T,
+        humanBuilder: () -> ClocktowerHumanRequest,
+    ): Triple<T, String, TableTokenUsage> {
+        val player = table.game.player(seat)
+        if (player.isHuman) {
+            onHumanRequest(humanBuilder())
+            try {
+                val raw = agent.ai.chat(messages, agent.model, systemPrompt, false, true, false)
+                val parsed = runCatching { spec.decodeOrThrow(raw) }.getOrElse { fallback() }
+                return Triple(parsed, "", TableTokenUsage())
+            } finally {
+                onHumanRequest(null)
+            }
+        }
+
+        val batchAnchor = currentCoroutineContext()[NudgeBatchAnchor]?.epoch
+        val batchNudged = batchAnchor != null && pacing.nudgeEpoch.value > batchAnchor
+        val thinking = pacing.thinkingAllowed(seat, agent.thinkingEnabled) && !batchNudged
+        val limitMs = pacing.limitMs(TurnKind.DECISION)
+        val startNudge = pacing.nudgeEpoch.value
+        val started = clock()
+        var holdsBubble = false
+        var lastPush = 0L
+
+        val pushReasoning: (suspend (String) -> Unit)? = if (thinking) {
+            { reasoning ->
+                if (!holdsBubble) holdsBubble = bubbleCoordinator.claim(seat)
+                if (holdsBubble) {
+                    val now = System.currentTimeMillis()
+                    if (lastPush == 0L || now - lastPush >= streamIntervalMs) {
+                        lastPush = now
+                        onLive(ClocktowerLive(seat, table.game.day, table.game.phase, reasoning = reasoning, isDecision = true))
+                    }
+                }
+            }
+        } else {
+            null
+        }
+
+        val outcome: StructuredOutcome<T> = try {
+            val exec: suspend () -> StructuredOutcome<T> = {
+                agent.ai.decide(
+                    messages = messages,
+                    model = agent.model,
+                    spec = spec,
+                    fallback = fallback,
+                    systemPrompt = systemPrompt,
+                    enableThinking = thinking,
+                    onReasoning = pushReasoning,
+                )
+            }
+            if (limitMs > 0L) {
+                withTimeoutOrNull(limitMs) { exec() } ?: StructuredOutcome(fallback(), attempts = 1, usedFallback = true, timedOut = true)
+            } else {
+                exec()
+            }
+        } catch (t: Throwable) {
+            if (t is CancellationException) throw t
+            if (t.isTimeoutLike()) {
+                StructuredOutcome(fallback(), attempts = 1, usedFallback = true, timedOut = true)
+            } else {
+                throw t
+            }
+        } finally {
+            bubbleCoordinator.clearAndRelease(seat, holdsBubble) { onLive(null) }
+        }
+
+        val elapsed = clock() - started
+        if (outcome.timedOut) {
+            pacing.recordTimeout(seat, elapsed, TurnKind.DECISION, hidden = table.game.phase.isNight)
+        } else {
+            pacing.record(seat, elapsed, TurnKind.DECISION, timedOut = false, hidden = table.game.phase.isNight)
+        }
+        return Triple(outcome.value, outcome.reasoning, TableTokenUsage.from(outcome.usage))
+    }
+
+    private suspend fun askFreeText(
+        table: ClocktowerTable,
+        seat: Int,
+        isWhisper: Boolean,
+        prompt: String,
+        humanRequest: ClocktowerHumanRequest,
+    ): SpeechReply {
+        val agent = agents.getValue(seat)
+        val player = table.game.player(seat)
+        val systemPrompt = ClocktowerPrompt.buildSystemPrompt(table.game, seat, agent.personaPrompt, customPrompt)
+        val messages = ClocktowerPrompt.buildConversation(table, seat, prompt)
+
+        if (player.isHuman) {
+            onHumanRequest(humanRequest)
+            try {
+                val reply = agent.ai.chat(messages, agent.model, systemPrompt, false, false, false)
+                return SpeechReply(reply.trim().ifEmpty { "我先过一轮，继续听大家聊。" })
+            } finally {
+                onHumanRequest(null)
+            }
+        }
+
+        val thinking = pacing.thinkingAllowed(seat, agent.thinkingEnabled)
+        val content = StringBuilder()
+        val reasoning = StringBuilder()
+        var usage = TokenUsage.EMPTY
+        val started = clock()
+        var holdsBubble = false
+        var lastPush = 0L
+        val speechMs = pacing.limitMs(TurnKind.SPEECH)
+
+        try {
+            val streamJob: suspend () -> Unit = {
+                agent.ai.chatStream(messages, agent.model, systemPrompt, thinking, false, false)
+                    .takeWhile { delta ->
+                        if (delta.content.isNotEmpty()) content.append(delta.content)
+                        if (delta.reasoning.isNotEmpty()) reasoning.append(delta.reasoning)
+                        val cut = SpeechDegeneration.cutIndex(content)
+                        if (cut != null) {
+                            content.setLength(cut)
+                            return@takeWhile false
+                        }
+                        if (content.isEmpty() && SpeechDegeneration.cutReasoningIndex(reasoning) != null) {
+                            return@takeWhile false
+                        }
+                        true
+                    }
+                    .collect { delta ->
+                        delta.usage?.let { usage = it }
+                        if (!holdsBubble) holdsBubble = bubbleCoordinator.claim(seat)
+                        if (holdsBubble) {
+                            val now = System.currentTimeMillis()
+                            if (lastPush == 0L || now - lastPush >= streamIntervalMs) {
+                                lastPush = now
+                                onLive(
+                                    ClocktowerLive(
+                                        seat = seat,
+                                        day = table.game.day,
+                                        phase = table.game.phase,
+                                        text = content.toString(),
+                                        reasoning = reasoning.toString(),
+                                        isDecision = false,
+                                        usage = usage,
+                                    ),
+                                )
+                            }
+                        }
+                    }
+            }
+            if (speechMs > 0L) {
+                withTimeoutOrNull(speechMs) { streamJob() }
+            } else {
+                streamJob()
+            }
+            pacing.record(seat, clock() - started, TurnKind.SPEECH, timedOut = false, hidden = false)
+        } catch (t: Throwable) {
+            if (t is CancellationException) throw t
+            if (t.isTimeoutLike()) {
+                pacing.recordTimeout(seat, clock() - started, TurnKind.SPEECH, hidden = false)
+            } else if (content.isEmpty()) {
+                throw t
+            }
+        } finally {
+            bubbleCoordinator.clearAndRelease(seat, holdsBubble) { onLive(null) }
+        }
+
+        val finalText = content.toString().trim().ifEmpty {
+            if (isWhisper) "我先留意大家的发言节奏，晚点再聊。" else "我这轮先听大家怎么盘逻辑。"
+        }
+        val estUsage = if (usage.total > 0) {
+            TableTokenUsage.from(usage)
+        } else {
+            val inEst = TokenCounter.estimate(systemPrompt) + messages.sumOf { TokenCounter.estimate(it.content) }
+            val outEst = TokenCounter.estimate(finalText) + TokenCounter.estimate(reasoning.toString())
+            TableTokenUsage(input = inEst, output = outEst, estimated = true)
+        }
+        return SpeechReply(text = finalText, reasoning = reasoning.toString().trim(), usage = estUsage)
+    }
+
+    private fun ClocktowerTable.appendStoryteller(text: String): ClocktowerTable = append(
+        ClocktowerMessage(
+            day = game.day,
+            phase = game.phase,
+            seat = null,
+            kind = ClocktowerMsgKind.STORYTELLER,
+            visibility = TableVisibility.Public,
+            text = text,
+            createdAt = clock(),
+        ),
+    )
+
+    private fun ClocktowerTable.appendSecret(
+        seat: Int,
+        text: String,
+        reasoning: String = "",
+        usage: TableTokenUsage = TableTokenUsage(),
+    ): ClocktowerTable = append(
+        ClocktowerMessage(
+            day = game.day,
+            phase = game.phase,
+            seat = seat,
+            kind = ClocktowerMsgKind.NIGHT_SECRET,
+            visibility = TableVisibility.Private(seat),
+            text = text,
+            reasoning = reasoning,
+            usage = usage,
+            createdAt = clock(),
+        ),
+    )
+
+    private suspend fun <T> StructuredSpec<T>.decodeOrThrow(raw: String): T {
+        val outcome = object : com.core.ai.entity.IAI {
+            override var brandName = ""
+            override var company = ""
+            override var modelSet = mutableSetOf<String>()
+            override suspend fun requestModel() = Unit
+            override suspend fun chat(message: String, model: String) = raw
+            override suspend fun chat(messages: List<ChatMessage>, model: String, systemPrompt: String?, enableThinking: Boolean, jsonMode: Boolean, webSearch: Boolean) = raw
+        }.decide(emptyList(), "", this, { error("parse") }, maxAttempts = 1)
+        return outcome.value
+    }
+}

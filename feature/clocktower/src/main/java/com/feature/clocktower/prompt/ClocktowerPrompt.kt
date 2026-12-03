@@ -1,0 +1,124 @@
+package com.feature.clocktower.prompt
+
+import com.core.ai.model.ChatMessage
+import com.core.table.TableVisibility
+import com.feature.clocktower.engine.ClocktowerMessage
+import com.feature.clocktower.engine.ClocktowerMsgKind
+import com.feature.clocktower.engine.ClocktowerTable
+import com.feature.clocktower.game.ClocktowerGame
+import com.feature.clocktower.game.ClocktowerRole
+import com.feature.clocktower.game.ClocktowerTeam
+
+object ClocktowerPrompt {
+
+    fun buildSystemPrompt(
+        game: ClocktowerGame,
+        seat: Int,
+        personaPrompt: String? = null,
+        customPrompt: String? = null,
+    ): String {
+        val me = game.player(seat)
+        // 注意：酒鬼玩家在系统提示词中绝对不能得知自己是酒鬼，只能看到 apparentRole
+        val role = me.apparentRole
+        val teammates = if (me.isEvil) {
+            game.players.filter { it.isEvil && it.seat != seat }
+        } else {
+            emptyList()
+        }
+
+        return buildString {
+            appendLine("你正在参加一局《血染钟楼 · 暗流涌动》桌游。")
+            appendLine("你的座位：${me.seat} 号「${me.name}」。")
+            appendLine("你的身份：【${role.zhName}（${role.enName}）】，所属阵营：${role.team.label}。")
+            appendLine("技能效果：${role.abilitySummary}")
+            appendLine("当前生存状态：${if (me.alive) "存活（每天可正常投票）" else if (me.ghostVoteUsed) "已死亡（幽灵票已用完）" else "已死亡（保留本局唯一 1 枚幽灵票，可正常在白天公聊）"}。")
+            appendLine()
+            appendLine("【全局身份池（暗流涌动 22 角色参考）】")
+            appendLine("镇民：洗衣妇、图书管理员、调查员、厨师、共情者、占卜师、送葬者、僧侣、守鸦人、贞洁者、猎手、士兵、市长。")
+            appendLine("外来者：管家、酒鬼、陌客、圣徒；爪牙：投毒者、间谍、红唇女郎、男爵；恶魔：小恶魔。")
+
+            if (me.isEvil) {
+                appendLine()
+                appendLine("【邪恶阵营秘密情报（严禁直接承认）】")
+                if (teammates.isNotEmpty()) {
+                    appendLine("你的邪恶同伴：${teammates.joinToString("、") { "${it.seat}号(${it.effectiveRole.zhName})" }}")
+                } else {
+                    appendLine("本局 5-6 人或其余邪恶队友已阵亡，目前由你独自代表邪恶阵营作战。")
+                }
+                if (game.demonBluffs.isNotEmpty()) {
+                    appendLine("不在场的三个善良伪装身份（可安全对跳认领）：${game.demonBluffs.joinToString("、") { it.zhName }}")
+                }
+                appendLine("策略提示：白天积极在私聊与公聊中伪装成不在场的镇民身份，制造混乱并保护小恶魔（或适时传位给红唇女郎/爪牙）。")
+            } else {
+                appendLine()
+                appendLine("【善良阵营策略】")
+                appendLine("注意：你所获得的技能信息未必全真（可能因投毒者下毒、自己是酒鬼、或查到陌客/间谍产生误差）；请通过白天私聊互核信息、揪出伪装并在提名阶段投出致命处决票。")
+            }
+
+            val hints = game.storyHints[seat].orEmpty()
+            if (hints.isNotEmpty()) {
+                appendLine()
+                appendLine("【说书人给你的专属密信（仅你自己知晓）】")
+                hints.takeLast(6).forEach { appendLine("- $it") }
+            }
+
+            if (!personaPrompt.isNullOrBlank()) {
+                appendLine()
+                appendLine("【你的性格与说话风格】")
+                appendLine(personaPrompt.trim())
+            }
+            if (!customPrompt.isNullOrBlank()) {
+                appendLine()
+                appendLine("【本局自定义补充规则】")
+                appendLine(customPrompt.trim())
+            }
+            appendLine()
+            appendLine("当前场上座次概览：")
+            game.players.sortedBy { it.seat }.forEach { p ->
+                val state = if (p.alive) "存活" else "已死"
+                appendLine("- ${p.seat}号 ${p.name}：$state")
+            }
+        }.trim()
+    }
+
+    /**
+     * 严格按 [TableVisibility.visibleTo] 过滤历史消息，确保私聊与说书人密信绝不串台泄漏。
+     */
+    fun buildConversation(table: ClocktowerTable, seat: Int, taskPrompt: String): List<ChatMessage> {
+        val visible = table.transcriptFor(seat).takeLast(36)
+        val historyText = if (visible.isEmpty()) {
+            "（暂无前序公开或私密对话记录）"
+        } else {
+            visible.joinToString("\n") { msg -> formatMsgForContext(table, msg) }
+        }
+        return listOf(
+            ChatMessage.user(
+                """
+                【你截至目前亲眼看到与听到的牌桌记录（已严格过滤他人私聊）】
+                $historyText
+
+                【当前轮到你的行动要求】
+                $taskPrompt
+                """.trimIndent(),
+            ),
+        )
+    }
+
+    private fun formatMsgForContext(table: ClocktowerTable, msg: ClocktowerMessage): String {
+        val speaker = msg.seat?.let { "${it}号 ${table.game.findPlayer(it)?.name ?: ""}".trim() } ?: "说书人"
+        val scope = when (val v = msg.visibility) {
+            is TableVisibility.Public -> ""
+            is TableVisibility.Participants -> "[私聊 ${v.seats.sorted().joinToString("↔")}] "
+            is TableVisibility.Private -> "[秘密密信] "
+        }
+        val tag = when (msg.kind) {
+            ClocktowerMsgKind.STORYTELLER -> "说书人"
+            ClocktowerMsgKind.WHISPER -> "${scope}$speaker"
+            ClocktowerMsgKind.SPEECH -> speaker
+            ClocktowerMsgKind.NOMINATION -> "${scope}提名"
+            ClocktowerMsgKind.VOTE -> "${scope}$speaker 投票"
+            ClocktowerMsgKind.NIGHT_SECRET -> "${scope}夜间记录"
+        }
+        return "第${msg.day}天(${msg.phase.label}) [$tag]：${msg.text}"
+    }
+}

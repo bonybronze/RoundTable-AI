@@ -1,0 +1,207 @@
+package com.feature.clocktower.game
+
+import com.feature.clocktower.prompt.ClocktowerPrompt
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import kotlin.random.Random
+
+class ClocktowerGrimoireTest {
+
+    private fun samplePlayers(roles: List<ClocktowerRole>): List<ClocktowerPlayer> =
+        roles.mapIndexed { idx, role ->
+            ClocktowerPlayer(
+                seat = idx + 1,
+                friendId = "f${idx + 1}",
+                name = "玩家${idx + 1}",
+                trueRole = role,
+                effectiveRole = role,
+                apparentRole = if (role == ClocktowerRole.DRUNK) ClocktowerRole.EMPATH else role,
+            )
+        }
+
+    @Test
+    fun `7 人发牌与男爵修正、恶魔伪装与酒鬼伪装身份合法`() {
+        val roster = (1..7).map { ClocktowerSeatProfile("f$it", "P$it", isHuman = it == 1) }
+        val dealt = ClocktowerSetupRules.deal(roster, Random(42))
+        assertEquals(7, dealt.players.size)
+        assertEquals(1, dealt.players.count { it.effectiveRole == ClocktowerRole.IMP })
+        val inPlayTrue = dealt.players.map { it.trueRole }.toSet()
+        dealt.demonBluffs.forEach { bluff ->
+            assertFalse("伪装角色不能与在场真角色重复", bluff in inPlayTrue)
+            assertFalse("伪装角色必须是善良阵营", bluff.team.isEvil)
+        }
+        val drunk = dealt.players.firstOrNull { it.trueRole == ClocktowerRole.DRUNK }
+        if (drunk != null) {
+            assertEquals(ClocktowerTeam.TOWNSFOLK, drunk.apparentRole.team)
+            val prompt = ClocktowerPrompt.buildSystemPrompt(ClocktowerGame(players = dealt.players), drunk.seat)
+            assertTrue("酒鬼只能见到伪装镇民名称", prompt.contains(drunk.apparentRole.zhName))
+            assertFalse("酒鬼个人系统提示绝不能明说他是酒鬼", prompt.contains("你的身份：【酒鬼"))
+        }
+    }
+
+    @Test
+    fun `僧侣保护、清醒士兵免疫及投毒失效均按规则结算`() {
+        val game = ClocktowerGame(
+            players = samplePlayers(
+                listOf(
+                    ClocktowerRole.MONK,
+                    ClocktowerRole.SOLDIER,
+                    ClocktowerRole.EMPATH,
+                    ClocktowerRole.POISONER,
+                    ClocktowerRole.IMP,
+                ),
+            ),
+        )
+        // 1. 僧侣保护 3 号，小恶魔刀 3 号 -> 平安无事
+        val protectedGame = game.applyMonkProtect(1, 3)
+        val resProtected = protectedGame.resolveImpKill(3, Random(1))
+        assertNull(resProtected.diedSeat)
+
+        // 2. 清醒士兵免疫小恶魔击杀
+        val resSoldier = game.resolveImpKill(2, Random(1))
+        assertNull(resSoldier.diedSeat)
+
+        // 3. 投毒者毒了士兵，小恶魔刀士兵 -> 士兵倒下
+        val poisonedSoldierGame = game.applyPoison(2)
+        val resPoisonedSoldier = poisonedSoldierGame.resolveImpKill(2, Random(1))
+        assertEquals(2, resPoisonedSoldier.diedSeat)
+        assertFalse(resPoisonedSoldier.game.player(2).alive)
+    }
+
+    @Test
+    fun `小恶魔夜间自杀会传位给存活爪牙并发送密信`() {
+        val game = ClocktowerGame(
+            players = samplePlayers(
+                listOf(
+                    ClocktowerRole.EMPATH,
+                    ClocktowerRole.CHEF,
+                    ClocktowerRole.SLAYER,
+                    ClocktowerRole.POISONER,
+                    ClocktowerRole.IMP,
+                ),
+            ),
+        )
+        val outcome = game.resolveImpKill(5, Random(1))
+        assertEquals(5, outcome.diedSeat)
+        assertEquals(4, outcome.impPassSeat)
+        assertFalse(outcome.game.isFinished)
+        assertEquals(ClocktowerRole.IMP, outcome.game.player(4).effectiveRole)
+        assertTrue(outcome.game.storyHints[4].orEmpty().any { it.contains("小恶魔") })
+    }
+
+    @Test
+    fun `红唇女郎在 5 人及以上恶魔被处决时继承恶魔；不足 5 人则善良直接胜`() {
+        val fivePlayers = ClocktowerGame(
+            players = samplePlayers(
+                listOf(
+                    ClocktowerRole.EMPATH,
+                    ClocktowerRole.CHEF,
+                    ClocktowerRole.SLAYER,
+                    ClocktowerRole.SCARLET_WOMAN,
+                    ClocktowerRole.IMP,
+                ),
+            ),
+            onTheBlockSeat = 5,
+            onTheBlockVotes = 3,
+        )
+        val next = fivePlayers.settleDuskAndAdvanceNight()
+        assertFalse("5人局应由红唇女郎接位继续", next.isFinished)
+        assertEquals(ClocktowerRole.IMP, next.player(4).effectiveRole)
+
+        val fourPlayers = fivePlayers.copy(
+            players = fivePlayers.players.map { if (it.seat == 1) it.copy(alive = false) else it },
+        )
+        val ended = fourPlayers.settleDuskAndAdvanceNight()
+        assertTrue("4人存活时恶魔被处决，红唇不继承，善良胜利", ended.isFinished)
+        assertEquals(ClocktowerWinner.GOOD, ended.winner)
+    }
+
+    @Test
+    fun `圣徒被处决邪恶立刻获胜；仅剩 3 人无人处决且市长清醒则善良获胜`() {
+        val saintGame = ClocktowerGame(
+            players = samplePlayers(
+                listOf(
+                    ClocktowerRole.SAINT,
+                    ClocktowerRole.MAYOR,
+                    ClocktowerRole.CHEF,
+                    ClocktowerRole.POISONER,
+                    ClocktowerRole.IMP,
+                ),
+            ),
+            onTheBlockSeat = 1,
+            onTheBlockVotes = 3,
+        )
+        val saintRes = saintGame.settleDuskAndAdvanceNight()
+        assertTrue(saintRes.isFinished)
+        assertEquals(ClocktowerWinner.EVIL, saintRes.winner)
+
+        val mayorThree = saintGame.copy(
+            onTheBlockSeat = null,
+            onTheBlockVotes = 0,
+            players = saintGame.players.map {
+                if (it.seat == 1 || it.seat == 4) it.copy(alive = false) else it
+            },
+        )
+        val mayorRes = mayorThree.settleDuskAndAdvanceNight()
+        assertTrue(mayorRes.isFinished)
+        assertEquals(ClocktowerWinner.GOOD, mayorRes.winner)
+    }
+
+    @Test
+    fun `贞洁者首次被镇民提名立即处决提名者`() {
+        val game = ClocktowerGame(
+            players = samplePlayers(
+                listOf(
+                    ClocktowerRole.CHEF,
+                    ClocktowerRole.VIRGIN,
+                    ClocktowerRole.BUTLER,
+                    ClocktowerRole.POISONER,
+                    ClocktowerRole.IMP,
+                ),
+            ),
+        )
+        // 外来者提名贞洁者 -> 不触发，但消耗能力
+        val nom1 = game.beginNomination(3, 2, Random(1))
+        assertNull(nom1.virginExecutedNominator)
+        assertTrue(nom1.game.player(2).virginUsed)
+
+        // 镇民首次提名未触发过的贞洁者 -> 立即处决提名者
+        val nom2 = game.beginNomination(1, 2, Random(1))
+        assertEquals(1, nom2.virginExecutedNominator)
+        assertFalse(nom2.game.player(1).alive)
+        assertTrue(nom2.game.executedToday)
+    }
+
+    @Test
+    fun `处决投票平票清零待处决席，且亡灵幽灵票消耗后不可再用`() {
+        val base = ClocktowerGame(
+            players = samplePlayers(
+                listOf(
+                    ClocktowerRole.CHEF,
+                    ClocktowerRole.EMPATH,
+                    ClocktowerRole.SLAYER,
+                    ClocktowerRole.POISONER,
+                    ClocktowerRole.IMP,
+                ),
+            ).map { if (it.seat == 1) it.copy(alive = false) else it },
+        )
+        // 存活 4 人 -> 需 2 票
+        assertEquals(2, base.requiredVotesToExecute)
+
+        // 第1轮提名 4 号：1号(死)投赞成 + 2号投赞成 = 2票 -> 4号上处决席，1号幽灵票消耗
+        val after1 = base.resolveNominationVote(2, 4, listOf(1, 2))
+        assertEquals(4, after1.onTheBlockSeat)
+        assertEquals(2, after1.onTheBlockVotes)
+        assertTrue(after1.player(1).ghostVoteUsed)
+        assertFalse(after1.player(1).canVote)
+
+        // 第2轮提名 5 号：2票平票 -> 待处决席清零为 null
+        val after2 = after1.resolveNominationVote(3, 5, listOf(2, 3))
+        assertNull(after2.onTheBlockSeat)
+        assertEquals(2, after2.onTheBlockVotes)
+    }
+}

@@ -21,6 +21,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.MenuBook
 import androidx.compose.material.icons.filled.NightlightRound
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Psychology
@@ -63,10 +64,14 @@ fun UIGamesHubPage(
     werewolfTotalCount: Int,
     undercoverActiveCount: Int,
     undercoverTotalCount: Int,
+    clocktowerActiveCount: Int = 0,
+    clocktowerTotalCount: Int = 0,
     onOpenWerewolf: () -> Unit,
     onNewWerewolf: () -> Unit,
     onOpenUndercover: () -> Unit,
     onNewUndercover: () -> Unit,
+    onOpenClocktower: () -> Unit = {},
+    onNewClocktower: () -> Unit = {},
 ) {
     UIGradientBackground(modifier = Modifier.pageInsetsTop()) {
         Column(modifier = Modifier.fillMaxSize()) {
@@ -120,10 +125,25 @@ fun UIGamesHubPage(
                         iconBrush = UIHeroBrush,
                         activeCount = undercoverActiveCount,
                         totalCount = undercoverTotalCount,
-                        defaultBadge = "新玩法",
+                        defaultBadge = "经典词游",
                         tags = listOf("80+ 内置词库", "自定义词组", "白板爆词反杀"),
                         onOpen = onOpenUndercover,
                         onNewGame = onNewUndercover,
+                    )
+                }
+
+                item(key = "card-clocktower") {
+                    GameHubCard(
+                        title = "血染钟楼 · 暗流涌动",
+                        subtitle = "5–12 人魔典推理 · 自由私聊、醉酒/中毒假讯、顺时针与幽灵投票",
+                        icon = Icons.Filled.MenuBook,
+                        iconBrush = UIWerewolfHeroBrush,
+                        activeCount = clocktowerActiveCount,
+                        totalCount = clocktowerTotalCount,
+                        defaultBadge = "试验新玩法",
+                        tags = listOf("22 角色魔典", "白天自由私聊", "死后幽灵一票"),
+                        onOpen = onOpenClocktower,
+                        onNewGame = onNewClocktower,
                     )
                 }
             }

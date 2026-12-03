@@ -1,0 +1,468 @@
+package com.feature.clocktower.route
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.lifecycle.viewmodel.compose.viewModel
+import com.core.ai.probe.ApiCheckState
+import com.core.table.TableVisibility
+import com.feature.clocktower.engine.ClocktowerHumanRequest
+import com.feature.clocktower.engine.ClocktowerMessage
+import com.feature.clocktower.engine.ClocktowerMsgKind
+import com.feature.clocktower.engine.ClocktowerTable
+import com.feature.clocktower.game.ClocktowerRole
+import com.feature.clocktower.game.ClocktowerSetupRules
+import com.feature.clocktower.game.ClocktowerTeam
+import com.feature.clocktower.vm.ClocktowerViewModel
+import com.ui.clocktower.UIClocktowerHistoryScreen
+import com.ui.clocktower.UIClocktowerReviewScreen
+import com.ui.clocktower.UIClocktowerSetupScreen
+import com.ui.clocktower.UIClocktowerTableScreen
+import com.ui.clocktower.data.UIClocktowerApiState
+import com.ui.clocktower.data.UIClocktowerBubble
+import com.ui.clocktower.data.UIClocktowerBubbleKind
+import com.ui.clocktower.data.UIClocktowerFriend
+import com.ui.clocktower.data.UIClocktowerHumanAction
+import com.ui.clocktower.data.UIClocktowerLiveBubble
+import com.ui.clocktower.data.UIClocktowerOption
+import com.ui.clocktower.data.UIClocktowerRecord
+import com.ui.clocktower.data.UIClocktowerRetryPrompt
+import com.ui.clocktower.data.UIClocktowerReviewState
+import com.ui.clocktower.data.UIClocktowerSeat
+import com.ui.clocktower.data.UIClocktowerTableState
+import com.ui.clocktower.data.UIClocktowerTeam
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+private enum class ClocktowerNav { History, Setup, Table, Review }
+
+@Composable
+fun ClocktowerRoute(
+    onExit: () -> Unit,
+    viewModel: ClocktowerViewModel = viewModel(),
+    userAvatarPath: String? = null,
+    launchSetupSignal: Int = 0,
+) {
+    val friends by viewModel.friends.collectAsState()
+    val summaries by viewModel.summaries.collectAsState()
+    val apiChecks by viewModel.apiChecks.collectAsState()
+    val probing by viewModel.probing.collectAsState()
+    val starting by viewModel.starting.collectAsState()
+    val state by viewModel.state.collectAsState()
+    val retryPrompt by viewModel.retryPrompt.collectAsState()
+    val historyError by viewModel.historyError.collectAsState()
+    val setupError by viewModel.setupError.collectAsState()
+    val recordView by viewModel.recordView.collectAsState()
+    val autoSpeak by viewModel.autoSpeak.collectAsState()
+    val speechReady by viewModel.speechReady.collectAsState()
+    val speakingSeat by viewModel.speakingSeat.collectAsState()
+    val showThinking by viewModel.showThinking.collectAsState()
+
+    var nav by remember { mutableStateOf(ClocktowerNav.History) }
+    var pendingEnter by remember { mutableStateOf(false) }
+
+    LaunchedEffect(Unit) { viewModel.refresh() }
+    LaunchedEffect(launchSetupSignal) {
+        if (launchSetupSignal > 0) nav = ClocktowerNav.Setup
+    }
+    LaunchedEffect(state.table, state.running, pendingEnter) {
+        if (pendingEnter && state.table != null) {
+            nav = ClocktowerNav.Table
+            pendingEnter = false
+        }
+    }
+    LaunchedEffect(recordView) {
+        if (recordView != null) nav = ClocktowerNav.Review
+    }
+
+    val handleBack: () -> Unit = {
+        when (nav) {
+            ClocktowerNav.Review -> {
+                viewModel.closeRecord()
+                nav = if (state.table != null) ClocktowerNav.Table else ClocktowerNav.History
+            }
+            ClocktowerNav.Table -> {
+                viewModel.leaveTable()
+                nav = ClocktowerNav.History
+            }
+            ClocktowerNav.Setup -> nav = ClocktowerNav.History
+            ClocktowerNav.History -> onExit()
+        }
+    }
+    BackHandler(onBack = handleBack)
+
+    when (nav) {
+        ClocktowerNav.History -> UIClocktowerHistoryScreen(
+            records = summaries.map { s ->
+                UIClocktowerRecord(
+                    id = s.id,
+                    updatedAtText = formatTime(s.updatedAt),
+                    finished = s.finished,
+                    day = s.day,
+                    phaseLabel = s.phase,
+                    winnerLabel = when (s.winner) {
+                        "GOOD" -> "善良阵营胜"
+                        "EVIL" -> "邪恶阵营胜"
+                        else -> null
+                    },
+                    playerCount = s.playerCount,
+                    withHuman = s.withHuman,
+                )
+            },
+            error = historyError,
+            onBack = onExit,
+            onNewGame = { nav = ClocktowerNav.Setup },
+            onResume = { id ->
+                pendingEnter = true
+                viewModel.resumeGame(id)
+            },
+            onOpenReview = { id -> viewModel.openRecord(id) },
+            onDelete = viewModel::deleteGame,
+            onClearFinished = viewModel::clearFinished,
+            onDismissError = viewModel::clearHistoryError,
+        )
+
+        ClocktowerNav.Setup -> UIClocktowerSetupScreen(
+            friends = friends.map { f ->
+                val ck = apiChecks[f.id]
+                val st = when (ck?.state) {
+                    ApiCheckState.OK -> UIClocktowerApiState.OK
+                    ApiCheckState.FAILED -> UIClocktowerApiState.FAILED
+                    ApiCheckState.CHECKING -> UIClocktowerApiState.CHECKING
+                    else -> UIClocktowerApiState.UNCHECKED
+                }
+                UIClocktowerFriend(
+                    id = f.id,
+                    name = f.name,
+                    role = f.role,
+                    modelLabel = "${f.brand} · ${f.model}",
+                    avatarPath = f.avatarPath,
+                    checkState = st,
+                    checkMessage = ck?.message,
+                )
+            },
+            turnLimits = listOf(
+                UIClocktowerOption("FAST", "快速 (30s/60s)", ""),
+                UIClocktowerOption("STANDARD", "标准 (60s/90s)", ""),
+                UIClocktowerOption("RELAXED", "宽松 (120s/150s)", ""),
+                UIClocktowerOption("UNLIMITED", "不限时", ""),
+            ),
+            rolePreferences = listOf(
+                UIClocktowerOption("RANDOM", "随机分配", ""),
+                UIClocktowerOption(ClocktowerRole.FORTUNE_TELLER.name, "占卜师", ""),
+                UIClocktowerOption(ClocktowerRole.EMPATH.name, "共情者", ""),
+                UIClocktowerOption(ClocktowerRole.DRUNK.name, "酒鬼（随机）", ""),
+                UIClocktowerOption(ClocktowerRole.SLAYER.name, "猎手", ""),
+                UIClocktowerOption(ClocktowerRole.POISONER.name, "投毒者", ""),
+                UIClocktowerOption(ClocktowerRole.IMP.name, "小恶魔", ""),
+            ),
+            distributionSummaryForCount = { count ->
+                val d = ClocktowerSetupRules.baseDistribution(count)
+                "镇民 ${d.townsfolk} / 外来者 ${d.outsiders} / 爪牙 ${d.minions} / 恶魔 ${d.demons}"
+            },
+            probing = probing,
+            starting = starting,
+            error = setupError,
+            onBack = { nav = ClocktowerNav.History },
+            onProbeAll = { viewModel.probeAll(true) },
+            onCancelStart = viewModel::cancelStart,
+            onDismissError = viewModel::clearSetupError,
+            onStart = { selectedIds, humanPlays, limitKey, forcedRoleKey, customPrompt ->
+                pendingEnter = true
+                viewModel.startNewGame(selectedIds, humanPlays, limitKey, forcedRoleKey, customPrompt)
+            },
+        )
+
+        ClocktowerNav.Table -> {
+            val table = state.table
+            if (table == null) {
+                LaunchedEffect(Unit) { nav = ClocktowerNav.History }
+                return
+            }
+            val uiTable = mapTableState(
+                table = table,
+                gameId = state.gameId,
+                progressLabel = state.progress?.let { p ->
+                    val seatTag = p.seat?.let { " · $it 号" }.orEmpty()
+                    val noteTag = p.note?.let { " · $it" }.orEmpty()
+                    "${p.phase.label}$seatTag$noteTag"
+                }.orEmpty(),
+                live = state.live,
+                humanReq = state.humanRequest,
+                retry = retryPrompt?.let { UIClocktowerRetryPrompt(it.seat, it.message, it.attempt) },
+                running = state.running,
+                finished = state.finished,
+                error = state.error,
+                autoSpeak = autoSpeak,
+                speechReady = speechReady,
+                showThinking = showThinking,
+                speakingSeat = speakingSeat,
+                userAvatarPath = userAvatarPath,
+            )
+            UIClocktowerTableScreen(
+                state = uiTable,
+                onBack = handleBack,
+                onToggleAutoSpeak = viewModel::toggleAutoSpeak,
+                onToggleShowThinking = viewModel::toggleShowThinking,
+                onNudgeThinking = viewModel::nudgeThinking,
+                onOpenReview = {
+                    val gid = state.gameId
+                    if (gid != null) viewModel.openRecord(gid)
+                },
+                onRetryDecision = viewModel::resolveRetry,
+                onSubmitTarget = viewModel::submitHumanTarget,
+                onSubmitPair = viewModel::submitHumanPair,
+                onSubmitVote = viewModel::submitHumanVote,
+                onSubmitText = viewModel::submitHumanText,
+            )
+        }
+
+        ClocktowerNav.Review -> {
+            val rec = recordView
+            if (rec == null) {
+                LaunchedEffect(Unit) { nav = ClocktowerNav.History }
+                return
+            }
+            UIClocktowerReviewScreen(
+                review = mapReviewState(rec.id, rec.table, userAvatarPath),
+                onBack = handleBack,
+            )
+        }
+    }
+}
+
+private fun mapTableState(
+    table: ClocktowerTable,
+    gameId: String?,
+    progressLabel: String,
+    live: com.feature.clocktower.engine.ClocktowerLive?,
+    humanReq: ClocktowerHumanRequest?,
+    retry: UIClocktowerRetryPrompt?,
+    running: Boolean,
+    finished: Boolean,
+    error: String?,
+    autoSpeak: Boolean,
+    speechReady: Boolean,
+    showThinking: Boolean,
+    speakingSeat: Int?,
+    userAvatarPath: String?,
+): UIClocktowerTableState {
+    val game = table.game
+    val humanPlayer = game.players.firstOrNull { it.isHuman }
+    val humanSeat = humanPlayer?.seat
+    val observerOrEnded = humanSeat == null || finished
+
+    val uiSeats = game.players.sortedBy { it.seat }.map { p ->
+        val canSeeRole = observerOrEnded ||
+            p.seat == humanSeat ||
+            (humanPlayer.isEvil && p.isEvil)
+        val apparent = if (canSeeRole) p.apparentRole.zhName else ""
+        val trueRole = if (observerOrEnded) p.effectiveRole.zhName else apparent
+        val uiTeam = if (canSeeRole) p.effectiveRole.team.toUiTeam() else UIClocktowerTeam.UNKNOWN
+        UIClocktowerSeat(
+            seat = p.seat,
+            name = p.name,
+            avatarPath = if (p.isHuman) userAvatarPath else p.avatarPath,
+            alive = p.alive,
+            isHuman = p.isHuman,
+            isSpeaking = speakingSeat == p.seat || live?.seat == p.seat,
+            ghostVoteAvailable = !p.alive && !p.ghostVoteUsed,
+            poisoned = observerOrEnded && p.poisoned,
+            isRedHerring = observerOrEnded && p.seat == game.redHerringSeat,
+            apparentRoleLabel = apparent,
+            trueRoleLabel = trueRole,
+            team = uiTeam,
+        )
+    }
+
+    val visibleMessages = if (observerOrEnded) table.transcript else table.transcriptFor(humanSeat!!)
+    val uiBubbles = visibleMessages.mapIndexed { idx, msg -> msg.toUiBubble(idx, game, userAvatarPath) }
+
+    val selfBanner = humanPlayer?.let { hp ->
+        val role = hp.apparentRole
+        val evilNotice = if (hp.isEvil) {
+            val mates = game.players.filter { it.isEvil && it.seat != hp.seat }
+                .joinToString("、") { "${it.seat}号(${it.effectiveRole.zhName})" }
+            val bluffStr = if (game.demonBluffs.isNotEmpty()) {
+                " ｜ 伪装：${game.demonBluffs.joinToString("、") { it.zhName }}"
+            } else ""
+            " ｜ 队友：${mates.ifBlank { "无" }}$bluffStr"
+        } else ""
+        "你的身份：【${role.zhName}】(${role.team.label}) · ${role.abilitySummary}$evilNotice"
+    }
+
+    val bluffsText = if (observerOrEnded && game.demonBluffs.isNotEmpty()) {
+        "恶魔不在场伪装角色：${game.demonBluffs.joinToString("、") { it.zhName }}"
+    } else null
+
+    val uiHuman = humanReq?.let { req ->
+        val seatMap = uiSeats.associateBy { it.seat }
+        when (req) {
+            is ClocktowerHumanRequest.NightTarget -> UIClocktowerHumanAction.PickTarget(
+                title = req.title,
+                subtitle = req.role.abilitySummary,
+                allowPass = false,
+                targets = req.validTargets.mapNotNull { seatMap[it] },
+            )
+            is ClocktowerHumanRequest.NightPair -> UIClocktowerHumanAction.PickPair(
+                title = "占卜师：选择两名查验玩家",
+                targets = req.validTargets.mapNotNull { seatMap[it] },
+            )
+            is ClocktowerHumanRequest.WhisperPick -> UIClocktowerHumanAction.PickTarget(
+                title = "白天私聊：挑选一位悄悄话对象",
+                subtitle = "对方将看到你发出的私聊消息，其余座位完全不可见",
+                allowPass = true,
+                targets = req.candidates.mapNotNull { seatMap[it] },
+            )
+            is ClocktowerHumanRequest.WhisperSay -> UIClocktowerHumanAction.Speak(
+                title = "悄悄话 → ${req.partnerSeat}号 ${req.partnerName}",
+                hint = "输入私聊内容（旁人听不到）",
+            )
+            is ClocktowerHumanRequest.SlayerShot -> UIClocktowerHumanAction.PickTarget(
+                title = "猎手：是否发动全局唯一一次开枪？",
+                subtitle = "若目标为小恶魔将直接死亡",
+                allowPass = true,
+                targets = req.candidates.mapNotNull { seatMap[it] },
+            )
+            is ClocktowerHumanRequest.PublicSpeech -> UIClocktowerHumanAction.Speak(
+                title = "第 ${req.day} 天广场公开发言",
+                hint = "发表你的信息、怀疑或对跳逻辑",
+            )
+            is ClocktowerHumanRequest.Nomination -> UIClocktowerHumanAction.PickTarget(
+                title = "提名阶段：是否提名一名玩家上处决台？",
+                subtitle = "注意对方若是【贞洁者】且你是镇民可能会立即触发神迹处决",
+                allowPass = true,
+                targets = req.nominees.mapNotNull { seatMap[it] },
+            )
+            is ClocktowerHumanRequest.ClockwiseVote -> UIClocktowerHumanAction.ClockwiseVote(
+                nominatorSeat = req.nominatorSeat,
+                nomineeSeat = req.nomineeSeat,
+                yesSoFar = req.yesSoFar,
+                requiredVotes = req.requiredVotes,
+                isGhostVote = req.isGhostVote,
+                mustAbstainByButler = req.mustAbstainByButler,
+            )
+        }
+    }
+
+    val liveBubble = live?.let { l ->
+        val p = game.findPlayer(l.seat)
+        UIClocktowerLiveBubble(
+            seat = l.seat,
+            speakerName = p?.name ?: "${l.seat}号",
+            speakerAvatar = if (p?.isHuman == true) userAvatarPath else p?.avatarPath,
+            content = l.text,
+            reasoning = l.reasoning,
+            isDecision = l.isDecision,
+        )
+    }
+
+    return UIClocktowerTableState(
+        gameId = gameId,
+        day = game.day,
+        phaseLabel = game.phase.label,
+        progressLabel = progressLabel,
+        winnerLabel = game.winner?.label,
+        winReason = game.winReason,
+        onTheBlockSeat = game.onTheBlockSeat,
+        onTheBlockVotes = game.onTheBlockVotes,
+        requiredVotes = game.requiredVotesToExecute,
+        seats = uiSeats,
+        bubbles = uiBubbles,
+        live = liveBubble,
+        humanAction = uiHuman,
+        retryPrompt = retry,
+        demonBluffsText = bluffsText,
+        selfRoleBanner = selfBanner,
+        running = running,
+        finished = finished,
+        error = error,
+        autoSpeak = autoSpeak,
+        speechReady = speechReady,
+        showThinking = showThinking,
+        totalTokensText = "${table.totalUsage.total} tokens",
+    )
+}
+
+private fun mapReviewState(id: String, table: ClocktowerTable, userAvatarPath: String?): UIClocktowerReviewState {
+    val game = table.game
+    val seats = game.players.sortedBy { it.seat }.map { p ->
+        UIClocktowerSeat(
+            seat = p.seat,
+            name = p.name,
+            avatarPath = if (p.isHuman) userAvatarPath else p.avatarPath,
+            alive = p.alive,
+            isHuman = p.isHuman,
+            ghostVoteAvailable = !p.alive && !p.ghostVoteUsed,
+            poisoned = p.poisoned,
+            isRedHerring = p.seat == game.redHerringSeat,
+            apparentRoleLabel = p.apparentRole.zhName,
+            trueRoleLabel = p.effectiveRole.zhName,
+            team = p.effectiveRole.team.toUiTeam(),
+        )
+    }
+    return UIClocktowerReviewState(
+        id = id,
+        day = game.day,
+        winnerLabel = game.winner?.label ?: "未完结",
+        winReason = game.winReason.orEmpty(),
+        demonBluffsText = if (game.demonBluffs.isNotEmpty()) {
+            "恶魔伪装（不在场角色）：${game.demonBluffs.joinToString("、") { it.zhName }}"
+        } else "",
+        totalTokensText = "${table.totalUsage.total} tokens",
+        seats = seats,
+        bubbles = table.transcript.mapIndexed { idx, m -> m.toUiBubble(idx, game, userAvatarPath) },
+    )
+}
+
+private fun ClocktowerMessage.toUiBubble(
+    index: Int,
+    game: com.feature.clocktower.game.ClocktowerGame,
+    userAvatarPath: String?,
+): UIClocktowerBubble {
+    val player = seat?.let { game.findPlayer(it) }
+    val kindUi = when (kind) {
+        ClocktowerMsgKind.STORYTELLER -> UIClocktowerBubbleKind.STORYTELLER
+        ClocktowerMsgKind.SPEECH -> UIClocktowerBubbleKind.SPEECH
+        ClocktowerMsgKind.WHISPER -> UIClocktowerBubbleKind.WHISPER
+        ClocktowerMsgKind.NOMINATION -> UIClocktowerBubbleKind.NOMINATION
+        ClocktowerMsgKind.VOTE -> UIClocktowerBubbleKind.VOTE
+        ClocktowerMsgKind.NIGHT_SECRET -> UIClocktowerBubbleKind.SECRET
+    }
+    val scope = when (val v = visibility) {
+        is TableVisibility.Public -> phase.label
+        is TableVisibility.Participants -> "私聊 ${v.seats.sorted().joinToString("↔")}"
+        is TableVisibility.Private -> "秘密密信"
+    }
+    val tok = if (usage.total > 0) "${usage.total}t" else ""
+    return UIClocktowerBubble(
+        id = "$index-$createdAt-${seat ?: 0}",
+        day = day,
+        seat = seat,
+        speakerName = player?.let { "${it.seat}号 ${it.name}" },
+        speakerAvatar = if (player?.isHuman == true) userAvatarPath else player?.avatarPath,
+        kind = kindUi,
+        scopeTag = scope,
+        text = text,
+        reasoning = reasoning,
+        tokenText = tok,
+    )
+}
+
+private fun ClocktowerTeam.toUiTeam(): UIClocktowerTeam = when (this) {
+    ClocktowerTeam.TOWNSFOLK -> UIClocktowerTeam.TOWNSFOLK
+    ClocktowerTeam.OUTSIDER -> UIClocktowerTeam.OUTSIDER
+    ClocktowerTeam.MINION -> UIClocktowerTeam.MINION
+    ClocktowerTeam.DEMON -> UIClocktowerTeam.DEMON
+}
+
+private fun formatTime(ts: Long): String {
+    if (ts <= 0L) return ""
+    return SimpleDateFormat("MM-dd HH:mm", Locale.getDefault()).format(Date(ts))
+}
