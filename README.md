@@ -236,29 +236,27 @@ flowchart LR
 </details>
 
 <details>
-<summary><b>🤖 AI Agent / Harness 一键导入自定义皮套提示词（可复制）</b></summary>
+<summary><b>🤖 AI Agent / Harness 一键导入自定义 Live2D 皮套提示词（可复制）</b></summary>
 
-将下方提示词与你的模型路径（Live2D 模型目录或 `.vrm`/`.zip` 文件）一起发给任意 Coding Agent（如 Antigravity、Claude Code、Cursor、Codex、Gemini CLI 等），即可按仓库当前模块化结构安全完成检验、配置与构建验证：
+将下方提示词与你的 Live2D 模型目录路径一起发给任意 Coding Agent（如 Antigravity、Claude Code、Cursor、Codex、Gemini CLI 等），即可按仓库当前模块化结构安全完成检验、配置与构建验证：
 
 ````markdown
-请帮我把自定义虚拟形象皮套正确导入当前 Android 仓库（RoundTable AI / AIFriend）。我的模型位于：<填写你的模型文件或目录绝对路径，例如 D:\Models\mychar 或 D:\Models\avatar.vrm>。
+请帮我把自定义 Live2D 模型皮套正确导入当前 Android 仓库（RoundTable AI / AIFriend）。我的模型目录位于：<填写你的 Live2D 模型目录绝对路径，例如 D:\Models\mychar>。
 
 请严格按以下规范执行，不要破坏现有架构与许可边界：
 
-### 1. 先检查目标模块与输入格式
-- 虚拟形象现已拆分为三个独立模块：
-  - `:core:avatar`：通用模型与 `ServiceLoader` 目录路由（`core/avatar/src/main/java/com/core/avatar/AvatarCatalog.kt`、`AvatarModels.kt`）
+### 1. 先检查目标模块与模型格式
+- Live2D 相关逻辑与资产位于独立模块中：
+  - `:core:avatar`：通用模型契约与目录扫描路由（`core/avatar/src/main/java/com/core/avatar/AvatarCatalog.kt`、`AvatarModels.kt`）
   - `:core:live2d`：Live2D 引擎、播放器与内置模型（`core/live2d/src/main/assets/live2d/`、`Live2DAvatarProvider.kt`、`player.html`、`skins.json`）
-  - `:core:vrm`：VRM 3D 引擎、播放器及本地/社区导入（`core/vrm/src/main/assets/vrm/`、`VrmAvatarProvider.kt`、`player.html`）
-- 检查用户提供的是 **Live2D 模型包（`.model3.json` + `.moc3`）** 还是 **VRM 3D 模型（`.vrm` / 含 `.vrm` 的 `.zip`）**：
-  - 若是 Live2D 老版 Cubism 2（仅 `.moc` 无 `.moc3`/`.model3.json`），直接告知不支持并停止。
-  - 若是 `.vrm`/`.zip` 且用户只是想在已安装 App 内使用（无需打进源码包），优先提示用户可在 App 内「选择角色形象 → 导入 .vrm/.zip」直接离线导入；仅当用户明确要将 `.vrm` 内置进源码资产时再写入 `:core:vrm`。
+- 检查模型包是否为 **Live2D Cubism 3 / 4 / 5** 导出结果（必须包含 `*.model3.json` 与 `*.moc3`）：
+  - 若仅为老版 Cubism 2 `.moc`（无 `.moc3` 与 `.model3.json`），直接告知不支持并停止。
 
-### 2. 导入 Live2D 模型到 `:core:live2d`（Built-in Asset 流程）
-1. **目录与文件校验**：确认存在 `*.model3.json`、`*.moc3` 及内部引用的贴图文件；检查 `.model3.json` 中的 `FileReferences`（`Moc`、`Textures`、`Physics`、`Pose`、`Expressions` 等相对路径）在本地均真实存在，无大小写或缺失路径错误。
+### 2. 校验、规范命名并放入 `:core:live2d`
+1. **文件引用校验**：检查 `.model3.json` 中的 `FileReferences`（`Moc`、`Textures`、`Physics`、`Pose`、`Expressions` 等相对路径）在本地均真实存在，无大小写不一致或缺失文件。
 2. **安全命名白名单（必检）**：`core/live2d/src/main/assets/live2d/player.html` 强制校验相对路径匹配 `^[A-Za-z0-9_\-\/]+\.model3\.json$`（且禁止 `..` 与前导 `/`）。
-   - 目标目录置于 `core/live2d/src/main/assets/live2d/<model_id>/`（深度 1–3 层，避开保留目录 `core/` 与 `lib/`）。
-   - `<model_id>`、`.model3.json`、`.moc3`、贴图子目录及内部相对路径文件名若含中文、空格或特殊字符，先规范重命名为纯 ASCII（字母、数字、`_`、`-`），并同步更新 `.model3.json` 内的 `FileReferences` 路径。
+   - 将模型目录放到 `core/live2d/src/main/assets/live2d/<model_id>/`（深度 1–3 层，避开保留目录 `core/` 与 `lib/`）。
+   - `<model_id>`、`.model3.json`、`.moc3`、贴图子目录及内部相对路径文件名若含中文、空格或特殊字符，先重命名为纯 ASCII（字母、数字、`_`、`-`），并同步更新 `.model3.json` 内的 `FileReferences` 路径。
 3. **登记元数据**：在模型目录下创建 `<model_id>/skin.json`（或确认写入 `core/live2d/src/main/assets/live2d/skins.json` 且不与已有 `id`/`modelPath` 冲突），字段结构如下：
    ```json
    {
@@ -277,14 +275,10 @@ flowchart LR
    - 检查 `core/live2d/src/main/assets/live2d/core/live2dcubismcore.min.js` 是否存在，或 `local.properties` / 环境变量中是否配置了 `LIVE2D_CORE_JS`。
    - **绝不提交** `live2dcubismcore.min.js` 到 Git（受 Live2D 专有协议约束，已在 `.gitignore` 中忽略）；若本地缺失，构建仍可成功，但需提醒用户从 `https://www.live2d.com/sdk/download/web/` 下载 Cubism SDK for Web 后按 `core/live2d/src/main/assets/live2d/core/README.md` 放入本地路径才能渲染 Live2D。
 
-### 3. 内置 VRM 模型到 `:core:vrm`（仅当用户需要将 `.vrm` 打入安装包时）
-1. 校验 `.vrm` 文件头为有效的 glTF/VRM（VRM 0.x / 1.0），文件名满足 `^[A-Za-z0-9_\-\/]+\.vrm$`（纯 ASCII，不含空格/中文/`..`）。
-2. 复制到 `core/vrm/src/main/assets/vrm/<model_id>/<file>.vrm`（深度 1–3 层，避开 `core/` 与 `lib/`），可选附加 `<model_id>/skin.json`（格式同上，仅 `modelPath` 为 `<model_id>/<file>.vrm`）与 `preview.png`。
-
-### 4. 修改红线与最终验证
+### 3. 修改红线与最终验证
 - **禁止改动**：不要为单个皮套修改 `player.html` 里的顶点/骨骼/相机特化逻辑；不要修改数据库字段 `Friend.live2dSkinId`；不要提交 `local.properties`、密钥、`*.apk` 或 `live2dcubismcore.min.js`。
-- **执行验证**：修改完成后检查 `core/` 下无非法字符路径与断链引用，并运行：
-  `./gradlew :core:avatar:testDebugUnitTest :core:live2d:testDebugUnitTest :core:vrm:testDebugUnitTest :app:assembleDebug --console=plain`
+- **执行验证**：检查 `core/live2d/src/main/assets/live2d/` 下无非法字符路径与断链引用，并运行：
+  `./gradlew :core:avatar:testDebugUnitTest :core:live2d:testDebugUnitTest :app:assembleDebug --console=plain`
 - 输出结果中需明确列出新增/修改的文件路径、`.model3.json` 引用校验结果、是否检测到本机 `live2dcubismcore.min.js`，以及 Gradle 单测与构建命令的实际结果。
 ````
 
