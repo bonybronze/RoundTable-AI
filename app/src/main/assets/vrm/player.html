@@ -63,6 +63,7 @@ import { VRMLoaderPlugin, VRMUtils } from "./lib/three-vrm.module.min.js";
   var camera = null;
   var lookTarget = null;
   var currentVrm = null;
+  var currentAxes = null;
   var destroyed = false;
   var rafId = 0;
   var loadToken = 0;
@@ -174,20 +175,41 @@ import { VRMLoaderPlugin, VRMUtils } from "./lib/three-vrm.module.min.js";
     return vrm && vrm.humanoid ? vrm.humanoid.getNormalizedBoneNode(name) : null;
   }
 
+  function detectRigAxes(vrm) {
+    var isVrm0 = !!(vrm && vrm.meta && vrm.meta.metaVersion === "0");
+    var lFore = bone(vrm, "leftLowerArm");
+    var rFore = bone(vrm, "rightLowerArm");
+    var lDirX = (lFore && Math.abs(lFore.position.x) > 0.01) ? (lFore.position.x > 0 ? 1 : -1) : (isVrm0 ? -1 : 1);
+    var rDirX = (rFore && Math.abs(rFore.position.x) > 0.01) ? (rFore.position.x > 0 ? 1 : -1) : (isVrm0 ? 1 : -1);
+    var fwdZ = isVrm0 ? -1 : 1;
+    return {
+      isVrm0: isVrm0,
+      fwdZ: fwdZ,
+      // VRM0(-X左/+X右) 与 VRM1(+X左/-X右) 的骨骼方向相反：通过下臂局部向量符号自适应手臂下垂旋转方向
+      lArmDownSignZ: -lDirX,
+      rArmDownSignZ: -rDirX,
+      armFwdSignX: -fwdZ,
+      lForeFwdSignY: -lDirX * fwdZ,
+      rForeFwdSignY: -rDirX * fwdZ,
+      nodSignX: fwdZ
+    };
+  }
+
   function setBoneRot(vrm, name, x, y, z) {
     var node = bone(vrm, name);
     if (node) node.rotation.set(x, y, z);
   }
 
-  function applyRelaxedBasePose(vrm) {
+  function applyRelaxedBasePose(vrm, axes) {
     if (!vrm) return;
+    var a = axes || detectRigAxes(vrm);
     // 消除 VRM 默认 T-pose，让双臂自然下垂并轻微微曲
-    setBoneRot(vrm, "leftUpperArm", 0.05, -0.08, -1.16);
-    setBoneRot(vrm, "rightUpperArm", 0.05, 0.08, 1.16);
-    setBoneRot(vrm, "leftLowerArm", 0.04, -0.18, -0.06);
-    setBoneRot(vrm, "rightLowerArm", 0.04, 0.18, 0.06);
-    setBoneRot(vrm, "leftHand", 0.0, 0.0, -0.06);
-    setBoneRot(vrm, "rightHand", 0.0, 0.0, 0.06);
+    setBoneRot(vrm, "leftUpperArm", a.armFwdSignX * 0.06, 0, a.lArmDownSignZ * 1.18);
+    setBoneRot(vrm, "rightUpperArm", a.armFwdSignX * 0.06, 0, a.rArmDownSignZ * 1.18);
+    setBoneRot(vrm, "leftLowerArm", 0, a.lForeFwdSignY * 0.22, -a.lArmDownSignZ * 0.06);
+    setBoneRot(vrm, "rightLowerArm", 0, a.rForeFwdSignY * 0.22, -a.rArmDownSignZ * 0.06);
+    setBoneRot(vrm, "leftHand", 0, 0, -a.lArmDownSignZ * 0.05);
+    setBoneRot(vrm, "rightHand", 0, 0, -a.rArmDownSignZ * 0.05);
   }
 
   function computeModelFraming(vrm, previewMode) {
@@ -344,7 +366,8 @@ import { VRMLoaderPlugin, VRMUtils } from "./lib/three-vrm.module.min.js";
     } catch (e) {}
   }
 
-  function updatePose(vrm, now) {
+  function updatePose(vrm, axes, now) {
+    var a = axes || detectRigAxes(vrm);
     var breath = Math.sin(now * 0.0017);
     var sway = Math.sin(now * 0.0011);
     var actionAge = Math.max(0, now - actionStarted) / 1000;
@@ -356,46 +379,60 @@ import { VRMLoaderPlugin, VRMUtils } from "./lib/three-vrm.module.min.js";
     var spineX = breath * 0.015;
     var spineZ = sway * 0.02;
 
-    var lArmZ = -1.16 + breath * 0.025;
-    var rArmZ = 1.16 - breath * 0.025;
-    var lArmX = 0.05;
-    var rArmX = 0.05;
-    var lForeY = -0.18;
-    var rForeY = 0.18;
+    // 所有手臂角度以正向幅值定义：down 越大越贴近身体下垂（1.18 = 自然垂臂），越小越向两侧平举
+    var lDown = 1.18 - breath * 0.025;
+    var rDown = 1.18 - breath * 0.025;
+    var lFwd = 0.06;
+    var rFwd = 0.06;
+    var lElbow = 0.22;
+    var rElbow = 0.22;
+    var lCurl = 0.06;
+    var rCurl = 0.06;
 
     if (currentAction === "thinking") {
       headX += 0.10;
       headZ += -0.11 + Math.sin(now * 0.0018) * 0.03;
       headY += -0.08;
       spineZ += -0.025;
-      rArmX = -0.35; rArmZ = 0.92; rForeY = 0.75;
+      rDown = 0.96;
+      rFwd = 0.32;
+      rElbow = 0.72;
+      rCurl = 0.38;
     } else if (currentAction === "greeting") {
       var wave = Math.sin(actionAge * 6.8);
       headZ += 0.08 * env;
-      lArmZ = -1.16 + 0.55 * env;
-      lForeY = -0.18 - (0.65 + 0.35 * wave) * env;
+      lDown = 1.18 - 0.55 * env;
+      lFwd = 0.06 + 0.16 * env;
+      lElbow = 0.22 + (0.62 + 0.28 * wave) * env;
+      lCurl = 0.06 + 0.28 * env;
     } else if (currentAction === "celebrating") {
       var bounce = Math.abs(Math.sin(actionAge * 4.8)) * env;
       headX += -0.08 * bounce;
       spineX += -0.05 * bounce;
-      lArmZ = -1.16 + 0.42 * bounce;
-      rArmZ = 1.16 - 0.42 * bounce;
-      lForeY = -0.18 - 0.45 * bounce;
-      rForeY = 0.18 + 0.45 * bounce;
+      lDown = 1.18 - 0.40 * bounce;
+      rDown = 1.18 - 0.40 * bounce;
+      lFwd = 0.06 + 0.20 * bounce;
+      rFwd = 0.06 + 0.20 * bounce;
+      lElbow = 0.22 + 0.42 * bounce;
+      rElbow = 0.22 + 0.42 * bounce;
     } else if (currentAction === "speaking" || currentAction === "explaining") {
       var talk = Math.max(speechMix, env * 0.75);
       var beat = Math.sin(now * 0.0042);
       headX += -0.04 * beat * talk;
       headZ += 0.04 * Math.sin(now * 0.0023) * talk;
-      lArmZ += 0.12 * talk;
-      rArmZ -= 0.14 * talk;
-      lForeY -= (0.28 + 0.12 * beat) * talk;
-      rForeY += (0.34 - 0.14 * beat) * talk;
+      lDown -= 0.10 * talk;
+      rDown -= 0.12 * talk;
+      lFwd += (0.14 + 0.05 * beat) * talk;
+      rFwd += (0.16 - 0.05 * beat) * talk;
+      lElbow += (0.28 + 0.10 * beat) * talk;
+      rElbow += (0.34 - 0.12 * beat) * talk;
     } else if (currentAction === "comforting") {
       headZ += -0.10 * env;
       headX += 0.05 * env;
-      lArmZ += 0.12 * env;
-      rArmZ -= 0.12 * env;
+      lDown -= 0.10 * env;
+      rDown -= 0.10 * env;
+      lFwd += 0.14 * env;
+      rFwd += 0.14 * env;
     } else if (currentAction === "working") {
       headX += 0.08;
       headY += Math.sin(actionAge * 2.2) * 0.05;
@@ -407,14 +444,14 @@ import { VRMLoaderPlugin, VRMUtils } from "./lib/three-vrm.module.min.js";
     else if (currentExpression === "F07") { headX += 0.08; headZ += -0.10; }
     else if (currentExpression === "F04" || currentExpression === "F08") { headX += 0.09; spineX += 0.02; }
 
-    setBoneRot(vrm, "spine", spineX, 0, spineZ);
-    setBoneRot(vrm, "chest", breath * 0.018, 0, 0);
-    setBoneRot(vrm, "neck", headX * 0.35, headY * 0.35, headZ * 0.35);
-    setBoneRot(vrm, "head", headX * 0.65, headY * 0.65, headZ * 0.65);
-    setBoneRot(vrm, "leftUpperArm", lArmX, -0.08, lArmZ);
-    setBoneRot(vrm, "rightUpperArm", rArmX, 0.08, rArmZ);
-    setBoneRot(vrm, "leftLowerArm", 0.04, lForeY, -0.06);
-    setBoneRot(vrm, "rightLowerArm", 0.04, rForeY, 0.06);
+    setBoneRot(vrm, "spine", a.nodSignX * spineX, 0, a.fwdZ * spineZ);
+    setBoneRot(vrm, "chest", a.nodSignX * breath * 0.018, 0, 0);
+    setBoneRot(vrm, "neck", a.nodSignX * headX * 0.35, headY * 0.35, a.fwdZ * headZ * 0.35);
+    setBoneRot(vrm, "head", a.nodSignX * headX * 0.65, headY * 0.65, a.fwdZ * headZ * 0.65);
+    setBoneRot(vrm, "leftUpperArm", a.armFwdSignX * lFwd, 0, a.lArmDownSignZ * lDown);
+    setBoneRot(vrm, "rightUpperArm", a.armFwdSignX * rFwd, 0, a.rArmDownSignZ * rDown);
+    setBoneRot(vrm, "leftLowerArm", 0, a.lForeFwdSignY * lElbow, -a.lArmDownSignZ * lCurl);
+    setBoneRot(vrm, "rightLowerArm", 0, a.rForeFwdSignY * rElbow, -a.rArmDownSignZ * rCurl);
 
     if (lookTarget && camera) {
       if (now > idleGaze.nextAt) {
@@ -438,7 +475,7 @@ import { VRMLoaderPlugin, VRMUtils } from "./lib/three-vrm.module.min.js";
     lastTime = now;
 
     if (currentVrm) {
-      updatePose(currentVrm, now);
+      updatePose(currentVrm, currentAxes, now);
       updateExpressions(currentVrm, dt, now);
       try { currentVrm.update(dt); } catch (e) {}
     }
@@ -481,10 +518,11 @@ import { VRMLoaderPlugin, VRMUtils } from "./lib/three-vrm.module.min.js";
         });
 
         currentVrm = vrm;
+        currentAxes = detectRigAxes(vrm);
         if (vrm.lookAt && lookTarget) {
           vrm.lookAt.target = lookTarget;
         }
-        applyRelaxedBasePose(vrm);
+        applyRelaxedBasePose(vrm, currentAxes);
         scene.add(vrm.scene);
         try { vrm.update(0.016); } catch (e) {}
         fitModel();
@@ -574,7 +612,8 @@ import { VRMLoaderPlugin, VRMUtils } from "./lib/three-vrm.module.min.js";
         try { VRMUtils.rotateVRM0(vrm); } catch (e) {}
 
         currentVrm = vrm;
-        applyRelaxedBasePose(vrm);
+        currentAxes = detectRigAxes(vrm);
+        applyRelaxedBasePose(vrm, currentAxes);
         var em = vrm.expressionManager;
         if (em) {
           try { em.setValue("happy", 0.25); } catch (e) {}
