@@ -11,6 +11,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.core.persona.PersonaCatalog
+import com.core.avatar.AvatarCatalog
 import com.core.ai.model.ModelPrices
 import com.core.ai.model.VoiceCatalog
 import com.core.repository.settings.AIProviderCatalog
@@ -103,8 +104,10 @@ fun AgentRoute(
                         allowPaid = allowPaid
                     )
                 },
+                live2dSkins = state.live2dSkins,
+                defaultLive2dSkinId = state.defaultLive2dSkinId,
                 onOpenSettings = onOpenSettings,
-                onSubmit = { name, role, prompt, avatarBytes, thinking, voiceId, ttsConfigId ->
+                onSubmit = { name, role, prompt, avatarBytes, thinking, voiceId, ttsConfigId, live2dSkinId ->
                     val friend = viewModel.createFriend(
                         name = name,
                         role = role,
@@ -112,7 +115,8 @@ fun AgentRoute(
                         avatarBytes = avatarBytes,
                         thinkingEnabled = thinking,
                         voiceId = voiceId,
-                        ttsConfigId = ttsConfigId
+                        ttsConfigId = ttsConfigId,
+                        live2dSkinId = live2dSkinId
                     )
                     if (friend != null) {
                         screen = AgentScreen.Chat(friend.id)
@@ -139,6 +143,17 @@ fun AgentRoute(
                     isSending = state.isSending,
                     streaming = state.streaming,
                     error = state.error,
+                    live2dEnabled = state.live2dEnabled,
+                    onToggleLive2d = viewModel::setLive2dEnabled,
+                    live2dSkinId = friend.live2dSkinId,
+                    live2dSkins = state.live2dSkins,
+                    defaultLive2dSkinId = state.defaultLive2dSkinId,
+                    onSelectLive2dSkin = { skinId ->
+                        viewModel.setFriendLive2dSkin(friend.id, skinId)
+                    },
+                    onSetDefaultLive2dSkin = { skinId ->
+                        viewModel.setDefaultLive2dSkin(skinId)
+                    },
                     onInputChange = viewModel::updateInput,
                     onSend = viewModel::send,
                     onStop = viewModel::stopReply,
@@ -184,6 +199,11 @@ fun AgentRoute(
                     onRefreshBalance = { viewModel.loadBalance(friend.brand, friend.model) },
                     onEdit = { screen = AgentScreen.Edit(friend.id) },
                     voiceLabel = VoiceCatalog.labelOf(friend.ttsConfigId, friend.voiceId),
+                    live2dSkinLabel = AvatarCatalog.displayLabel(
+                        skins = state.live2dSkins,
+                        friendSkinId = friend.live2dSkinId,
+                        defaultSkinId = state.defaultLive2dSkinId
+                    ),
                 )
             }
         }
@@ -216,7 +236,7 @@ fun AgentRoute(
                     isLoadingModels = state.isLoadingModels,
                     onModelSelect = viewModel::selectModel,
                     onCancel = returnFromEdit,
-                    onSubmit = { name, role, prompt, avatarBytes, thinking, voiceId, ttsConfigId ->
+                    onSubmit = { name, role, prompt, avatarBytes, thinking, voiceId, ttsConfigId, live2dSkinId ->
                         viewModel.saveFriendEdits(
                             friendId = friend.id,
                             name = name,
@@ -227,7 +247,8 @@ fun AgentRoute(
                             voiceId = voiceId,
                             ttsConfigId = ttsConfigId,
                             brand = selectedBrand,
-                            model = selectedModel
+                            model = selectedModel,
+                            live2dSkinId = live2dSkinId
                         )
                         returnFromEdit()
                     },
@@ -240,6 +261,9 @@ fun AgentRoute(
                     initialThinking = friend.thinkingEnabled,
                     initialVoiceId = friend.voiceId,
                     initialTtsConfigId = friend.ttsConfigId,
+                    initialLive2dSkinId = friend.live2dSkinId,
+                    live2dSkins = state.live2dSkins,
+                    defaultLive2dSkinId = state.defaultLive2dSkinId,
                     editing = true,
                     modelLabel = "${friend.brand} · ${friend.model}",
                     personas = PersonaCatalog.all,

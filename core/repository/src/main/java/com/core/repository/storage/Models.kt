@@ -36,6 +36,8 @@ data class StoredFriend(
     val voiceId: String? = null,
     /** 朗读用哪套 TTS 配置（TTSProvider.id）。null = 默认配置。 */
     val ttsConfigId: String? = null,
+    /** 内置 Live2D 皮套 id。null = 跟随默认皮套。 */
+    val live2dSkinId: String? = null,
     val messages: List<StoredMessage> = emptyList()
 )
 
@@ -83,7 +85,8 @@ internal fun StoredFriend.toEntity(): FriendEntity = FriendEntity(
     thinkingEnabled = thinkingEnabled,
     avatarPath = avatarPath,
     voiceId = voiceId,
-    ttsConfigId = ttsConfigId
+    ttsConfigId = ttsConfigId,
+    live2dSkinId = live2dSkinId
 )
 
 internal fun StoredMessage.toEntity(friendId: String): FriendMessageEntity = FriendMessageEntity(
@@ -105,6 +108,7 @@ internal fun FriendWithMessages.toStored(): StoredFriend = StoredFriend(
     avatarPath = friend.avatarPath,
     voiceId = friend.voiceId,
     ttsConfigId = friend.ttsConfigId,
+    live2dSkinId = friend.live2dSkinId,
     messages = messages.sortedBy { it.id }.map {
         StoredMessage(role = it.role, content = it.content, reasoning = it.reasoning)
     }

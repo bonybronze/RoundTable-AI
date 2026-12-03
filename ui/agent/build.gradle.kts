@@ -11,6 +11,7 @@ android {
 dependencies {
     implementation(project(":ui:common"))
     implementation(project(":core:ai"))
+    implementation(project(":core:avatar"))
     implementation(project(":core:common"))
     implementation(project(":core:persona"))
     implementation(platform(libs.androidx.compose.bom))

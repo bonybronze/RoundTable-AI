@@ -24,8 +24,8 @@ android {
         applicationId = "com.yetote.aifriend"
         minSdk = 24
         targetSdk = 36
-        versionCode = 116
-        versionName = "0.0.116"
+        versionCode = 124
+        versionName = "0.0.124"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
@@ -68,6 +68,9 @@ dependencies {
     implementation(project(":feature:home"))
     implementation(project(":core:common"))
     implementation(project(":core:repository"))
+    implementation(project(":core:avatar"))
+    implementation(project(":core:live2d"))
+    implementation(project(":core:vrm"))
     implementation(platform(libs.androidx.compose.bom))
     implementation(libs.androidx.activity.compose)
     implementation(libs.androidx.compose.material3)

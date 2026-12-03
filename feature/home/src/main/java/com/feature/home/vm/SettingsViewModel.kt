@@ -348,11 +348,27 @@ class SettingsViewModel(application: Application) : BaseViewModel(application) {
         _state.value = _state.value.copy(groupNameInput = value, error = null)
     }
 
-    /** 在当前自定义中转站下新增一个分组令牌。 */
-    fun addGroup() {
-        val providerId = _state.value.selectedProvider?.customId ?: return
+    /** 在当前自定义中转站下新增一个分组令牌（支持同时填入分组名称与 API Key）。 */
+    fun addGroup(name: String = "", apiKey: String = "") {
+        val current = _state.value
+        val providerId = current.selectedProvider?.customId ?: return
+        val provider = AIProviderCatalog.byId(providerId) ?: return
+        val trimmedName = name.trim().take(20)
+        val trimmedKey = apiKey.trim()
+        if (trimmedName.isNotBlank() &&
+            settings.custom.groupsOf(providerId).any { it.name.equals(trimmedName, ignoreCase = true) }
+        ) {
+            _state.value = current.copy(error = "分组名称「$trimmedName」已存在")
+            return
+        }
         viewModelScope.launch {
-            val created = withContext(Dispatchers.IO) { settings.custom.addGroup(providerId) }
+            val created = withContext(Dispatchers.IO) {
+                settings.custom.addGroup(
+                    providerId = providerId,
+                    preferredName = trimmedName.ifBlank { null },
+                    apiKey = trimmedKey,
+                )
+            }
             if (created == null) {
                 _state.value = _state.value.copy(error = "新增分组失败，请重试")
                 return@launch
@@ -360,31 +376,45 @@ class SettingsViewModel(application: Application) : BaseViewModel(application) {
             settings.custom.byId(providerId)?.let { saved = saved + (providerId to it.toCredential()) }
             refreshProviderOptions()
             selectGroup(created.id)
+            if (trimmedKey.isNotBlank()) {
+                val baseUrl = _state.value.baseUrlInput.trim()
+                    .ifBlank { saved[providerId]?.baseUrl.orEmpty() }
+                    .ifBlank { provider.baseUrl }
+                    .trimEnd('/')
+                if (baseUrl.isNotBlank() && validateBaseUrl(baseUrl) == null && provider.hasModelList) {
+                    verifyAndSave()
+                }
+            }
         }
     }
 
-    /** 修改当前选中分组的名称；组 ID 不变，已有好友完全不受影响。 */
-    fun renameGroup() {
+    /** 修改指定（或当前选中）分组的名称；组 ID 不变，已有好友完全不受影响。 */
+    fun renameGroup(groupId: String? = null, newName: String? = null) {
         val current = _state.value
         val providerId = current.selectedProvider?.customId ?: return
-        val groupId = current.selectedGroup?.id ?: return
-        val newName = current.groupNameInput.trim()
-        if (newName.isBlank()) {
+        val targetGroupId = groupId ?: current.selectedGroup?.id ?: return
+        val trimmedName = (newName ?: current.groupNameInput).trim()
+        if (trimmedName.isBlank()) {
             _state.value = current.copy(error = "分组名称不能为空")
             return
         }
         viewModelScope.launch {
-            val ok = withContext(Dispatchers.IO) { settings.custom.renameGroup(providerId, groupId, newName) }
+            val ok = withContext(Dispatchers.IO) { settings.custom.renameGroup(providerId, targetGroupId, trimmedName) }
             if (!ok) {
                 _state.value = _state.value.copy(error = "保存组名失败：可能与其他分组重名")
                 return@launch
             }
             settings.custom.byId(providerId)?.let { saved = saved + (providerId to it.toCredential()) }
             val updatedGroups = uiGroupsOf(providerId)
+            val resolvedName = updatedGroups.firstOrNull { it.id == targetGroupId }?.name ?: trimmedName
             _state.value = _state.value.copy(
                 providers = AIProviderCatalog.all.map { it.toOption() },
                 groups = updatedGroups,
-                groupNameInput = updatedGroups.firstOrNull { it.id == groupId }?.name ?: newName,
+                groupNameInput = if (_state.value.selectedGroup?.id == targetGroupId) {
+                    resolvedName
+                } else {
+                    _state.value.groupNameInput
+                },
                 error = null,
             )
         }
@@ -1036,6 +1066,7 @@ class SettingsViewModel(application: Application) : BaseViewModel(application) {
         customId = id.takeIf { AIProviderCatalog.isCustom(it) },
         accessKeyLabel = accessKeyLabel,
         hasAccessKey = saved[id]?.accessKeyId?.isNotBlank() == true,
+        groups = uiGroupsOf(id),
     )
 
     /** Key 只露头尾各 4 位，够用户认出是哪把，又不至于被旁人瞥去。 */

@@ -27,6 +27,9 @@ dependencyResolutionManagement {
 rootProject.name = "AIFriend"
 include(":app")
 include(":core:ai")
+include(":core:avatar")
+include(":core:live2d")
+include(":core:vrm")
 include(":feature:werewolf")
 include(":ui:werewolf")
 include(":feature:undercover")

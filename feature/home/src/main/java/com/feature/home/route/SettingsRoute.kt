@@ -97,7 +97,6 @@ fun SettingsRoute(
             onGroupSelect = viewModel::selectGroup,
             onAddGroup = viewModel::addGroup,
             onDeleteGroup = viewModel::deleteGroup,
-            onGroupNameChange = viewModel::setGroupNameInput,
             onRenameGroup = viewModel::renameGroup,
             onOpenConsole = { providerId ->
                 val url = AIProviderCatalog.byId(providerId)?.consoleUrl.orEmpty()

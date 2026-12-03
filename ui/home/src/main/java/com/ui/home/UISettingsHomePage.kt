@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -20,9 +21,15 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -67,6 +74,8 @@ fun UISettingsHomePage(
     userAvatarPath: String? = null,
     onPickUserAvatar: () -> Unit = {},
 ) {
+    var showNoticesDialog by remember { mutableStateOf(false) }
+
     UIGradientBackground(modifier = Modifier.pageInsetsTop()) {
         Column(
             modifier = Modifier
@@ -146,6 +155,25 @@ fun UISettingsHomePage(
                     onSelect = onThemeModeSelect
                 )
 
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    text = "关于与许可",
+                    fontSize = 11.5.sp,
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = 0.6.sp,
+                    color = UIFriendBarItemMetaColor,
+                    modifier = Modifier.padding(horizontal = 4.dp)
+                )
+                SettingsEntry(
+                    badge = "声",
+                    badgeBg = UIAtelierSand,
+                    badgeTint = UIFriendBarTitleColor,
+                    title = "第三方许可与声明",
+                    subtitle = "Live2D Cubism SDK、PixiJS 等开源与合规声明",
+                    configured = null,
+                    onClick = { showNoticesDialog = true }
+                )
+
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -170,6 +198,10 @@ fun UISettingsHomePage(
             }
         }
     }
+
+    if (showNoticesDialog) {
+        ThirdPartyNoticesDialog(onDismiss = { showNoticesDialog = false })
+    }
 }
 
 @Composable
@@ -179,7 +211,7 @@ private fun SettingsEntry(
     badgeTint: Color,
     title: String,
     subtitle: String,
-    configured: Boolean,
+    configured: Boolean?,
     onClick: () -> Unit,
 ) {
     Row(
@@ -213,39 +245,41 @@ private fun SettingsEntry(
                     fontWeight = FontWeight.Bold,
                     color = UIFriendBarTitleColor
                 )
-                Spacer(Modifier.width(8.dp))
-                if (configured) {
-                    Row(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(50))
-                            .background(UIAtelierJadeBg)
-                            .padding(horizontal = 7.dp, vertical = 2.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Box(
+                if (configured != null) {
+                    Spacer(Modifier.width(8.dp))
+                    if (configured) {
+                        Row(
                             modifier = Modifier
-                                .size(5.dp)
-                                .background(UIFriendBarOnlineGreen, CircleShape)
-                        )
-                        Spacer(Modifier.width(4.dp))
+                                .clip(RoundedCornerShape(50))
+                                .background(UIAtelierJadeBg)
+                                .padding(horizontal = 7.dp, vertical = 2.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(5.dp)
+                                    .background(UIFriendBarOnlineGreen, CircleShape)
+                            )
+                            Spacer(Modifier.width(4.dp))
+                            Text(
+                                text = "已配置",
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = UIAtelierJade
+                            )
+                        }
+                    } else {
                         Text(
-                            text = "已配置",
+                            text = "待配置",
                             fontSize = 10.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = UIAtelierJade
+                            fontWeight = FontWeight.Medium,
+                            color = UIFriendBarItemMetaColor,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(50))
+                                .background(UIAtelierSand)
+                                .padding(horizontal = 7.dp, vertical = 2.dp)
                         )
                     }
-                } else {
-                    Text(
-                        text = "待配置",
-                        fontSize = 10.sp,
-                        fontWeight = FontWeight.Medium,
-                        color = UIFriendBarItemMetaColor,
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(50))
-                            .background(UIAtelierSand)
-                            .padding(horizontal = 7.dp, vertical = 2.dp)
-                    )
                 }
             }
             Spacer(Modifier.height(4.dp))
@@ -351,5 +385,72 @@ private fun ThemeModeCard(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun ThirdPartyNoticesDialog(onDismiss: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Text(
+                text = "第三方许可与声明",
+                fontSize = 16.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = UIFriendBarTitleColor
+            )
+        },
+        text = {
+            Column(
+                modifier = Modifier
+                    .heightIn(max = 360.dp)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                NoticeBlock(
+                    title = "Live2D Cubism SDK Core",
+                    body = "Copyright © Live2D Inc. All rights reserved.\n遵循 Live2D Proprietary Software License Agreement。源码仓库不直接分发专有运行时，仅随已构建应用按许可条款使用；“Live2D” 与 “Cubism” 为 Live2D Inc. 商标。"
+                )
+                NoticeBlock(
+                    title = "PixiJS (v6.5.10)",
+                    body = "Copyright (c) 2013-2023 Mathew Groves, Chad Engler\nLicensed under the MIT License."
+                )
+                NoticeBlock(
+                    title = "pixi-live2d-display (v0.4.0)",
+                    body = "Copyright (c) 2020 guansss\nLicensed under the MIT License."
+                )
+                NoticeBlock(
+                    title = "Three.js (v0.170.0) & @pixiv/three-vrm (v3.6.1)",
+                    body = "Copyright © three.js authors / Copyright (c) 2019-2024 pixiv Inc.\nLicensed under the MIT License."
+                )
+                NoticeBlock(
+                    title = "内置 Live2D 模型资源",
+                    body = "内置角色模型均由本项目制作（MOC3 v5），人物造型为对应大模型拟人化主题创作，非官方品牌角色，也不包含 Live2D 官方示例模型。"
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) {
+                Text("关闭")
+            }
+        }
+    )
+}
+
+@Composable
+private fun NoticeBlock(title: String, body: String) {
+    Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+        Text(
+            text = title,
+            fontSize = 13.sp,
+            fontWeight = FontWeight.Bold,
+            color = UIFriendBarTitleColor
+        )
+        Text(
+            text = body,
+            fontSize = 12.sp,
+            lineHeight = 17.sp,
+            color = UIFriendBarItemSubtitleColor
+        )
     }
 }

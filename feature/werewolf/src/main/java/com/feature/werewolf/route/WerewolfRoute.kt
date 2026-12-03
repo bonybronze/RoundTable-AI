@@ -10,6 +10,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.Saver
@@ -18,6 +19,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.core.avatar.AvatarCatalog
+import com.core.avatar.AvatarSkin
 import com.feature.werewolf.contract.WerewolfScreen
 import com.feature.werewolf.export.WerewolfExport
 import com.feature.werewolf.engine.SeatTiming
@@ -33,7 +36,9 @@ import com.feature.werewolf.game.WerewolfSpeechLength
 import com.feature.werewolf.game.WerewolfTurnLimit
 import com.feature.werewolf.vm.WerewolfViewModel
 import com.feature.werewolf.vm.recastCandidates
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import com.ui.werewolf.UIWerewolfHistoryScreen
 import com.ui.werewolf.UIWerewolfPaceSheet
 import com.ui.werewolf.UIWerewolfSwapSeatDialog
@@ -293,6 +298,20 @@ fun WerewolfRoute(
     }
     // 座位 → 好友头像。牌桌上认人主要靠头像，名字在 60dp 里会被截断。
     val avatars = remember(friends) { friends.associate { it.id to it.avatarPath } }
+    val catalogVersion by AvatarCatalog.version.collectAsState()
+    val live2dSkins by produceState(initialValue = emptyList<AvatarSkin>(), context, catalogVersion) {
+        value = withContext(Dispatchers.IO) { AvatarCatalog.all(context) }
+    }
+    // 仅当 AI 好友主动绑定了形象皮套（live2dSkinId 非空）时才展示皮套舞台；未绑皮套仍走气泡展示。
+    val skinPaths = remember(friends, live2dSkins) {
+        friends.associate { friend ->
+            val explicitId = friend.live2dSkinId?.takeIf { it.isNotBlank() }
+            val path = explicitId?.let { id ->
+                AvatarCatalog.resolve(live2dSkins, id)?.modelPath
+            }
+            friend.id to path
+        }
+    }
     val records = remember(summaries) { summaries.map { it.toRecord() } }
     val preset = PRESETS.firstOrNull { it.key == presetKey } ?: PRESETS.first()
     // 导演模式的身份名额：按板子构成列出，再扣掉已经指定出去的数量。
@@ -406,8 +425,8 @@ fun WerewolfRoute(
     val replay = replayState
     if (replay != null) {
         UIWerewolfTableScreen(
-            live = remember(replay, avatars, autoSpeak, speechReady) {
-                replay.toLive(avatars, autoSpeak, speechReady)
+            live = remember(replay, avatars, autoSpeak, speechReady, skinPaths) {
+                replay.toLive(avatars, autoSpeak, speechReady, skinPaths)
             },
             onExit = viewModel::closeReplay,
             onToggleSpeak = {
@@ -695,6 +714,7 @@ fun WerewolfRoute(
                         timeoutNotice = timeoutNotice,
                         timeoutAt = state.lastTimeout?.at ?: 0L,
                         retry = retryUi,
+                        skinPaths = skinPaths,
                     ),
                     // 牌桌左上角的返回 = 收起牌桌回列表，不是退出狼人杀
                     onExit = {

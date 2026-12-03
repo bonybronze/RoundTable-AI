@@ -106,6 +106,7 @@ fun UIFriendInfoScreen(
     onRefreshBalance: () -> Unit = {},
     onEdit: () -> Unit,
     voiceLabel: String? = null,
+    live2dSkinLabel: String? = null,
 ) {
     var cropUri by remember { mutableStateOf<Uri?>(null) }
     val avatarPicker = rememberLauncherForActivityResult(
@@ -404,6 +405,9 @@ fun UIFriendInfoScreen(
                         InfoRow(label = "模型", value = model, mono = true)
                         if (!voiceLabel.isNullOrBlank()) {
                             InfoRow(label = "朗读音色", value = voiceLabel)
+                        }
+                        if (!live2dSkinLabel.isNullOrBlank()) {
+                            InfoRow(label = "形象皮套", value = live2dSkinLabel)
                         }
                     }
 
