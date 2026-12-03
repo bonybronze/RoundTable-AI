@@ -29,7 +29,9 @@ data class UIProviderOption(
      */
     val accessKeyLabel: String? = null,
     /** 已经填过第二对凭证。 */
-    val hasAccessKey: Boolean = false
+    val hasAccessKey: Boolean = false,
+    /** 自定义接口下的各令牌分组（内置厂商恒为空）。 */
+    val groups: List<UIProviderGroup> = emptyList(),
 )
 
 /** 设置页模型列表里的一项：id + 可选价格。 */

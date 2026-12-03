@@ -1,43 +1,61 @@
 package com.ui.agent
 
-import com.ui.common.pageInsets
-import com.ui.common.UIAvatar
-import com.ui.common.UIMarkdownText
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateIntOffsetAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.systemBars
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Send
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Stop
+import androidx.compose.material.icons.outlined.Checkroom
+import androidx.compose.material.icons.outlined.Person
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -49,44 +67,67 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.core.ai.model.ChatMessage
 import com.core.ai.model.TokenUsage
+import com.core.avatar.AvatarCatalog
+import com.core.avatar.AvatarSkin
+import com.core.common.emotion.Emotion
+import com.core.common.emotion.EmotionDetector
+import com.ui.agent.live2d.Live2DActionDetector
+import com.ui.agent.live2d.MangaSideBubbles
+import com.ui.agent.live2d.tailThoughtSnippet
+import com.ui.common.UIAvatar
+import com.ui.common.UIMarkdownText
+import com.ui.common.pageInsets
+import com.ui.common.pageInsetsBottom
+import com.ui.common.stableInsets
 import com.ui.common.theme.UIActionBrush
 import com.ui.common.theme.UIAtelierSand
 import com.ui.common.theme.UIBlobBlue
 import com.ui.common.theme.UIBubbleUserBrush
 import com.ui.common.theme.UIChatErrorBg
 import com.ui.common.theme.UIChatSendDisabled
+import com.ui.common.theme.UIChatUserBubble
 import com.ui.common.theme.UIComposerHeight
-import com.ui.common.theme.UIFieldFill
-import com.ui.common.theme.UIGlassBar
-import com.ui.common.theme.UIGlassStroke
-import com.ui.common.theme.UIGlassSurfaceStrong
-import com.ui.common.theme.UIGradientBackground
-import com.ui.common.theme.UIRadiusCard
-import com.ui.common.theme.UIRadiusBubble
-import com.ui.common.theme.UIRadiusBubbleTail
-import com.ui.common.theme.UIRadiusControl
-import com.ui.common.theme.UIShadowSoft
-import com.ui.common.theme.uiCard
-import com.ui.common.theme.uiControl
-import com.ui.common.theme.uiHairlineBottom
 import com.ui.common.theme.UIFriendBarItemMetaColor
 import com.ui.common.theme.UIFriendBarRed
 import com.ui.common.theme.UIFriendBarTagBgBlue
 import com.ui.common.theme.UIFriendBarTagTextBlue
 import com.ui.common.theme.UIFriendBarTitleColor
+import com.ui.common.theme.UIGlassStroke
+import com.ui.common.theme.UIGlassSurface
+import com.ui.common.theme.UIGlassSurfaceStrong
+import com.ui.common.theme.UIGradientBackground
+import com.ui.common.theme.UIIsDarkTheme
+import com.ui.common.theme.UIRadiusBubble
+import com.ui.common.theme.UIRadiusBubbleTail
+import com.ui.common.theme.UIRadiusCard
+import com.ui.common.theme.UIRadiusControl
+import com.ui.common.theme.UIShadowSoft
+import com.ui.common.theme.uiCard
+import com.ui.common.theme.uiControl
+import com.ui.common.theme.uiHairlineBottom
+import kotlinx.coroutines.delay
 
 /**
  * 聊天顶栏里模型标签的宽度上限。
@@ -95,7 +136,22 @@ import com.ui.common.theme.UIFriendBarTitleColor
  * 而标签是「补充信息」，名字才是主体。120dp 够放
  * `DeepSeek-V3.1-Terminus` 这种真实 id 的主要部分，再多就把角色名挤没了。
  */
-private val CHAT_TAG_MAX_WIDTH = 120.dp
+private val CHAT_TAG_MAX_WIDTH = 92.dp
+
+@Composable
+private fun stageHaloBrush(): Brush {
+    val center = if (UIIsDarkTheme) {
+        Color(0xFF7B9EFF).copy(alpha = 0.16f)
+    } else {
+        Color.White.copy(alpha = 0.34f)
+    }
+    val mid = if (UIIsDarkTheme) {
+        Color(0xFF9F7BFF).copy(alpha = 0.05f)
+    } else {
+        Color.White.copy(alpha = 0.08f)
+    }
+    return Brush.radialGradient(colors = listOf(center, mid, Color.Transparent))
+}
 
 @Composable
 fun UIFriendChatPage(
@@ -118,138 +174,508 @@ fun UIFriendChatPage(
     onStop: () -> Unit,
     onBack: () -> Unit,
     onRetry: () -> Unit,
-    onAvatarClick: () -> Unit
+    onAvatarClick: () -> Unit,
+    live2dEnabled: Boolean = true,
+    onToggleLive2d: (Boolean) -> Unit = {},
+    live2dSkinId: String? = null,
+    live2dSkins: List<AvatarSkin> = emptyList(),
+    defaultLive2dSkinId: String? = null,
+    onSelectLive2dSkin: (String?) -> Unit = {},
+    onSetDefaultLive2dSkin: ((String) -> Unit)? = null
 ) {
-    UIGradientBackground(modifier = Modifier.pageInsets()) {
-        Column(
-            modifier = Modifier.fillMaxSize()
-        ) {
-            ChatTopBar(
-                friendName = friendName,
-                role = role,
-                model = model,
-                avatarPath = avatarPath,
-                onBack = onBack,
-                // 顶栏头像只负责「打开信息页」，相册留在信息页那一层触发
-                onAvatarClick = onAvatarClick
-            )
+    val liveThinking = streaming?.reasoning.orEmpty()
+    val streamingReply = streaming?.content.orEmpty()
+    val lastThinking = remember(messages) {
+        messages.lastOrNull { it.role == ChatMessage.ASSISTANT }?.reasoning.orEmpty()
+    }
 
-            val listState = rememberLazyListState()
-            // 流式期间没有「新消息」，只有同一条在变长：用可见条目数算目标位置会停在原地，
-            // 所以下面还要跟着 streaming 的长度滚
-            val streamingLength = streaming?.content?.length ?: 0
-            val totalItems = messages.size +
-                (if (streaming != null || isSending) 1 else 0) +
-                (if (error != null) 1 else 0)
-            var didInitialScroll by remember { mutableStateOf(false) }
-            var listHeight by remember { mutableIntStateOf(0) }
+    val latestAssistantMessage = remember(messages) {
+        messages.lastOrNull { it.role == ChatMessage.ASSISTANT }
+    }
 
-            LaunchedEffect(messages.size, isSending, error, streamingLength) {
-                if (totalItems <= 0) return@LaunchedEffect
-                val target = totalItems - 1
-                when {
-                    !didInitialScroll -> {
-                        listState.scrollToItem(target)
-                        didInitialScroll = true
-                    }
-                    // 流式期间每 60ms 就来一次。这里必须瞬时跟随：
-                    // 用动画的话每次更新都会把上一段动画打断重来，看起来像卡住不动
-                    streamingLength > 0 -> listState.scrollToItem(target)
-                    else -> listState.animateScrollToItem(target)
-                }
-            }
+    // 情绪优先采用 AI 显式输出的表情标签，缺失时退回本地关键词推断
+    val explicitEmotion = remember(streaming?.emotion, latestAssistantMessage?.emotion, streamingReply) {
+        Emotion.fromKey(streaming?.emotion)
+            ?: Emotion.fromKey(latestAssistantMessage?.emotion).takeIf { streamingReply.isBlank() }
+    }
+    val emotion = remember(explicitEmotion, latestAssistantMessage?.content, streamingReply) {
+        val sample = streamingReply.takeIf { it.isNotBlank() } ?: latestAssistantMessage?.content
+        explicitEmotion ?: EmotionDetector.detect(sample)
+    }
 
-            // 键盘弹出/收起会连续改变列表高度：直接跟随，不要每帧重启动画，否则会「顿」一下
-            LaunchedEffect(listHeight) {
-                if (listHeight > 0 && totalItems > 0) {
-                    listState.scrollToItem(totalItems - 1)
-                }
-            }
+    // 口型驱动：流式出字时实时张合；非流式返回时在消息落地瞬间补一小段说话动画。
+    var sawStreamingReply by remember { mutableStateOf(false) }
+    var fallbackSpeakPulse by remember { mutableStateOf(false) }
+    LaunchedEffect(isSending, streamingReply.isNotEmpty()) {
+        if (isSending && streamingReply.isNotEmpty()) {
+            sawStreamingReply = true
+        } else if (!isSending) {
+            sawStreamingReply = false
+        }
+    }
+    LaunchedEffect(messages.size) {
+        val last = messages.lastOrNull()
+        if (live2dEnabled && !isSending && last?.role == ChatMessage.ASSISTANT && !sawStreamingReply) {
+            fallbackSpeakPulse = true
+            delay((last.content.length * 40L).coerceIn(1100L, 2200L))
+            fallbackSpeakPulse = false
+        }
+    }
+    val speaking = live2dEnabled && (streamingReply.isNotBlank() || fallbackSpeakPulse)
 
-            LazyColumn(
-                state = listState,
+    var headAnchor by remember { mutableStateOf(Live2DHeadAnchor()) }
+    var showThoughtDialog by remember { mutableStateOf(false) }
+    var pickingSkin by remember { mutableStateOf(false) }
+    val resolvedSkin = remember(live2dSkins, live2dSkinId, defaultLive2dSkinId) {
+        AvatarCatalog.resolve(live2dSkins, live2dSkinId, defaultLive2dSkinId)
+    }
+    val live2dActive = live2dEnabled && resolvedSkin != null
+    var recallDismissed by remember { mutableStateOf(false) }
+    LaunchedEffect(isSending, lastThinking) {
+        if (isSending || lastThinking.isNotBlank()) {
+            recallDismissed = false
+        }
+    }
+
+    val isThinkingPhase = isSending && streamingReply.isEmpty()
+    val live2dAction = if (isThinkingPhase) Live2DAction.WORKING else
+        Live2DActionDetector.detect(streamingReply.ifBlank { latestAssistantMessage?.content }, speaking)
+    val headReplyMessage: ChatMessage? = when {
+        isSending && streamingReply.isNotBlank() -> streaming
+        isSending -> null
+        else -> latestAssistantMessage
+    }
+    val fullThought = when {
+        liveThinking.isNotBlank() -> liveThinking
+        !isSending && lastThinking.isNotBlank() -> lastThinking
+        else -> ""
+    }
+    val showThoughtItem = isThinkingPhase || (!isSending && lastThinking.isNotBlank() && !recallDismissed)
+    val showHeadStack = live2dActive && (showThoughtItem || headReplyMessage != null)
+
+    UIGradientBackground(modifier = Modifier.fillMaxSize()) {
+        if (live2dActive) {
+            // 虚拟形象分屏模式：顶栏 + 上 2/3 半身舞台（头顶向上冒泡：思考 + 最新 AI 回复） + 下 1/3 透明历史区
+            Column(
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .weight(1f)
-                    .onSizeChanged { listHeight = it.height },
-                contentPadding = PaddingValues(16.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
+                    .fillMaxSize()
+                    .stableInsets()
             ) {
-                if (messages.isEmpty()) {
-                    item {
-                        Column(
+                ChatTopBar(
+                    friendName = friendName,
+                    role = role,
+                    model = model,
+                    avatarPath = avatarPath,
+                    onBack = onBack,
+                    onAvatarClick = onAvatarClick,
+                    live2dOn = true,
+                    showSkinButton = true,
+                    showToggleButton = live2dSkins.isNotEmpty() || live2dEnabled,
+                    onOpenSkinPicker = { pickingSkin = true },
+                    onToggleLive2D = { onToggleLive2d(false) }
+                )
+
+                BoxWithConstraints(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f)
+                ) {
+                    val bodyHeight = maxHeight
+
+                    // 背景固定层：铺满舞台显示尽量完整的 Live2D 立绘，下半部分柔和透在毛玻璃对话区后方，键盘弹出不压扁立绘
+                    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+                        Box(
                             modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(top = 36.dp, start = 12.dp, end = 12.dp)
-                                .uiCard(shape = RoundedCornerShape(UIRadiusCard), elevation = 2.dp)
-                                .padding(horizontal = 22.dp, vertical = 28.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally
+                                .fillMaxSize()
+                                .background(stageHaloBrush())
+                        )
+                        UILive2DView(
+                            modifier = Modifier.fillMaxSize(),
+                            emotion = emotion,
+                            speaking = speaking,
+                            action = live2dAction,
+                            framing = Live2DFraming.HALF_BODY,
+                            modelPath = resolvedSkin?.modelPath,
+                            onHeadAnchor = { headAnchor = it }
+                        )
+                        androidx.compose.animation.AnimatedVisibility(
+                            visible = showHeadStack,
+                            modifier = Modifier.fillMaxSize(),
+                            enter = fadeIn(tween(180)) + scaleIn(tween(200), initialScale = 0.88f),
+                            exit = fadeOut(tween(150)) + scaleOut(tween(150), targetScale = 0.92f)
                         ) {
-                            UIAvatar(
-                                name = friendName,
-                                avatarPath = avatarPath,
-                                size = 62.dp,
-                                shape = RoundedCornerShape(18.dp),
-                                modifier = Modifier.border(1.dp, UIGlassStroke, RoundedCornerShape(18.dp))
+                            MangaSideBubbles(
+                                stageWidthPx = constraints.maxWidth,
+                                stageHeightPx = constraints.maxHeight,
+                                headAnchor = headAnchor,
+                                isActivelyThinking = isThinkingPhase,
+                                showThoughtItem = showThoughtItem,
+                                thoughtSnippet = tailThoughtSnippet(liveThinking),
+                                hasExpandableThought = fullThought.isNotBlank(),
+                                replyContent = headReplyMessage?.content.orEmpty(),
+                                isStreamingReply = isSending && streamingReply.isNotBlank(),
+                                onExpandThought = {
+                                    if (fullThought.isNotBlank()) showThoughtDialog = true
+                                },
+                                onDismissThoughtRecall = { recallDismissed = true }
                             )
-                            Spacer(Modifier.height(14.dp))
+                        }
+                    }
+
+                    // 下三分之一透明历史区 + 输入框：底部 1/3 保留完整历史记录可滚动查看
+                    val density = LocalDensity.current
+                    val imeExtraDp = with(density) {
+                        (WindowInsets.ime.getBottom(this) - WindowInsets.systemBars.getBottom(this))
+                            .coerceAtLeast(0)
+                            .toDp()
+                    }
+                    val restingDockHeight = bodyHeight / 3f
+                    val dockHeight = restingDockHeight
+                        .coerceAtMost((bodyHeight - imeExtraDp - 72.dp).coerceAtLeast(156.dp))
+
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .fillMaxWidth()
+                            .pageInsetsBottom()
+                            .height(dockHeight)
+                    ) {
+                        DialogueDockCard(
+                            friendName = friendName,
+                            role = role,
+                            avatarPath = avatarPath,
+                            userAvatarPath = userAvatarPath,
+                            messages = messages,
+                            input = input,
+                            isSending = isSending,
+                            // 思考气泡与实时回复已在人物头顶上方展现，底部历史列表专注承接历史记录，避免重复堆叠
+                            streamingForTimeline = null,
+                            typingLabel = "",
+                            error = error,
+                            onInputChange = onInputChange,
+                            onSend = onSend,
+                            onStop = onStop,
+                            onRetry = onRetry
+                        )
+                    }
+                }
+            }
+        } else {
+            // 经典全屏聊天模式（关闭 Live2D 时保持 dev 的完整聊天视图）
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .pageInsets()
+            ) {
+                ChatTopBar(
+                    friendName = friendName,
+                    role = role,
+                    model = model,
+                    avatarPath = avatarPath,
+                    onBack = onBack,
+                    onAvatarClick = onAvatarClick,
+                    live2dOn = false,
+                    showSkinButton = true,
+                    showToggleButton = live2dSkins.isNotEmpty(),
+                    onOpenSkinPicker = { pickingSkin = true },
+                    onToggleLive2D = { onToggleLive2d(true) }
+                )
+
+                MessageTimeline(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f),
+                    friendName = friendName,
+                    role = role,
+                    avatarPath = avatarPath,
+                    userAvatarPath = userAvatarPath,
+                    messages = messages,
+                    isSending = isSending,
+                    streaming = streaming,
+                    typingLabel = "$friendName 正在输入…",
+                    error = error,
+                    onRetry = onRetry,
+                    compactMode = false
+                )
+
+                ChatInputBar(
+                    input = input,
+                    isSending = isSending,
+                    onInputChange = onInputChange,
+                    onSend = onSend,
+                    onStop = onStop
+                )
+            }
+        }
+    }
+
+    if (showThoughtDialog && fullThought.isNotBlank()) {
+        AlertDialog(
+            onDismissRequest = { showThoughtDialog = false },
+            title = {
+                Text(
+                    text = "$friendName 的思考过程",
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = UIFriendBarTitleColor
+                )
+            },
+            text = {
+                Text(
+                    text = fullThought,
+                    modifier = Modifier
+                        .heightIn(max = 320.dp)
+                        .verticalScroll(rememberScrollState()),
+                    fontSize = 13.sp,
+                    lineHeight = 20.sp,
+                    color = UIFriendBarTitleColor.copy(alpha = 0.85f)
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = { showThoughtDialog = false }) {
+                    Text("收起")
+                }
+            }
+        )
+    }
+
+    if (pickingSkin) {
+        UILive2DSkinPickerSheet(
+            skins = live2dSkins,
+            currentSkinId = live2dSkinId,
+            defaultSkinId = defaultLive2dSkinId,
+            onDismiss = { pickingSkin = false },
+            onPick = { picked ->
+                onSelectLive2dSkin(picked)
+                if (!live2dEnabled) onToggleLive2d(true)
+                pickingSkin = false
+            },
+            onSetDefault = onSetDefaultLive2dSkin
+        )
+    }
+}
+
+/**
+ * 固定在 Live2D 舞台底部的 1/3 毛玻璃对话区，柔和承接历史气泡并微透出后方模糊后的角色下摆轮廓。
+ */
+@Composable
+private fun DialogueDockCard(
+    friendName: String,
+    role: String,
+    avatarPath: String?,
+    userAvatarPath: String?,
+    messages: List<ChatMessage>,
+    input: String,
+    isSending: Boolean,
+    streamingForTimeline: ChatMessage?,
+    typingLabel: String,
+    error: String?,
+    onInputChange: (String) -> Unit,
+    onSend: () -> Unit,
+    onStop: () -> Unit,
+    onRetry: () -> Unit
+) {
+    val frostTop = UIGlassSurface.copy(alpha = 0.16f)
+    val frostMid = UIGlassSurface.copy(alpha = 0.28f)
+    val frostBottom = UIGlassSurfaceStrong.copy(alpha = 0.46f)
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(
+                Brush.verticalGradient(
+                    0.0f to Color.Transparent,
+                    0.18f to frostTop,
+                    0.62f to frostMid,
+                    1.0f to frostBottom
+                )
+            )
+    ) {
+        MessageTimeline(
+            modifier = Modifier
+                .fillMaxWidth()
+                .weight(1f)
+                .graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen)
+                .drawWithContent {
+                    drawContent()
+                    drawRect(
+                        brush = Brush.verticalGradient(
+                            0.0f to Color.Transparent,
+                            0.12f to Color.Black,
+                            0.94f to Color.Black,
+                            1.0f to Color.Black.copy(alpha = 0.35f)
+                        ),
+                        blendMode = BlendMode.DstIn
+                    )
+                },
+            friendName = friendName,
+            role = role,
+            avatarPath = avatarPath,
+            userAvatarPath = userAvatarPath,
+            messages = messages,
+            isSending = false,
+            streaming = streamingForTimeline,
+            typingLabel = typingLabel,
+            error = error,
+            onRetry = onRetry,
+            compactMode = true
+        )
+
+        ChatInputBar(
+            input = input,
+            isSending = isSending,
+            onInputChange = onInputChange,
+            onSend = onSend,
+            onStop = onStop
+        )
+    }
+}
+
+@Composable
+private fun MessageTimeline(
+    modifier: Modifier,
+    friendName: String,
+    role: String,
+    avatarPath: String?,
+    userAvatarPath: String?,
+    messages: List<ChatMessage>,
+    isSending: Boolean,
+    streaming: ChatMessage?,
+    typingLabel: String,
+    error: String?,
+    onRetry: () -> Unit,
+    compactMode: Boolean
+) {
+    val listState = rememberLazyListState()
+    val streamingLength = streaming?.content?.length ?: 0
+    val showTyping = streaming == null && isSending
+    val totalItems = messages.size +
+        (if (streaming != null || showTyping) 1 else 0) +
+        (if (error != null) 1 else 0)
+    var didInitialScroll by remember { mutableStateOf(false) }
+    var listHeight by remember { mutableIntStateOf(0) }
+
+    LaunchedEffect(messages.size, isSending, error, streamingLength) {
+        if (totalItems <= 0) return@LaunchedEffect
+        val target = totalItems - 1
+        when {
+            !didInitialScroll -> {
+                listState.scrollToItem(target)
+                didInitialScroll = true
+            }
+            streamingLength > 0 -> listState.scrollToItem(target)
+            else -> listState.animateScrollToItem(target)
+        }
+    }
+
+    LaunchedEffect(listHeight) {
+        if (listHeight > 0 && totalItems > 0) {
+            listState.scrollToItem(totalItems - 1)
+        }
+    }
+
+    LazyColumn(
+        state = listState,
+        modifier = modifier.onSizeChanged { listHeight = it.height },
+        contentPadding = PaddingValues(
+            start = if (compactMode) 12.dp else 16.dp,
+            end = if (compactMode) 12.dp else 16.dp,
+            top = if (compactMode) 18.dp else 16.dp,
+            bottom = if (compactMode) 10.dp else 16.dp
+        ),
+        verticalArrangement = Arrangement.spacedBy(if (compactMode) 10.dp else 12.dp)
+    ) {
+        if (messages.isEmpty() && streaming == null && !showTyping) {
+            item {
+                if (compactMode) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 10.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        Text(
+                            text = "和「$friendName」聊聊吧",
+                            textAlign = TextAlign.Center,
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = UIFriendBarTitleColor
+                        )
+                        if (role.isNotBlank()) {
+                            Spacer(Modifier.height(4.dp))
                             Text(
-                                text = "和「$friendName」聊聊吧",
+                                text = role,
                                 textAlign = TextAlign.Center,
-                                fontSize = 16.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = UIFriendBarTitleColor
+                                fontSize = 12.sp,
+                                color = UIFriendBarItemMetaColor,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
-                            if (role.isNotBlank()) {
-                                Spacer(Modifier.height(6.dp))
-                                Text(
-                                    text = role,
-                                    textAlign = TextAlign.Center,
-                                    fontSize = 12.5.sp,
-                                    lineHeight = 18.sp,
-                                    color = UIFriendBarItemMetaColor
-                                )
-                            }
+                        }
+                    }
+                } else {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 36.dp, start = 12.dp, end = 12.dp)
+                            .uiCard(shape = RoundedCornerShape(UIRadiusCard), elevation = 2.dp)
+                            .padding(horizontal = 22.dp, vertical = 28.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        UIAvatar(
+                            name = friendName,
+                            avatarPath = avatarPath,
+                            size = 62.dp,
+                            shape = RoundedCornerShape(18.dp),
+                            modifier = Modifier.border(1.dp, UIGlassStroke, RoundedCornerShape(18.dp))
+                        )
+                        Spacer(Modifier.height(14.dp))
+                        Text(
+                            text = "和「$friendName」聊聊吧",
+                            textAlign = TextAlign.Center,
+                            fontSize = 16.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = UIFriendBarTitleColor
+                        )
+                        if (role.isNotBlank()) {
+                            Spacer(Modifier.height(6.dp))
+                            Text(
+                                text = role,
+                                textAlign = TextAlign.Center,
+                                fontSize = 12.5.sp,
+                                lineHeight = 18.sp,
+                                color = UIFriendBarItemMetaColor
+                            )
                         }
                     }
                 }
-                items(messages.size, key = { idx -> "msg_$idx" }) { idx ->
-                    val message = messages[idx]
-                    MessageBubble(
-                        message = message,
-                        friendName = friendName,
-                        avatarPath = avatarPath,
-                        userAvatarPath = userAvatarPath
-                    )
-                }
-                if (streaming != null) {
-                    item(key = "streaming_bubble") {
-                        MessageBubble(
-                            message = streaming,
-                            friendName = friendName,
-                            avatarPath = avatarPath,
-                            userAvatarPath = userAvatarPath,
-                            streaming = true
-                        )
-                    }
-                } else if (isSending) {
-                    // 还没有第一个字：这时候只能显示「正在输入」。
-                    // 一旦开始吐字就换成真正的气泡，两者不能同时出现，
-                    // 否则用户会以为对方派了两个人回话
-                    item(key = "typing_indicator") { TypingIndicator(friendName) }
-                }
-                if (error != null) {
-                    item(key = "error_banner") { ErrorBanner(message = error, onRetry = onRetry) }
-                }
             }
-
-            ChatInputBar(
-                input = input,
-                isSending = isSending,
-                onInputChange = onInputChange,
-                onSend = onSend,
-                onStop = onStop
+        }
+        items(messages.size, key = { idx -> "msg_$idx" }) { idx ->
+            val message = messages[idx]
+            MessageBubble(
+                message = message,
+                friendName = friendName,
+                avatarPath = avatarPath,
+                userAvatarPath = userAvatarPath,
+                frostedCompact = compactMode
             )
+        }
+        if (streaming != null) {
+            item(key = "streaming_bubble") {
+                MessageBubble(
+                    message = streaming,
+                    friendName = friendName,
+                    avatarPath = avatarPath,
+                    userAvatarPath = userAvatarPath,
+                    streaming = true,
+                    frostedCompact = compactMode
+                )
+            }
+        } else if (showTyping) {
+            item(key = "typing_indicator") { TypingIndicator(typingLabel) }
+        }
+        if (error != null) {
+            item(key = "error_banner") { ErrorBanner(message = error, onRetry = onRetry) }
         }
     }
 }
@@ -261,7 +687,12 @@ private fun ChatTopBar(
     model: String,
     avatarPath: String?,
     onBack: () -> Unit,
-    onAvatarClick: () -> Unit
+    onAvatarClick: () -> Unit,
+    live2dOn: Boolean,
+    showSkinButton: Boolean = true,
+    showToggleButton: Boolean = true,
+    onOpenSkinPicker: () -> Unit = {},
+    onToggleLive2D: () -> Unit
 ) {
     Row(
         modifier = Modifier
@@ -272,8 +703,8 @@ private fun ChatTopBar(
     ) {
         Box(
             modifier = Modifier
-                .size(38.dp)
-                .uiControl(shape = RoundedCornerShape(12.dp), color = UIGlassSurfaceStrong)
+                .size(34.dp)
+                .uiControl(shape = RoundedCornerShape(10.dp), color = UIGlassSurfaceStrong)
                 .clickable(onClick = onBack),
             contentAlignment = Alignment.Center
         ) {
@@ -281,24 +712,24 @@ private fun ChatTopBar(
                 imageVector = Icons.AutoMirrored.Filled.ArrowBack,
                 contentDescription = "返回",
                 tint = UIFriendBarTitleColor,
-                modifier = Modifier.size(18.dp)
+                modifier = Modifier.size(17.dp)
             )
         }
-        Spacer(Modifier.width(10.dp))
+        Spacer(Modifier.width(8.dp))
         UIAvatar(
             name = friendName,
             avatarPath = avatarPath,
-            size = 38.dp,
-            shape = RoundedCornerShape(12.dp),
+            size = 34.dp,
+            shape = RoundedCornerShape(10.dp),
             modifier = Modifier
-                .border(1.dp, UIGlassStroke, RoundedCornerShape(12.dp))
+                .border(1.dp, UIGlassStroke, RoundedCornerShape(10.dp))
                 .clickable { onAvatarClick() }
         )
-        Spacer(Modifier.width(10.dp))
+        Spacer(Modifier.width(8.dp))
         Column(modifier = Modifier.weight(1f)) {
             Text(
                 text = friendName,
-                fontSize = 16.sp,
+                fontSize = 15.5.sp,
                 fontWeight = FontWeight.Bold,
                 color = UIFriendBarTitleColor,
                 maxLines = 1,
@@ -307,7 +738,7 @@ private fun ChatTopBar(
             if (role.isNotBlank()) {
                 Text(
                     text = role,
-                    fontSize = 11.5.sp,
+                    fontSize = 11.sp,
                     color = UIFriendBarItemMetaColor,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
@@ -316,21 +747,61 @@ private fun ChatTopBar(
         }
         val tag = shortModelTag(model)
         if (tag.isNotEmpty()) {
-            Spacer(Modifier.width(8.dp))
+            Spacer(Modifier.width(6.dp))
             Box(
                 modifier = Modifier
                     .widthIn(max = CHAT_TAG_MAX_WIDTH)
                     .clip(RoundedCornerShape(8.dp))
                     .background(UIFriendBarTagBgBlue)
-                    .padding(horizontal = 9.dp, vertical = 4.dp)
+                    .padding(horizontal = 8.dp, vertical = 4.dp)
             ) {
                 Text(
                     text = tag,
-                    fontSize = 10.5.sp,
+                    fontSize = 10.sp,
                     fontWeight = FontWeight.SemiBold,
                     color = UIFriendBarTagTextBlue,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+        if (showSkinButton) {
+            Spacer(Modifier.width(6.dp))
+            Box(
+                modifier = Modifier
+                    .size(34.dp)
+                    .uiControl(
+                        shape = RoundedCornerShape(10.dp),
+                        color = UIGlassSurfaceStrong
+                    )
+                    .clickable(onClick = onOpenSkinPicker),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.Checkroom,
+                    contentDescription = "更换形象（Live2D / VRM）",
+                    tint = UIFriendBarTitleColor,
+                    modifier = Modifier.size(17.dp)
+                )
+            }
+        }
+        if (showToggleButton) {
+            Spacer(Modifier.width(6.dp))
+            Box(
+                modifier = Modifier
+                    .size(34.dp)
+                    .uiControl(
+                        shape = RoundedCornerShape(10.dp),
+                        color = if (live2dOn) UIFriendBarTagBgBlue else UIGlassSurfaceStrong
+                    )
+                    .clickable(onClick = onToggleLive2D),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = if (live2dOn) Icons.Filled.Person else Icons.Outlined.Person,
+                    contentDescription = if (live2dOn) "关闭立绘" else "显示立绘",
+                    tint = if (live2dOn) UIFriendBarTagTextBlue else UIFriendBarItemMetaColor,
+                    modifier = Modifier.size(17.dp)
                 )
             }
         }
@@ -343,8 +814,8 @@ private fun MessageBubble(
     friendName: String,
     avatarPath: String?,
     userAvatarPath: String?,
-    /** 这条消息还在流式接收：末尾要跟一个光标，正文不完整是正常的。 */
-    streaming: Boolean = false
+    streaming: Boolean = false,
+    frostedCompact: Boolean = false
 ) {
     val isUser = message.role == ChatMessage.USER
     Row(
@@ -372,7 +843,7 @@ private fun MessageBubble(
             modifier = Modifier
                 .widthIn(max = 280.dp)
                 .shadow(
-                    elevation = if (isUser) 4.dp else 2.dp,
+                    elevation = if (frostedCompact) 1.dp else if (isUser) 4.dp else 2.dp,
                     shape = bubbleShape,
                     clip = false,
                     ambientColor = UIShadowSoft,
@@ -380,10 +851,15 @@ private fun MessageBubble(
                 )
                 .clip(bubbleShape)
                 .then(
-                    if (isUser) {
-                        Modifier.background(UIBubbleUserBrush)
-                    } else {
-                        Modifier
+                    when {
+                        isUser && frostedCompact -> Modifier
+                            .background(UIChatUserBubble.copy(alpha = 0.68f))
+                            .border(0.8.dp, UIGlassStroke, bubbleShape)
+                        isUser -> Modifier.background(UIBubbleUserBrush)
+                        frostedCompact -> Modifier
+                            .background(UIGlassSurfaceStrong.copy(alpha = 0.58f))
+                            .border(0.9.dp, UIGlassStroke, bubbleShape)
+                        else -> Modifier
                             .background(UIGlassSurfaceStrong)
                             .border(1.dp, UIGlassStroke, bubbleShape)
                     }
@@ -448,8 +924,6 @@ private fun ReasoningBlock(
     thinking: Boolean,
     usage: TokenUsage? = null,
 ) {
-    // 用 remember 而不是 rememberSaveable：这是纯展示的临时展开状态。
-    // 存下来的话，下次进来说过的每一句都会带着一块展开的思考过程，历史会长得没法看。
     var expanded by remember { mutableStateOf(expandedByDefault) }
 
     Column(
@@ -508,7 +982,7 @@ private fun ReasoningBlock(
 }
 
 @Composable
-private fun TypingIndicator(friendName: String) {
+private fun TypingIndicator(label: String) {
     Row(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.Start
@@ -516,7 +990,7 @@ private fun TypingIndicator(friendName: String) {
         Row(
             modifier = Modifier
                 .uiControl(shape = RoundedCornerShape(50), color = UIGlassSurfaceStrong)
-                .padding(horizontal = 14.dp, vertical = 9.dp),
+                .padding(horizontal = 14.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             CircularProgressIndicator(
@@ -526,8 +1000,8 @@ private fun TypingIndicator(friendName: String) {
             )
             Spacer(Modifier.width(8.dp))
             Text(
-                text = "$friendName 正在输入…",
-                fontSize = 13.sp,
+                text = label,
+                fontSize = 12.5.sp,
                 color = UIFriendBarItemMetaColor
             )
         }
@@ -571,7 +1045,6 @@ private fun ChatInputBar(
     onStop: () -> Unit
 ) {
     val canSend = input.isNotBlank() && !isSending
-    // 生成中，发送键变成停止键。流式回复可能很长，没有这个按钮用户只能干等
     val showStop = isSending
     val buttonEnabled = showStop || canSend
 
@@ -581,8 +1054,8 @@ private fun ChatInputBar(
             .padding(horizontal = 12.dp, vertical = 8.dp)
             .uiCard(
                 shape = RoundedCornerShape(UIRadiusCard),
-                color = UIGlassSurfaceStrong,
-                elevation = 5.dp
+                color = UIGlassSurfaceStrong.copy(alpha = 0.70f),
+                elevation = 4.dp
             )
             .padding(horizontal = 10.dp, vertical = 7.dp),
         verticalAlignment = Alignment.Bottom
@@ -591,7 +1064,7 @@ private fun ChatInputBar(
             modifier = Modifier
                 .weight(1f)
                 .clip(RoundedCornerShape(14.dp))
-                .background(UIAtelierSand.copy(alpha = 0.72f))
+                .background(UIAtelierSand.copy(alpha = 0.56f))
                 .border(0.8.dp, UIGlassStroke, RoundedCornerShape(14.dp))
                 .heightIn(min = UIComposerHeight)
                 .padding(horizontal = 14.dp, vertical = 9.dp),

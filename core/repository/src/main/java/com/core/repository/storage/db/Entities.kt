@@ -21,7 +21,9 @@ data class FriendEntity(
     /** 朗读音色（MiniMax voice_id）；可空列，旧库 migration 直接加列。 */
     val voiceId: String? = null,
     /** 朗读用哪套 TTS 配置（TTSProvider.id）；可空列。 */
-    val ttsConfigId: String? = null
+    val ttsConfigId: String? = null,
+    /** 内置 Live2D 皮套 id；null 表示跟随默认皮套。 */
+    val live2dSkinId: String? = null
 )
 
 @Entity(

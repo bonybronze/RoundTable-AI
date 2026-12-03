@@ -198,15 +198,16 @@ fun UIModelSettingsPage(
     onCustomNameChange: (String) -> Unit = {},
     onRenameCustom: () -> Unit = {},
     onGroupSelect: (String) -> Unit = {},
-    onAddGroup: () -> Unit = {},
+    onAddGroup: (name: String, apiKey: String) -> Unit = { _, _ -> },
     onDeleteGroup: (String) -> Unit = {},
-    onGroupNameChange: (String) -> Unit = {},
-    onRenameGroup: () -> Unit = {},
+    onRenameGroup: (groupId: String, newName: String) -> Unit = { _, _ -> },
 ) {
     var keyVisible by remember { mutableStateOf(false) }
     var accessKeyIdVisible by remember { mutableStateOf(false) }
     var accessKeySecretVisible by remember { mutableStateOf(false) }
-    var showGroupsSheet by remember { mutableStateOf(false) }
+    var showAddGroupDialog by remember { mutableStateOf(false) }
+    var pendingRenameGroup by remember { mutableStateOf<UIProviderGroup?>(null) }
+    var pendingDeleteGroup by remember { mutableStateOf<UIProviderGroup?>(null) }
     var showModelSheet by remember { mutableStateOf(false) }
     var pendingDelete by remember { mutableStateOf(false) }
 
@@ -233,15 +234,48 @@ fun UIModelSettingsPage(
         )
     }
 
-    if (showGroupsSheet && provider?.customId != null) {
-        TokenGroupsSheet(
-            state = state,
-            onDismiss = { showGroupsSheet = false },
-            onGroupSelect = onGroupSelect,
-            onAddGroup = onAddGroup,
-            onDeleteGroup = onDeleteGroup,
-            onGroupNameChange = onGroupNameChange,
-            onRenameGroup = onRenameGroup,
+    if (showAddGroupDialog && provider?.customId != null) {
+        val hasValidBaseUrl = state.baseUrlInput.isNotBlank() || provider.baseUrl.isNotBlank()
+        AddGroupDialog(
+            existingNames = state.groups.map { it.name },
+            hasBaseUrl = hasValidBaseUrl,
+            onConfirm = { name, apiKey ->
+                showAddGroupDialog = false
+                onAddGroup(name, apiKey)
+            },
+            onDismiss = { showAddGroupDialog = false },
+        )
+    }
+
+    pendingRenameGroup?.let { group ->
+        RenameGroupDialog(
+            initialName = group.name,
+            existingNames = state.groups.filter { it.id != group.id }.map { it.name },
+            onConfirm = { newName ->
+                pendingRenameGroup = null
+                onRenameGroup(group.id, newName)
+            },
+            onDismiss = { pendingRenameGroup = null },
+        )
+    }
+
+    pendingDeleteGroup?.let { group ->
+        UIIosDialog(
+            title = "删除分组「${group.name}」",
+            subtitle = "将移除此分组的密钥与模型缓存，使用该分组的好友需重新选择模型。",
+            dismissible = true,
+            onDismiss = { pendingDeleteGroup = null },
+            actions = {
+                UIDialogButtons(
+                    confirmText = "删除",
+                    confirmColor = UIFriendBarRed,
+                    onConfirm = {
+                        pendingDeleteGroup = null
+                        onDeleteGroup(group.id)
+                    },
+                    onCancel = { pendingDeleteGroup = null },
+                )
+            }
         )
     }
 
@@ -334,48 +368,15 @@ fun UIModelSettingsPage(
                             )
                         }
 
-                        Spacer(Modifier.height(14.dp))
-                        val activeGroup = state.selectedGroup
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .uiCard(shape = RoundedCornerShape(UIRadiusCard), elevation = 2.dp)
-                                .clickable { showGroupsSheet = true }
-                                .padding(horizontal = 15.dp, vertical = 13.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = "令牌分组",
-                                    fontSize = 14.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = UIFriendBarTitleColor
-                                )
-                                Spacer(Modifier.height(2.dp))
-                                Text(
-                                    text = if (state.groups.size > 1 && activeGroup != null) {
-                                        "当前：${activeGroup.name}（共 ${state.groups.size} 组）"
-                                    } else {
-                                        "单组模式 · 可管理多组 Key"
-                                    },
-                                    fontSize = 11.5.sp,
-                                    color = UIFriendBarItemMetaColor
-                                )
-                            }
-                            Text(
-                                text = "管理",
-                                fontSize = 12.5.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = UIFriendBarTagTextBlue
-                            )
-                            Spacer(Modifier.width(2.dp))
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                                contentDescription = null,
-                                tint = UIFriendBarItemMetaColor,
-                                modifier = Modifier.size(18.dp)
-                            )
-                        }
+                        Spacer(Modifier.height(16.dp))
+                        TokenGroupsSection(
+                            groups = state.groups,
+                            selectedGroupId = state.selectedGroup?.id.orEmpty(),
+                            onGroupSelect = onGroupSelect,
+                            onAddClick = { showAddGroupDialog = true },
+                            onRenameClick = { pendingRenameGroup = it },
+                            onDeleteClick = { pendingDeleteGroup = it },
+                        )
                     }
 
                     val activeGroup = if (provider.customId != null) state.selectedGroup else null
@@ -537,107 +538,263 @@ fun UIModelSettingsPage(
 }
 
 @Composable
-private fun TokenGroupsSheet(
-    state: UIModelSettingsState,
-    onDismiss: () -> Unit,
+private fun TokenGroupsSection(
+    groups: List<UIProviderGroup>,
+    selectedGroupId: String,
     onGroupSelect: (String) -> Unit,
-    onAddGroup: () -> Unit,
-    onDeleteGroup: (String) -> Unit,
-    onGroupNameChange: (String) -> Unit,
-    onRenameGroup: () -> Unit,
+    onAddClick: () -> Unit,
+    onRenameClick: (UIProviderGroup) -> Unit,
+    onDeleteClick: (UIProviderGroup) -> Unit,
 ) {
-    UISheetDialog(
-        title = "令牌分组",
-        onDismiss = onDismiss,
-    ) {
-        Column(
-            modifier = Modifier.padding(horizontal = 20.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                Text(
-                    text = "+ 新增分组",
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = UIFriendBarCreateButtonText,
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(UIRadiusControl))
-                        .background(UIFriendBarCreateButtonBg)
-                        .clickable(onClick = onAddGroup)
-                        .padding(horizontal = 10.dp, vertical = 6.dp)
-                )
+            Box(modifier = Modifier.weight(1f)) {
+                SectionLabel("令牌分组（${groups.size}）")
             }
-            state.groups.forEach { group ->
-                val selected = group.id == state.selectedGroup?.id
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .uiControl(
-                            shape = RoundedCornerShape(UIRadiusControl),
-                            color = if (selected) UIFriendBarTagBgBlue else UIGlassSurfaceStrong,
-                            borderColor = if (selected) UIFriendBarTagTextBlue.copy(alpha = 0.4f) else UIGlassStroke
-                        )
-                        .clickable { onGroupSelect(group.id) }
-                        .padding(horizontal = 13.dp, vertical = 11.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(7.dp)
-                            .background(
-                                color = if (group.hasKey) UIFriendBarOnlineGreen else UIFriendBarGray,
-                                shape = CircleShape
-                            )
-                    )
-                    Spacer(Modifier.width(9.dp))
-                    Text(
-                        text = if (group.modelCount > 0) "${group.name}（${group.modelCount}）" else group.name,
-                        modifier = Modifier.weight(1f),
-                        fontSize = 13.5.sp,
-                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-                        color = if (selected) UIFriendBarTagTextBlue else UIFriendBarTitleColor
-                    )
-                    if (state.groups.size > 1) {
-                        Text(
-                            text = "删除",
-                            fontSize = 12.sp,
-                            color = UIFriendBarRed,
-                            modifier = Modifier
-                                .clickable { onDeleteGroup(group.id) }
-                                .padding(horizontal = 6.dp, vertical = 2.dp)
-                        )
-                    }
-                }
-            }
+            Text(
+                text = "+ 添加分组",
+                fontSize = 12.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = UIFriendBarCreateButtonText,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(UIRadiusControl))
+                    .background(UIFriendBarCreateButtonBg)
+                    .clickable(onClick = onAddClick)
+                    .padding(horizontal = 10.dp, vertical = 5.dp),
+            )
+        }
 
-            if (state.groups.size > 1) {
-                Spacer(Modifier.height(4.dp))
-                SectionLabel("当前分组名称")
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Box(modifier = Modifier.weight(1f)) {
-                        PlainField(
-                            value = state.groupNameInput,
-                            onValueChange = onGroupNameChange,
-                            placeholder = "如：默认 / VIP / Claude",
-                            keyboardType = KeyboardType.Text
+        groups.forEach { group ->
+            val selected = group.id == selectedGroupId
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .uiCard(
+                        shape = RoundedCornerShape(UIRadiusControl),
+                        color = if (selected) UIFriendBarTagBgBlue else UIGlassSurfaceStrong,
+                        borderColor = if (selected) UIFriendBarTagTextBlue.copy(alpha = 0.45f) else UIGlassStroke,
+                        elevation = if (selected) 2.dp else 0.dp,
+                    )
+                    .clickable { onGroupSelect(group.id) }
+                    .padding(horizontal = 13.dp, vertical = 11.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(7.dp)
+                        .background(
+                            color = if (group.hasKey) UIFriendBarOnlineGreen else UIFriendBarGray,
+                            shape = CircleShape,
                         )
+                )
+                Spacer(Modifier.width(10.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            text = group.name,
+                            fontSize = 13.5.sp,
+                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                            color = if (selected) UIFriendBarTagTextBlue else UIFriendBarTitleColor,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        if (selected) {
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                text = "当前",
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = UIFriendBarTagTextBlue,
+                                modifier = Modifier
+                                    .background(
+                                        color = Color.White.copy(alpha = 0.72f),
+                                        shape = RoundedCornerShape(6.dp),
+                                    )
+                                    .padding(horizontal = 5.dp, vertical = 1.dp),
+                            )
+                        }
                     }
-                    Spacer(Modifier.width(8.dp))
+                    Spacer(Modifier.height(2.dp))
+                    val keyLabel = if (group.hasKey && group.maskedKey.isNotBlank()) group.maskedKey else "未设置密钥"
+                    val modelLabel = if (group.modelCount > 0) "${group.modelCount} 个模型" else "未拉取模型"
                     Text(
-                        text = "保存",
-                        fontSize = 12.5.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = UIFriendBarCreateButtonText,
+                        text = "$keyLabel · $modelLabel",
+                        fontSize = 11.5.sp,
+                        color = UIFriendBarItemMetaColor,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                Text(
+                    text = "改名",
+                    fontSize = 12.sp,
+                    color = UIFriendBarTagTextBlue,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(6.dp))
+                        .clickable { onRenameClick(group) }
+                        .padding(horizontal = 6.dp, vertical = 4.dp),
+                )
+                if (groups.size > 1) {
+                    Text(
+                        text = "删除",
+                        fontSize = 12.sp,
+                        color = UIFriendBarRed,
                         modifier = Modifier
-                            .clip(RoundedCornerShape(UIRadiusControl))
-                            .background(UIFriendBarCreateButtonBg)
-                            .clickable(onClick = onRenameGroup)
-                            .padding(horizontal = 12.dp, vertical = 10.dp)
+                            .clip(RoundedCornerShape(6.dp))
+                            .clickable { onDeleteClick(group) }
+                            .padding(horizontal = 6.dp, vertical = 4.dp),
                     )
                 }
             }
         }
     }
+}
+
+@Composable
+private fun AddGroupDialog(
+    existingNames: List<String>,
+    hasBaseUrl: Boolean,
+    onConfirm: (name: String, apiKey: String) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    var name by remember { mutableStateOf("") }
+    var apiKey by remember { mutableStateOf("") }
+    var keyVisible by remember { mutableStateOf(false) }
+    var localError by remember { mutableStateOf<String?>(null) }
+
+    UIIosDialog(
+        title = "添加分组",
+        subtitle = "同网关下按不同密钥拆分模型权限与配额。",
+        dismissible = true,
+        onDismiss = onDismiss,
+        actions = {
+            UIDialogButtons(
+                confirmText = if (hasBaseUrl && apiKey.isNotBlank()) "添加并测试" else "添加",
+                onConfirm = {
+                    val trimmedName = name.trim().take(20)
+                    val err = validateGroupName(trimmedName, existingNames, allowBlank = true)
+                    if (err != null) {
+                        localError = err
+                        return@UIDialogButtons
+                    }
+                    onConfirm(trimmedName, apiKey.trim())
+                },
+                onCancel = onDismiss,
+            )
+        }
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            SectionLabel("分组名称")
+            PlainField(
+                value = name,
+                onValueChange = {
+                    name = it
+                    localError = null
+                },
+                placeholder = "如：VIP / Claude / 备用（留空自动命名）",
+                keyboardType = KeyboardType.Text,
+            )
+            Spacer(Modifier.height(2.dp))
+            SectionLabel("API Key")
+            KeyField(
+                value = apiKey,
+                onValueChange = {
+                    apiKey = it
+                    localError = null
+                },
+                visible = keyVisible,
+                onToggleVisible = { keyVisible = !keyVisible },
+                placeholder = "粘贴该分组的 API Key（可先留空）",
+            )
+            Text(
+                text = if (hasBaseUrl) {
+                    "填好密钥后点击确认，将保存密钥并自动拉取该分组可用模型。"
+                } else {
+                    "可先保存分组与密钥，稍后在页面中填写 Base URL 再测试连接。"
+                },
+                fontSize = 11.sp,
+                lineHeight = 16.sp,
+                color = UIFriendBarItemMetaColor,
+            )
+            localError?.let { err ->
+                Text(
+                    text = err,
+                    fontSize = 12.sp,
+                    color = UIFriendBarRed,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun RenameGroupDialog(
+    initialName: String,
+    existingNames: List<String>,
+    onConfirm: (String) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    var name by remember(initialName) { mutableStateOf(initialName) }
+    var localError by remember { mutableStateOf<String?>(null) }
+
+    UIIosDialog(
+        title = "重命名分组",
+        dismissible = true,
+        onDismiss = onDismiss,
+        actions = {
+            UIDialogButtons(
+                confirmText = "保存",
+                onConfirm = {
+                    val trimmed = name.trim().take(20)
+                    val err = validateGroupName(trimmed, existingNames, allowBlank = false)
+                    if (err != null) {
+                        localError = err
+                    } else {
+                        onConfirm(trimmed)
+                    }
+                },
+                onCancel = onDismiss,
+            )
+        }
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            PlainField(
+                value = name,
+                onValueChange = {
+                    name = it
+                    localError = null
+                },
+                placeholder = "如：默认 / VIP / Claude",
+                keyboardType = KeyboardType.Text,
+            )
+            localError?.let { err ->
+                Text(
+                    text = err,
+                    fontSize = 12.sp,
+                    color = UIFriendBarRed,
+                )
+            }
+        }
+    }
+}
+
+/** 校验添加或重命名分组时的名称输入，防止重名或空名覆盖。 */
+internal fun validateGroupName(
+    name: String,
+    existingNames: List<String>,
+    allowBlank: Boolean,
+): String? {
+    val trimmed = name.trim().take(20)
+    if (trimmed.isEmpty()) {
+        return if (allowBlank) null else "分组名称不能为空"
+    }
+    if (existingNames.any { it.equals(trimmed, ignoreCase = true) }) {
+        return "分组名「$trimmed」已存在"
+    }
+    return null
 }
 
 @Composable
@@ -794,7 +951,7 @@ private fun ProviderRow(
     onClick: () -> Unit,
     onDelete: (() -> Unit)? = null
 ) {
-    Row(
+    Column(
         modifier = Modifier
             .fillMaxWidth()
             .uiCard(
@@ -804,66 +961,122 @@ private fun ProviderRow(
                 elevation = 2.dp
             )
             .clickable { onClick() }
-            .padding(horizontal = 14.dp, vertical = 13.dp),
-        verticalAlignment = Alignment.CenterVertically
+            .padding(horizontal = 14.dp, vertical = 13.dp)
     ) {
-        Column(modifier = Modifier.weight(1f)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    text = option.name,
-                    fontSize = 14.5.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = UIFriendBarTitleColor
-                )
-                if (option.hasKey) {
-                    Spacer(Modifier.width(6.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(
-                        text = "已配置",
-                        fontSize = 10.sp,
-                        color = UIFriendBarTagTextBlue,
-                        modifier = Modifier
-                            .background(
-                                color = UIFriendBarTagBgBlue,
-                                shape = RoundedCornerShape(6.dp)
-                            )
-                            .padding(horizontal = 6.dp, vertical = 2.dp)
+                        text = option.name,
+                        fontSize = 14.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = UIFriendBarTitleColor
+                    )
+                    if (option.hasKey) {
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            text = "已配置",
+                            fontSize = 10.sp,
+                            color = UIFriendBarTagTextBlue,
+                            modifier = Modifier
+                                .background(
+                                    color = UIFriendBarTagBgBlue,
+                                    shape = RoundedCornerShape(6.dp)
+                                )
+                                .padding(horizontal = 6.dp, vertical = 2.dp)
+                        )
+                    }
+                }
+                val metaText = if (option.customId != null && option.baseUrl.isNotBlank()) {
+                    option.baseUrl
+                } else if (option.hasKey && option.maskedKey.isNotBlank()) {
+                    option.maskedKey
+                } else {
+                    option.description
+                }
+                if (metaText.isNotBlank()) {
+                    Spacer(Modifier.height(3.dp))
+                    Text(
+                        text = metaText,
+                        fontSize = 11.5.sp,
+                        color = UIFriendBarItemMetaColor,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
             }
-            val metaText = if (option.hasKey && option.maskedKey.isNotBlank()) {
-                option.maskedKey
-            } else {
-                option.description
-            }
-            if (metaText.isNotBlank()) {
-                Spacer(Modifier.height(3.dp))
+            Spacer(Modifier.width(8.dp))
+            if (onDelete != null) {
                 Text(
-                    text = metaText,
+                    text = "删除",
                     fontSize = 11.5.sp,
-                    color = UIFriendBarItemMetaColor,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
+                    color = UIFriendBarRed,
+                    modifier = Modifier
+                        .clickable { onDelete() }
+                        .padding(horizontal = 6.dp, vertical = 4.dp)
                 )
+                Spacer(Modifier.width(4.dp))
+            }
+            Icon(
+                imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                contentDescription = null,
+                tint = UIFriendBarItemMetaColor,
+                modifier = Modifier.size(18.dp)
+            )
+        }
+        if (option.customId != null && (option.groups.size > 1 || option.groups.firstOrNull()?.hasKey == true)) {
+            Spacer(Modifier.height(10.dp))
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(
+                        color = Color.White.copy(alpha = 0.45f),
+                        shape = RoundedCornerShape(10.dp)
+                    )
+                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(5.dp)
+            ) {
+                option.groups.forEach { group ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(6.dp)
+                                .background(
+                                    color = if (group.hasKey) UIFriendBarOnlineGreen else UIFriendBarGray,
+                                    shape = CircleShape
+                                )
+                        )
+                        Spacer(Modifier.width(7.dp))
+                        Text(
+                            text = group.name,
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = UIFriendBarTitleColor,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
+                        )
+                        val groupSummary = buildString {
+                            append(if (group.hasKey && group.maskedKey.isNotBlank()) group.maskedKey else "未设密钥")
+                            if (group.modelCount > 0) append(" · ${group.modelCount}模型")
+                        }
+                        Text(
+                            text = groupSummary,
+                            fontSize = 11.sp,
+                            color = UIFriendBarItemMetaColor,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
             }
         }
-        Spacer(Modifier.width(8.dp))
-        if (onDelete != null) {
-            Text(
-                text = "删除",
-                fontSize = 11.5.sp,
-                color = UIFriendBarRed,
-                modifier = Modifier
-                    .clickable { onDelete() }
-                    .padding(horizontal = 6.dp, vertical = 4.dp)
-            )
-            Spacer(Modifier.width(4.dp))
-        }
-        Icon(
-            imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
-            contentDescription = null,
-            tint = UIFriendBarItemMetaColor,
-            modifier = Modifier.size(18.dp)
-        )
     }
 }
 

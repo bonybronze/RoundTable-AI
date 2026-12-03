@@ -33,6 +33,7 @@ internal fun WerewolfReplay.toLive(
     avatars: Map<String, String?>,
     autoSpeak: Boolean,
     speechReady: Boolean,
+    skinPaths: Map<String, String?> = emptyMap(),
 ): UIWerewolfLive {
     val game = table.game
     val shown = frames.take((cursor + 1).coerceAtLeast(0))
@@ -81,6 +82,7 @@ internal fun WerewolfReplay.toLive(
             sheriffCandidate = sheriffSeat == null && player.seat in sheriffCandidates,
             // 回放中 game.beliefNotes 是终局快照，不在演出里提前展示，避免剧透后续天数
             beliefNote = null,
+            skinModelPath = skinPaths[player.id],
         )
     }
 
@@ -103,6 +105,7 @@ internal fun WerewolfReplay.toLive(
             innerLabel = innerLabelOf(message),
             secret = !message.isPublic,
             sheriffRoster = sheriffRoster,
+            emotion = message.emotion,
         )
     }
 
@@ -141,6 +144,7 @@ internal fun WerewolfReplay.toLive(
         autoSpeak = autoSpeak,
         speechReady = speechReady,
         speechBusy = speakingSeat != null,
+        speakingSeat = speakingSeat,
         replay = UIWerewolfReplay(
             playing = playing,
             godView = godView,

@@ -21,6 +21,7 @@ class StorageMappingTest {
             model = "deepseek-flash",
             thinkingEnabled = true,
             avatarPath = "/avatars/f1_1.jpg",
+            live2dSkinId = "deepseek_fish",
             messages = listOf(
                 StoredMessage(role = "user", content = "第一条"),
                 StoredMessage(role = "assistant", content = "第二条")

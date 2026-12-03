@@ -71,6 +71,8 @@ internal fun WerewolfUiState.toLive(
     timeoutAt: Long = 0L,
     /** 某一步请求失败、正挂着等人重发。null = 没有待处理的失败。 */
     retry: UIWerewolfRetry? = null,
+    /** 好友 id -> 已绑定内置 Live2D 皮套的 modelPath（未配置皮套的好友不在映射中）。 */
+    skinPaths: Map<String, String?> = emptyMap(),
 ): UIWerewolfLive {
     val table = table
     val game = table?.game
@@ -225,6 +227,7 @@ internal fun WerewolfUiState.toLive(
             // 私密狼坑本（AI 心证笔记）严格只在观战上帝视角或对局已结束时下发；
             // 参与中的游玩局恒为 null，杜绝人类玩家借座位卡偷看 AI 内心判断。
             beliefNote = if (reveal) game.beliefNotes[player.seat]?.takeIf { it.isNotBlank() } else null,
+            skinModelPath = skinPaths[player.id],
         )
     }.orEmpty()
 
@@ -256,6 +259,7 @@ internal fun WerewolfUiState.toLive(
                 )
             },
             sheriffRoster = sheriffRoster,
+            emotion = message.emotion,
         )
     }
 
@@ -340,6 +344,7 @@ internal fun WerewolfUiState.toLive(
                     } else {
                         ""
                     },
+                    emotion = item.emotion,
                 )
             }
         }
@@ -423,6 +428,12 @@ internal fun WerewolfUiState.toLive(
         thinkingSpeechSeconds = speechSeconds,
         timeoutNotice = timeoutNotice,
         timeoutAt = timeoutAt,
+        speakingSeat = speakingSeat
+            ?.takeIf { onStage }
+            ?.takeIf { seat ->
+                val phase = moment.phase
+                phase == null || actorVisible(seat, phase)
+            },
     )
 }
 

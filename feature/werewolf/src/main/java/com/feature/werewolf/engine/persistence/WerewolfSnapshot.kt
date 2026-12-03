@@ -442,6 +442,8 @@ internal data class MessageSnapshot(
     val facts: SpeechLedgerFacts? = null,
     /** v26 起：裁判 / GM 解析这条发言消耗的 token 用量。 */
     val gmUsage: UsageSnapshot? = null,
+    /** v28 起：发言附带的情绪标签语义键（如 "focused"）。 */
+    val emotion: String? = null,
 )
 
 /** token 用量的存档形态。 */
@@ -579,6 +581,7 @@ internal fun WerewolfTable.toSnapshot(
                 usage = it.usage.toSnapshot(),
                 facts = it.facts,
                 gmUsage = it.gmUsage.toSnapshot(),
+                emotion = it.emotion,
                 ballot = it.ballot?.let { card ->
                     BallotSnapshotCard(
                         ballots = card.ballots.map { b -> BallotSnapshot(b.voterSeat, b.targetSeat) },
@@ -762,6 +765,7 @@ internal fun TableSnapshot.toTable(): WerewolfTable = WerewolfTable(
             usage = it.usage?.toUsage() ?: TokenUsage.EMPTY,
             facts = it.facts,
             gmUsage = it.gmUsage?.toUsage() ?: TokenUsage.EMPTY,
+            emotion = it.emotion,
             ballot = it.ballot?.let { card ->
                 BallotCard(
                     ballots = card.ballots.map { b -> Ballot(b.voterSeat, b.targetSeat) },

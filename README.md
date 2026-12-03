@@ -1,12 +1,14 @@
 <div align="center">
 
-# AIFriend
+# RoundTable-AI
 
-**Android 端「AI 智能体伙伴 · 多 AI 讨论聊天室 · AI 桌面博弈剧场」**
+**Android 端「AI 圆桌剧场 · 多模型智能体群聊 · AI 桌游博弈」**
 
-集多厂商大模型聚合对话、云端多音色朗读与纯客户端规则引擎驱动的 **AI 狼人杀** / **AI 谁是卧底** 于一体。
+> 原名 `AIFriend` —— 保持原包名 `com.yetote.aifriend` 不变，支持旧版无缝覆盖升级。
 
-[![Release](https://img.shields.io/badge/Release-v0.0.116-0891B2?style=flat-square&logo=github)](https://github.com/yetote/AIFriend/releases/tag/v0.0.116)
+集多厂商大模型聚合对话、多 AI 串行讨论聊天室、云端多音色朗读与纯客户端规则引擎驱动的 **AI 狼人杀** / **AI 谁是卧底** 于一体。
+
+[![Release](https://img.shields.io/badge/Release-v0.0.116-0891B2?style=flat-square&logo=github)](https://github.com/yetote/RoundTable-AI/releases/tag/v0.0.116)
 [![Android](https://img.shields.io/badge/Android-7.0%2B%20(API%2024--36)-3DDC84?style=flat-square&logo=android&logoColor=white)](app/build.gradle.kts)
 [![Tech](https://img.shields.io/badge/Kotlin-Jetpack%20Compose-7F52FF?style=flat-square&logo=kotlin&logoColor=white)](app/build.gradle.kts)
 [![License](https://img.shields.io/badge/License-Apache%202.0-DB2777?style=flat-square)](LICENSE)
@@ -15,6 +17,7 @@
 [📸 界面预览](#-界面预览) ·
 [🐺 AI 狼人杀](#-ai-狼人杀) ·
 [🕵️ AI 谁是卧底](#️-ai-谁是卧底) ·
+[🎭 形象与 VRM](#-live2d-与-vrm-3d-形象) ·
 [🔌 模型与朗读](#-模型与朗读生态) ·
 [🏗️ 架构与模块](#️-架构与模块) ·
 [🚀 构建与测试](#-构建与测试) ·
@@ -25,7 +28,7 @@
 ---
 
 > [!TIP]
-> **最新版本 `v0.0.116`（`versionCode = 116`）** 已在 [GitHub Releases](https://github.com/yetote/AIFriend/releases/tag/v0.0.116) 提供已签名 `app-release.apk` 直接下载安装。所有模型与语音 Key 均由用户在应用内自行配置并加密存储在本地，仓库与安装包内**不内置任何密钥**，且已移除 `RECORD_AUDIO` 权限（仅保留基础网络权限 `INTERNET`）。
+> **最新版本 `v0.0.116`（`versionCode = 116`）** 已在 [GitHub Releases](https://github.com/yetote/RoundTable-AI/releases/tag/v0.0.116) 提供已签名 `app-release.apk` 直接下载安装。所有模型与语音 Key 均由用户在应用内自行配置并加密存储在本地，仓库与安装包内**不内置任何密钥**，且已移除 `RECORD_AUDIO` 权限（仅保留基础网络权限 `INTERNET`）。
 
 ---
 
@@ -182,6 +185,107 @@ flowchart LR
 
 ---
 
+## 🎭 Live2D 与 VRM 3D 形象
+
+1:1 对话页与狼人杀桌游支持统一的角色形象舞台（基于 WebView 全离线同源拦截，阻断一切外网资源请求），同时兼容 **Live2D（2D 骨骼）** 与 **VRM（3D 骨骼，VRM 0.x / 1.0）**，支持 AI 回复情绪标签驱动差分表情、说话口型同步、头身待机动作、点击注视及半身预览自动抓拍。
+
+- **直接导入或社区下载 `.vrm`（无需 Fork / 重编译）**：在 1:1 聊天顶栏或创建/编辑智能体页打开「选择角色形象」，可直接点 **「社区下载」**（一键拉取开源示例 / 粘贴社区 `.vrm` 或 `.zip` HTTPS 直链 / 跳转 VRoid Hub 与 BOOTH）或点 **「导入 .vrm/.zip」** 从手机导入 `.vrm` 或 BOOTH 常见的 `.zip` 模型压缩包（自动解压识别其中的 `.vrm`、解析名称与作者并保存至应用私有目录，由 Three.js + `@pixiv/three-vrm` MIT 开源引擎离线驱动，**即使未配置 Live2D Cubism Core 也可直接使用**）。
+
+> [!IMPORTANT]
+> **Live2D Cubism Core 许可说明**：受 Live2D 官方专有软件许可协议约束，源码仓库**不包含** `live2dcubismcore.min.js`。直接拉取仓库编译时应用仍可正常构建与运行：Live2D 皮套会自动隐藏，而 VRM 3D 渲染与本地 `.vrm` 导入功能开箱即用；如需同时启用 Live2D 渲染，请按 [core/live2d/src/main/assets/live2d/core/README.md](core/live2d/src/main/assets/live2d/core/README.md) 从官网下载 Cubism SDK for Web 后接入本机路径。
+
+<details>
+<summary><b>🧩 Fork 开发者指南：内置自定义 Live2D 模型 & VRM 表情映射说明</b></summary>
+
+1. **导出要求**：使用 **Live2D Cubism 3 / 4 / 5** 导出的模型包（含 `.model3.json`、`.moc3` 与贴图文件夹；不支持老版 Cubism 2 `.moc`）。
+2. **目录命名限制**：文件夹名与 `.model3.json` 文件名仅可使用字母、数字、`_`、`-` 和 `/`（需满足 `player.html` 的白名单正则 `^[A-Za-z0-9_\-\/]+\.model3\.json$`，避免中文、空格或 `..`）。
+3. **放入资产目录**：将模型文件夹复制到 `core/live2d/src/main/assets/live2d/` 下（深度 1–3 层，避开 `core/` 与 `lib/`），例如：
+   ```text
+   core/live2d/src/main/assets/live2d/model_mychar/
+   ├── mychar.model3.json
+   ├── mychar.moc3
+   ├── mychar.2048/
+   │   └── texture_00.png
+   ├── preview.png          # 可选：缺失时选皮套面板会自动抓拍半身透明预览图
+   └── skin.json            # 可选：自定义展示名称、分类、副标题与标签
+   ```
+   可选 `skin.json`（或统一登记在 [core/live2d/src/main/assets/live2d/skins.json](core/live2d/src/main/assets/live2d/skins.json)）格式示例：
+   ```json
+   {
+     "id": "mychar",
+     "name": "我的自定义角色",
+     "modelPath": "model_mychar/mychar.model3.json",
+     "category": "自定义",
+     "subtitle": "一句话介绍",
+     "tags": ["标签1", "标签2"],
+     "default": false
+   }
+   ```
+4. **表情与参数驱动（`F01`–`F12`）**：
+   - 若模型自带 `.exp3.json` 表情文件并命名为 `F01`–`F12`，引擎会直接触发对应表情文件；若无 `.exp3.json`，[player.html](core/live2d/src/main/assets/live2d/player.html) 会自动通过标准 Cubism 参数（`ParamAngleX/Y/Z`、`ParamBodyAngleX/Y/Z`、`ParamBreath`、`ParamMouthOpenY`、`ParamMouthForm`、`ParamEyeLOpen/ROpen`、`ParamEyeLSmile/RSmile`、`ParamBrowLY/RY/LAngle/RAngle`、`ParamEyeBallX/Y`）进行程序化差分驱动。
+
+   | 表情码 | 对应语义情绪 | 表情码 | 对应语义情绪 |
+   | :---: | :--- | :---: | :--- |
+   | `F01` | 平静 (`NEUTRAL`) | `F07` | 害羞 (`SHY`) |
+   | `F02` | 惊讶 (`SURPRISED`) | `F08` | 为难 (`TROUBLED`) |
+   | `F03` | 生气 (`ANGRY`) | `F09` | 专注 (`FOCUSED`) |
+   | `F04` | 难过 (`SAD`) | `F10` | 好奇 (`CURIOUS`) |
+   | `F05` | 开心 (`HAPPY`) | `F11` | 犯困 (`SLEEPY`) |
+   | `F06` | 疑惑 (`CONFUSED`) | `F12` | 得意 (`PROUD`) |
+
+</details>
+
+<details>
+<summary><b>🤖 AI Agent / Harness 一键导入自定义 Live2D 皮套提示词（可复制）</b></summary>
+
+将下方提示词与你的 Live2D 模型目录路径一起发给任意 Coding Agent（如 Antigravity、Claude Code、Cursor、Codex、Gemini CLI 等），即可按仓库当前模块化结构安全完成检验、配置与构建验证：
+
+````markdown
+请帮我把自定义 Live2D 模型皮套正确导入当前 Android 仓库（RoundTable AI / AIFriend）。我的模型目录位于：<填写你的 Live2D 模型目录绝对路径，例如 D:\Models\mychar>。
+
+请严格按以下规范执行，不要破坏现有架构与许可边界：
+
+### 1. 先检查目标模块与模型格式
+- Live2D 相关逻辑与资产位于独立模块中：
+  - `:core:avatar`：通用模型契约与目录扫描路由（`core/avatar/src/main/java/com/core/avatar/AvatarCatalog.kt`、`AvatarModels.kt`）
+  - `:core:live2d`：Live2D 引擎、播放器与内置模型（`core/live2d/src/main/assets/live2d/`、`Live2DAvatarProvider.kt`、`player.html`、`skins.json`）
+- 检查模型包是否为 **Live2D Cubism 3 / 4 / 5** 导出结果（必须包含 `*.model3.json` 与 `*.moc3`）：
+  - 若仅为老版 Cubism 2 `.moc`（无 `.moc3` 与 `.model3.json`），直接告知不支持并停止。
+
+### 2. 校验、规范命名并放入 `:core:live2d`
+1. **文件引用校验**：检查 `.model3.json` 中的 `FileReferences`（`Moc`、`Textures`、`Physics`、`Pose`、`Expressions` 等相对路径）在本地均真实存在，无大小写不一致或缺失文件。
+2. **安全命名白名单（必检）**：`core/live2d/src/main/assets/live2d/player.html` 强制校验相对路径匹配 `^[A-Za-z0-9_\-\/]+\.model3\.json$`（且禁止 `..` 与前导 `/`）。
+   - 将模型目录放到 `core/live2d/src/main/assets/live2d/<model_id>/`（深度 1–3 层，避开保留目录 `core/` 与 `lib/`）。
+   - `<model_id>`、`.model3.json`、`.moc3`、贴图子目录及内部相对路径文件名若含中文、空格或特殊字符，先重命名为纯 ASCII（字母、数字、`_`、`-`），并同步更新 `.model3.json` 内的 `FileReferences` 路径。
+3. **登记元数据**：在模型目录下创建 `<model_id>/skin.json`（或确认写入 `core/live2d/src/main/assets/live2d/skins.json` 且不与已有 `id`/`modelPath` 冲突），字段结构如下：
+   ```json
+   {
+     "id": "<唯一ASCII标识>",
+     "name": "<界面展示名称>",
+     "modelPath": "<model_id>/<file>.model3.json",
+     "category": "自定义",
+     "subtitle": "<简短介绍>",
+     "tags": ["标签1", "标签2"],
+     "default": false
+   }
+   ```
+   - 若目录下自带 `preview.png`/`preview.webp`/`preview.jpg`/`icon.png`，目录扫描会自动识别；若缺失，App 运行时会自动抓取半身预览图。
+   - 若模型自带表情文件，将 12 种语义情绪对应 `.exp3.json` 命名为 `F01`–`F12`（可选；无文件时 `player.html` 会自动走 Cubism 4 标准参数程序化表情）。
+4. **Live2D Core 运行时检查（许可红线）**：
+   - 检查 `core/live2d/src/main/assets/live2d/core/live2dcubismcore.min.js` 是否存在，或 `local.properties` / 环境变量中是否配置了 `LIVE2D_CORE_JS`。
+   - **绝不提交** `live2dcubismcore.min.js` 到 Git（受 Live2D 专有协议约束，已在 `.gitignore` 中忽略）；若本地缺失，构建仍可成功，但需提醒用户从 `https://www.live2d.com/sdk/download/web/` 下载 Cubism SDK for Web 后按 `core/live2d/src/main/assets/live2d/core/README.md` 放入本地路径才能渲染 Live2D。
+
+### 3. 修改红线与最终验证
+- **禁止改动**：不要为单个皮套修改 `player.html` 里的顶点/骨骼/相机特化逻辑；不要修改数据库字段 `Friend.live2dSkinId`；不要提交 `local.properties`、密钥、`*.apk` 或 `live2dcubismcore.min.js`。
+- **执行验证**：检查 `core/live2d/src/main/assets/live2d/` 下无非法字符路径与断链引用，并运行：
+  `./gradlew :core:avatar:testDebugUnitTest :core:live2d:testDebugUnitTest :app:assembleDebug --console=plain`
+- 输出结果中需明确列出新增/修改的文件路径、`.model3.json` 引用校验结果、是否检测到本机 `live2dcubismcore.min.js`，以及 Gradle 单测与构建命令的实际结果。
+````
+
+</details>
+
+---
+
 ## 🔌 模型与朗读生态
 
 <details>
@@ -291,6 +395,16 @@ flowchart TB
     FR --> CCOM
     FW --> CCOM
     FU --> CCOM
+
+    FA --> CAVA["core:avatar · 形象目录与引擎 SPI"]
+    FW --> CAVA
+    UA --> CAVA
+    UC --> CAVA
+    APP --> CAVA
+    APP --> CL2D["core:live2d · Live2D 引擎与资产"]
+    APP --> CVRM["core:vrm · VRM 3D 引擎与导入"]
+    CL2D -. ServiceLoader .-> CAVA
+    CVRM -. ServiceLoader .-> CAVA
 ```
 
 | 分层 | 模块 | 核心职责 |
@@ -304,12 +418,14 @@ flowchart TB
 | **表现层** | `ui:common` | Atelier 昼夜 & Starry 星光双主题体系、`UIAvatar`、Markdown 气泡、通用弹窗 |
 | | `ui:home` / `agent` / `room` / `werewolf` / `undercover` | 对应模块 Jetpack Compose 页面、手势裁剪、双列牌桌、思考气泡与时间线回放 |
 | **基础层** | `core:ai` / `tts` / `persona` / `repository` / `network` / `common` | 统一 `IAI` 接口、TTS 引擎、纯 Kotlin 人格库、Room 数据库、脱敏 Ktor 客户端 |
+| | `core:avatar` / `core:live2d` / `core:vrm` | 引擎无关形象目录与 `ServiceLoader` SPI、Live2D Web 运行时与内置模型、VRM 3D 解析与本地/ZIP 导入 |
 
 ---
 
 ## 🚀 构建与测试
 
 - **工具链**：Gradle toolchain 目标为 **JDK 21**（配置见 `gradle/gradle-daemon-jvm.properties`），`minSdk = 24`，`targetSdk = 36`，Android SDK 路径由本地 `local.properties` 提供。
+- **Live2D 运行时（可选）**：如需打包启用 Live2D 的 APK，需先按 [core/live2d/src/main/assets/live2d/core/README.md](core/live2d/src/main/assets/live2d/core/README.md) 放置 `live2dcubismcore.min.js`，或在 `local.properties` 中设置 `LIVE2D_CORE_JS=...`。不配置亦可正常编译并通过全部测试，且 **VRM 3D 本地模型导入不依赖 Cubism Core，可直接运行**。
 - **签名打包**：在已 `.gitignore` 忽略的 `local.properties` 中填入 `RELEASE_STORE_FILE`、`RELEASE_KEY_ALIAS`、`RELEASE_STORE_PASSWORD`、`RELEASE_KEY_PASSWORD`，即可执行 `./gradlew :app:assembleRelease` 生成已签名 Release APK。
 
 ```bash
@@ -317,11 +433,8 @@ flowchart TB
 ./gradlew :app:assembleDebug
 ./gradlew :app:assembleRelease
 
-# 已验证单元测试套件
-./gradlew :core:ai:testDebugUnitTest            # 厂商报文、流式解析、上下文预算、联网开关（225 条）
-./gradlew :feature:werewolf:testDebugUnitTest   # 规则引擎、双波次并发、气泡锁、台账与存档（672 条）
-./gradlew :ui:werewolf:testDebugUnitTest        # 牌桌文案、交互状态与思考气泡取尾（34 条）
-./gradlew :feature:undercover:testDebugUnitTest # 谁是卧底规则、GM 编排与提示词（9 条）
+# 运行全量单元测试（共 168 个测试套件、1314 条用例）
+./gradlew testDebugUnitTest
 ```
 
 ---
@@ -340,6 +453,7 @@ flowchart TB
 
 ---
 
-## 📄 开源协议
+## 📄 开源协议与第三方声明
 
-本项目基于 [Apache License 2.0](LICENSE) 协议开源。
+- 本项目主体代码基于 [Apache License 2.0](LICENSE) 协议开源。
+- Live2D Cubism SDK Core、PixiJS、`pixi-live2d-display` 及内置模型归属详见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)（应用内「设置 → 关于与许可 → 第三方许可与声明」亦可查看）。

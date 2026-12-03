@@ -1,0 +1,775 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no" />
+  <title>Live2D</title>
+  <style>
+    html, body {
+      margin: 0; padding: 0; width: 100%; height: 100%;
+      background: transparent; overflow: hidden;
+      -webkit-tap-highlight-color: transparent;
+      touch-action: none;
+    }
+    #stage { display: block; width: 100%; height: 100%; }
+    body:not(.preview) #stage {
+      -webkit-mask-image: linear-gradient(
+        to bottom,
+        #000 0%,
+        #000 58%,
+        rgba(0, 0, 0, 0.56) 69%,
+        rgba(0, 0, 0, 0.22) 79%,
+        rgba(0, 0, 0, 0.04) 87%,
+        transparent 92%
+      );
+      mask-image: linear-gradient(
+        to bottom,
+        #000 0%,
+        #000 58%,
+        rgba(0, 0, 0, 0.56) 69%,
+        rgba(0, 0, 0, 0.22) 79%,
+        rgba(0, 0, 0, 0.04) 87%,
+        transparent 92%
+      );
+    }
+    #dock-frost {
+      position: fixed;
+      left: 0; right: 0; bottom: 0;
+      height: 40%;
+      pointer-events: none;
+      -webkit-backdrop-filter: blur(14px) saturate(1.15);
+      backdrop-filter: blur(14px) saturate(1.15);
+      -webkit-mask-image: linear-gradient(to bottom, transparent 0%, rgba(0, 0, 0, 0.65) 20%, #000 44%);
+      mask-image: linear-gradient(to bottom, transparent 0%, rgba(0, 0, 0, 0.65) 20%, #000 44%);
+    }
+    body.preview #dock-frost { display: none; }
+  </style>
+</head>
+<body>
+<div id="stage"></div>
+<div id="dock-frost" aria-hidden="true"></div>
+<script src="lib/pixi.min.js"></script>
+<script src="core/live2dcubismcore.min.js"></script>
+<script src="lib/cubism4.min.js"></script>
+<script>
+(function () {
+  "use strict";
+
+  var DEFAULT_MODEL_URL = "model_deepseek_fish/deepseek_fish.model3.json";
+  var queryModel = "";
+  var isPreviewMode = false;
+  try {
+    var qs = new URLSearchParams(window.location.search);
+    var rawModel = (qs.get("model") || "").trim();
+    if (/^[A-Za-z0-9_\-\/]+\.model3\.json$/i.test(rawModel) && rawModel.indexOf("..") < 0 && rawModel.charAt(0) !== "/") {
+      queryModel = rawModel;
+    }
+    isPreviewMode = qs.get("mode") === "preview";
+  } catch (e) {}
+  var MODEL_URL = queryModel || DEFAULT_MODEL_URL;
+
+  function log(m) { if (window.__live2dLog) window.__live2dLog(String(m)); }
+  function fail(m) { log("ERROR: " + m); if (window.__live2dFail) window.__live2dFail(String(m)); }
+
+  var app = null;
+  var model = null;
+  var destroyed = false;
+
+  // ---- 通用表现层状态 ----
+  var framingMode = "half_body";  // "half_body" | "full"
+  var currentExpression = null;
+  var speaking = false;
+  var currentAction = "idle";
+  var actionStarted = 0;
+  var gesturePose = Object.create(null);
+
+  function applyGesture(core, id, target, idleOffset, blend) {
+    var previous = gesturePose[id] || 0;
+    var value = previous + (target - previous) * blend;
+    gesturePose[id] = value;
+    core.addParameterValueById(id, idleOffset + value, 1);
+  }
+
+  var speakPhase = 0;
+  var speechMix = 0;
+  var headTargetX = 0;
+  var headTargetY = 0;
+  var headCurX = 0;
+  var headCurY = 0;
+  var nextHeadShift = 0;
+  var eyeTargetX = 0;
+  var eyeTargetY = 0;
+  var eyeCurX = 0;
+  var eyeCurY = 0;
+  var nextEyeShift = 0;
+  var idleRoutine = "calm";
+  var idleStarted = 0;
+  var idleDuration = 2600;
+  var nextIdleAt = 1800;
+  var idleDir = 1;
+  var lastIdleKind = "";
+  var idlePose = {
+    headX: 0, headY: 0, headZ: 0,
+    bodyX: 0, bodyY: 0, bodyZ: 0,
+    breathAdd: 0, smileAdd: 0, eyeSmileAdd: 0
+  };
+  var lastTick = 0;
+  var blinkElapsed = 0;
+  var nextBlinkWait = 2800;
+  var loadToken = 0;
+  var emoCur = { eyeSmile: 0, browY: 0, browR: 0, browAngle: 0, browRAngle: 0, mouthForm: 0, eyeY: 0, eyeX: 0, eyeOpen: 1, mouthOpen: 0 };
+
+  // 无 .exp3.json 时的通用标准 Cubism 4 程序化表情兜底（F01-F12）
+  var EMOTION_PROFILES = {
+    F01: { eyeSmile: 0.12, browY: 0.06, browR: 0.06, browAngle: -0.04, browRAngle: -0.04, mouthForm: 0.22, eyeY: 0, eyeX: 0, eyeOpen: 1, mouthOpen: 0 },
+    F02: { eyeSmile: 0, browY: 0.80, browR: 0.80, browAngle: -0.22, browRAngle: -0.22, mouthForm: -0.10, eyeY: 0.08, eyeX: 0, eyeOpen: 1, mouthOpen: 0.42 },
+    F03: { eyeSmile: 0, browY: -0.78, browR: -0.78, browAngle: 0.78, browRAngle: 0.78, mouthForm: -0.72, eyeY: 0, eyeX: 0, eyeOpen: 1, mouthOpen: 0.08 },
+    F04: { eyeSmile: 0, browY: -0.60, browR: -0.60, browAngle: -0.74, browRAngle: -0.74, mouthForm: -0.64, eyeY: -0.30, eyeX: 0, eyeOpen: 1, mouthOpen: 0 },
+    F05: { eyeSmile: 0.90, browY: 0.30, browR: 0.30, browAngle: -0.16, browRAngle: -0.16, mouthForm: 0.88, eyeY: 0, eyeX: 0, eyeOpen: 1, mouthOpen: 0.14 },
+    F06: { eyeSmile: 0, browY: 0.54, browR: -0.42, browAngle: -0.32, browRAngle: 0.42, mouthForm: -0.20, eyeY: 0.12, eyeX: 0.32, eyeOpen: 1, mouthOpen: 0 },
+    F07: { eyeSmile: 0.68, browY: -0.10, browR: -0.10, browAngle: -0.32, browRAngle: -0.32, mouthForm: 0.42, eyeY: -0.16, eyeX: -0.34, eyeOpen: 1, mouthOpen: 0.04 },
+    F08: { eyeSmile: 0, browY: -0.48, browR: -0.48, browAngle: -0.62, browRAngle: -0.62, mouthForm: -0.45, eyeY: -0.20, eyeX: 0.12, eyeOpen: 1, mouthOpen: 0 },
+    F09: { eyeSmile: -0.08, browY: -0.18, browR: -0.18, browAngle: 0.16, browRAngle: 0.16, mouthForm: 0.04, eyeY: -0.26, eyeX: 0, eyeOpen: 0.78, mouthOpen: 0 },
+    F10: { eyeSmile: 0.16, browY: 0.44, browR: 0.10, browAngle: -0.38, browRAngle: 0.22, mouthForm: 0.26, eyeY: 0.18, eyeX: -0.20, eyeOpen: 1, mouthOpen: 0.10 },
+    F11: { eyeSmile: 0.10, browY: -0.10, browR: -0.10, browAngle: 0.05, browRAngle: 0.05, mouthForm: -0.12, eyeY: -0.44, eyeX: 0, eyeOpen: 0.42, mouthOpen: 0 },
+    F12: { eyeSmile: 0.48, browY: 0.16, browR: 0.16, browAngle: 0.16, browRAngle: 0.16, mouthForm: 0.64, eyeY: 0.02, eyeX: 0, eyeOpen: 0.84, mouthOpen: 0.05 }
+  };
+
+  function isIdleLike(now) {
+    if (speaking || currentAction === "thinking") return false;
+    if (currentAction === "idle") return true;
+    return (now - actionStarted) > 4600;
+  }
+
+  function loadModel(url) {
+    if (!app || destroyed || !url) return Promise.resolve();
+    var live2d = window.PIXI && window.PIXI.live2d;
+    if (!live2d || !live2d.Live2DModel) {
+      fail("pixi-live2d-display 未加载");
+      return Promise.resolve();
+    }
+    var token = ++loadToken;
+    MODEL_URL = url;
+    if (model) {
+      try { app.stage.removeChild(model); } catch (e) {}
+      try { model.destroy({ children: true }); } catch (e) {}
+      model = null;
+    }
+    emoCur = { eyeSmile: 0, browY: 0, browR: 0, browAngle: 0, browRAngle: 0, mouthForm: 0, eyeY: 0, eyeX: 0, eyeOpen: 1, mouthOpen: 0 };
+    lastTick = 0;
+    eyeCurX = 0; eyeCurY = 0; eyeTargetX = 0; eyeTargetY = 0; nextEyeShift = 0;
+    idleRoutine = "calm"; idleStarted = 0; nextIdleAt = performance.now() + 1400; lastIdleKind = "";
+    for (var pk in idlePose) idlePose[pk] = 0;
+    gesturePose = Object.create(null);
+    speechMix = 0;
+    speakPhase = 0;
+
+    return live2d.Live2DModel.from(url, { autoInteract: false })
+      .then(function (m) {
+        if (destroyed || token !== loadToken) {
+          try { m.destroy(); } catch (e) {}
+          return;
+        }
+        model = m;
+        app.stage.addChild(model);
+        fitModel();
+        attachHooks();
+        if (currentExpression) {
+          var pendingExpr = currentExpression;
+          currentExpression = null;
+          window.__live2dExpression(pendingExpr);
+        }
+        log("model ready: " + url);
+        window.__live2dWasReady = true;
+        if (window.__live2dReady) window.__live2dReady();
+      })
+      .catch(function (e) {
+        if (token === loadToken) {
+          fail("加载失败: " + (e && e.message ? e.message : e));
+        }
+      });
+  }
+
+  function boot() {
+    try {
+      if (!window.PIXI) throw new Error("PIXI 未加载");
+      if (!window.Live2DCubismCore) throw new Error("Cubism Core 未加载");
+      var live2d = window.PIXI.live2d;
+      if (!live2d || !live2d.Live2DModel) throw new Error("pixi-live2d-display 未加载");
+
+      var host = document.getElementById("stage");
+      if (isPreviewMode && document.body) {
+        document.body.classList.add("preview");
+      }
+      var w = isPreviewMode ? 240 : Math.max(host.clientWidth, 1);
+      var h = isPreviewMode ? 240 : Math.max(host.clientHeight, 1);
+
+      app = new PIXI.Application({
+        width: w,
+        height: h,
+        backgroundAlpha: 0,
+        antialias: true,
+        preserveDrawingBuffer: isPreviewMode,
+        autoDensity: !isPreviewMode,
+        resolution: isPreviewMode ? 1 : Math.min(window.devicePixelRatio || 1, 2),
+        forceCanvas: false,
+        view: document.createElement("canvas")
+      });
+      app.view.style.display = "block";
+      app.view.style.width = "100%";
+      app.view.style.height = "100%";
+      host.appendChild(app.view);
+      log("PIXI " + PIXI.VERSION + " type=" + (app.renderer.type === 1 ? "WebGL" : "Canvas"));
+
+      if (isPreviewMode) {
+        if (app.ticker && app.ticker.stop) app.ticker.stop();
+        window.__live2dPreviewReadyFlag = true;
+        if (window.__live2dPreviewReady) window.__live2dPreviewReady();
+        return Promise.resolve();
+      }
+
+      var stageEl = document.getElementById("stage");
+      if (window.ResizeObserver && stageEl) {
+        var ro = new ResizeObserver(function () {
+          resize(Math.max(stageEl.clientWidth, 1), Math.max(stageEl.clientHeight, 1));
+        });
+        ro.observe(stageEl);
+      }
+      window.addEventListener("resize", function () {
+        var nh = document.getElementById("stage");
+        if (!nh) return;
+        resize(Math.max(nh.clientWidth, 1), Math.max(nh.clientHeight, 1));
+      });
+      app.view.addEventListener("pointerdown", function (e) {
+        window.__live2dTap(e.clientX, e.clientY);
+      });
+      app.view.addEventListener("pointermove", function (e) {
+        if (e.buttons) window.__live2dTap(e.clientX, e.clientY);
+      });
+
+      return loadModel(MODEL_URL);
+    } catch (e) {
+      fail(e && e.message ? e.message : e);
+    }
+  }
+
+  function attachHooks() {
+    var im = model.internalModel;
+    if (!im || !im.on) { log("no hook api"); return; }
+    im.on("beforeModelUpdate", function () {
+      try { applyPerformance(); } catch (e) {}
+    });
+    log("hooks attached");
+  }
+
+  function pickNextIdleRoutine(now) {
+    var pool = ["curious_tilt", "gentle_stretch", "playful_sway", "peek_smile", "listening_nod", "reading_glance"];
+    var idx = Math.floor(Math.random() * pool.length);
+    var choice = pool[idx];
+    if (choice === lastIdleKind) choice = pool[(idx + 1) % pool.length];
+    lastIdleKind = choice;
+    idleRoutine = choice;
+    idleStarted = now;
+    idleDir = Math.random() < 0.5 ? 1 : -1;
+    idleDuration = choice === "playful_sway" ? 3100 : choice === "gentle_stretch" ? 2700 : 2500;
+    nextIdleAt = now + idleDuration + 900 + Math.random() * 1400;
+  }
+
+  function updateIdleChoreography(now, dt) {
+    var target = {
+      headX: 0, headY: 0, headZ: 0,
+      bodyX: 0, bodyY: 0, bodyZ: 0,
+      breathAdd: 0, smileAdd: 0, eyeSmileAdd: 0
+    };
+
+    if (isIdleLike(now)) {
+      if (idleRoutine === "calm" && now >= nextIdleAt) {
+        pickNextIdleRoutine(now);
+      }
+      if (idleRoutine !== "calm") {
+        var elapsed = now - idleStarted;
+        if (elapsed >= idleDuration) {
+          idleRoutine = "calm";
+        } else {
+          var p = Math.max(0, Math.min(1, elapsed / idleDuration));
+          var env = Math.sin(Math.PI * p);
+          var softBell = Math.pow(env, 0.8);
+          if (idleRoutine === "curious_tilt") {
+            target.headZ = idleDir * 12.0 * softBell;
+            target.headX = -idleDir * 6.5 * softBell;
+            target.headY = 4.0 * softBell;
+            target.bodyZ = idleDir * 2.2 * softBell;
+            target.smileAdd = 0.22 * softBell;
+          } else if (idleRoutine === "gentle_stretch") {
+            target.breathAdd = 0.35 * softBell;
+            target.bodyY = 3.8 * softBell;
+            target.headY = 5.5 * softBell;
+          } else if (idleRoutine === "playful_sway") {
+            var rock = Math.sin(p * Math.PI * 3) * env;
+            target.bodyZ = rock * 4.2;
+            target.headZ = -rock * 7.8;
+            target.headX = rock * 5.5;
+            target.smileAdd = 0.18 * env;
+          } else if (idleRoutine === "peek_smile") {
+            var nod = Math.sin(p * Math.PI * 2) * env;
+            target.headY = nod * 5.0;
+            target.headZ = idleDir * 5.5 * softBell;
+            target.smileAdd = 0.40 * softBell;
+            target.eyeSmileAdd = 0.42 * softBell;
+          } else if (idleRoutine === "listening_nod") {
+            var listen = Math.sin(p * Math.PI * 2);
+            target.headY = -3.0 * softBell + listen * 4.2 * softBell;
+            target.headZ = idleDir * 4.0 * softBell;
+            target.bodyY = 1.6 * softBell;
+            target.smileAdd = 0.10 * softBell;
+          } else if (idleRoutine === "reading_glance") {
+            target.headY = -5.0 * softBell;
+            target.headX = idleDir * 3.5 * softBell;
+            target.bodyY = -1.2 * softBell;
+          }
+        }
+      }
+    } else {
+      idleRoutine = "calm";
+      nextIdleAt = now + 700;
+    }
+
+    var rate = isIdleLike(now) ? 5.6 : 7.5;
+    var kIdle = dt > 0 ? (1 - Math.exp(-dt * rate)) : 1;
+    for (var pk in idlePose) {
+      idlePose[pk] += (target[pk] - idlePose[pk]) * kIdle;
+    }
+  }
+
+  function hasFileExpression(im, name) {
+    var em = im && im.motionManager && im.motionManager.expressionManager;
+    return !!(em && em.definitions && em.definitions.some(function (item) { return item && item.name === name; }));
+  }
+
+  function applyPerformance() {
+    var im = model && model.internalModel;
+    var core = im && im.coreModel;
+    if (!core) return;
+
+    var now = performance.now();
+    var dt = lastTick ? Math.min((now - lastTick) / 1000, 0.1) : 0;
+    lastTick = now;
+    updateIdleChoreography(now, dt);
+
+    // 无 .exp3.json 时的通用程序化标准参数表情过渡
+    if (!hasFileExpression(im, currentExpression || "F01")) {
+      var target = EMOTION_PROFILES[currentExpression] || EMOTION_PROFILES.F01;
+      var ek = Math.min(dt * 8.0, 1) || 1;
+      for (var key in emoCur) {
+        emoCur[key] += ((target[key] === undefined ? (key === "eyeOpen" ? 1 : 0) : target[key]) - emoCur[key]) * ek;
+      }
+      core.addParameterValueById("ParamEyeLSmile", emoCur.eyeSmile, 1);
+      core.addParameterValueById("ParamEyeRSmile", emoCur.eyeSmile, 1);
+      core.addParameterValueById("ParamEyeLOpen", emoCur.eyeOpen, 1);
+      core.addParameterValueById("ParamEyeROpen", emoCur.eyeOpen, 1);
+      core.addParameterValueById("ParamBrowLY", emoCur.browY, 1);
+      core.addParameterValueById("ParamBrowRY", emoCur.browR, 1);
+      core.addParameterValueById("ParamBrowLAngle", emoCur.browAngle, 1);
+      core.addParameterValueById("ParamBrowRAngle", emoCur.browRAngle, 1);
+      core.addParameterValueById("ParamMouthForm", emoCur.mouthForm, 1);
+      core.addParameterValueById("ParamEyeBallX", emoCur.eyeX, 1);
+      core.addParameterValueById("ParamEyeBallY", emoCur.eyeY, 1);
+      if (emoCur.mouthOpen > 0.01) {
+        core.addParameterValueById("ParamMouthOpenY", emoCur.mouthOpen, 1);
+      }
+    }
+
+    var isPositiveMood = !currentExpression || currentExpression === "F01" || currentExpression === "F05" || currentExpression === "F07";
+    if (isPositiveMood && (idlePose.smileAdd > 0.005 || idlePose.eyeSmileAdd > 0.005)) {
+      core.addParameterValueById("ParamMouthForm", idlePose.smileAdd, 1);
+      core.addParameterValueById("ParamEyeLSmile", idlePose.eyeSmileAdd, 1);
+      core.addParameterValueById("ParamEyeRSmile", idlePose.eyeSmileAdd, 1);
+    }
+
+    // 自然微扫视
+    if (now > nextEyeShift) {
+      nextEyeShift = now + 1500 + Math.random() * 2400;
+      if (idleRoutine === "curious_tilt") {
+        eyeTargetX = -idleDir * 0.26;
+        eyeTargetY = 0.14;
+      } else {
+        eyeTargetX = (Math.random() * 2 - 1) * 0.22;
+        eyeTargetY = (Math.random() * 2 - 1) * 0.14;
+      }
+    }
+    var ekSaccade = dt > 0 ? (1 - Math.exp(-dt * 6)) : 1;
+    eyeCurX += (eyeTargetX - eyeCurX) * ekSaccade;
+    eyeCurY += (eyeTargetY - eyeCurY) * ekSaccade;
+    core.addParameterValueById("ParamEyeBallX", eyeCurX * (speaking ? 0.45 : 1), 1);
+    core.addParameterValueById("ParamEyeBallY", eyeCurY * (speaking ? 0.45 : 1), 1);
+
+    // 说话口型
+    if (speaking) speakPhase += dt * 9;
+    var speechTarget = speaking ? 1 : 0;
+    speechMix += (speechTarget - speechMix) * (1 - Math.exp(-dt * (speaking ? 24 : 14)));
+    if (speaking || speechMix > 0.005) {
+      var opening = 0.15 + 0.85 * Math.abs(Math.sin(speakPhase));
+      core.setParameterValueById("ParamMouthOpenY", opening, speechMix * 0.70);
+      core.addParameterValueById("ParamMouthForm", 0.09 * speechMix, 1);
+    } else {
+      speakPhase = 0;
+      speechMix = 0;
+    }
+
+    // 兜底自动眨眼（当模型没有 EyeBlink 控制器时）
+    if (!im.eyeBlink) {
+      blinkElapsed += dt * 1000;
+      if (blinkElapsed >= nextBlinkWait) {
+        var bDur = 160;
+        var bp = (blinkElapsed - nextBlinkWait) / bDur;
+        if (bp >= 1) {
+          blinkElapsed = 0;
+          nextBlinkWait = 2400 + Math.random() * 2800;
+        } else {
+          var eyeOpen = bp < 0.5 ? (1 - bp * 2) : ((bp - 0.5) * 2);
+          core.setParameterValueById("ParamEyeLOpen", eyeOpen, 0.85);
+          core.setParameterValueById("ParamEyeROpen", eyeOpen, 0.85);
+        }
+      }
+    }
+
+    // 通用标准 Cubism 4 头身与呼吸参数
+    var actionAge = Math.max(0, now - actionStarted) / 1000;
+    var actionEnv = actionAge > 5.0 ? 0 : Math.exp(-actionAge * 0.30) * Math.max(0, Math.min(1, (5.0 - actionAge) / 0.8));
+    var gesture = Math.sin(actionAge * 3.8) * actionEnv;
+    var actionX = 0, actionY = 0, actionZ = 0, bodyX = 0, bodyY = 0, bodyZ = 0;
+    if (currentAction === "thinking") {
+      actionX = -7; actionY = -4; actionZ = -10 + Math.sin(now * 0.0018) * 2.5;
+      bodyY = -1.8; bodyZ = -2.2;
+    } else if (currentAction === "greeting") {
+      actionX = (5 + Math.sin(actionAge * 3.8) * 9) * actionEnv;
+      actionZ = (6 + Math.sin(actionAge * 3.8) * 12) * actionEnv;
+      bodyX = gesture * 2.5; bodyZ = (1.8 + Math.sin(actionAge * 3.8) * 4.2) * actionEnv;
+    } else if (currentAction === "celebrating") {
+      var bounce = Math.abs(Math.sin(actionAge * 4.8)) * actionEnv;
+      actionX = Math.sin(actionAge * 4.2) * 11 * actionEnv;
+      actionY = (2 + 13 * bounce) * actionEnv;
+      actionZ = Math.sin(actionAge * 4.2) * 11 * actionEnv;
+      bodyY = (1 + 6.5 * bounce) * actionEnv;
+      bodyZ = Math.sin(actionAge * 4.2) * 4.8 * actionEnv;
+    } else if (currentAction === "comforting") {
+      actionX = -4 * actionEnv; actionY = -3 * actionEnv; actionZ = (-7 + Math.sin(actionAge * 3.2) * 2.5) * actionEnv;
+      bodyZ = -2 * actionEnv; bodyY = 3.5 * actionEnv;
+    } else if (currentAction === "explaining") {
+      actionX = (3 + Math.sin(actionAge * 3.6) * 4) * actionEnv;
+      actionY = -gesture * 14;
+      actionZ = gesture * 5;
+      bodyX = (1 + Math.sin(actionAge * 3.6) * 2) * actionEnv;
+      bodyY = -gesture * 4;
+    } else if (currentAction === "speaking") {
+      actionY = -gesture * 3.5; actionZ = gesture * 4.5; bodyZ = gesture * 1.6;
+    } else if (currentAction === "working") {
+      var workPulse = Math.sin(actionAge * 2.6);
+      actionX = 2.0 + workPulse * 1.4;
+      actionY = -4.0 + Math.sin(actionAge * 1.7) * 1.0;
+      actionZ = -2.5 + Math.sin(actionAge * 1.3) * 1.1;
+      bodyY = -0.8;
+    }
+
+    if (currentExpression === "F03") {
+      actionX += 7; actionY += 3; actionZ += -6; bodyZ += -2;
+    } else if (currentExpression === "F06") {
+      actionX += -6; actionY += 3; actionZ += 12; bodyZ += 2.2;
+    } else if (currentExpression === "F02") {
+      actionY += 5; bodyY += 3.5;
+    } else if (currentExpression === "F04" || currentExpression === "F08") {
+      actionY += -5; actionZ += -4; bodyY += -1.5;
+    } else if (currentExpression === "F07") {
+      actionX += -9; actionY += -3; actionZ += 7; bodyZ += 1.5;
+    }
+
+    if (now > nextHeadShift) {
+      nextHeadShift = now + 2200 + Math.random() * 3200;
+      headTargetX = (Math.random() * 2 - 1) * 0.45;
+      headTargetY = (Math.random() * 2 - 1) * 0.3;
+    }
+    var k = Math.min(dt * 1.8, 1);
+    headCurX += (headTargetX - headCurX) * k;
+    headCurY += (headTargetY - headCurY) * k;
+
+    var blend = 1 - Math.exp(-dt * 9);
+    applyGesture(core, "ParamAngleX", actionX + idlePose.headX, headCurX * 7, blend);
+    applyGesture(core, "ParamAngleY", actionY + idlePose.headY, headCurY * 6, blend);
+    applyGesture(core, "ParamAngleZ", actionZ + idlePose.headZ, headCurX * 11, blend);
+    applyGesture(core, "ParamBodyAngleX", bodyX + idlePose.bodyX, headCurX * 1.4, blend);
+    applyGesture(core, "ParamBodyAngleY", bodyY + idlePose.bodyY, 0, blend);
+    applyGesture(core, "ParamBodyAngleZ", bodyZ + idlePose.bodyZ, headCurX * 4.2, blend);
+    core.setParameterValueById("ParamBreath", 0.5 + Math.sin(now * 0.0017) * 0.18 + Math.abs(gesture) * 0.12 + idlePose.breathAdd, 0.5);
+  }
+
+  function clamp01(v) {
+    return Math.max(0, Math.min(1, v));
+  }
+
+  /** 读取模型 HitArea["Head"] 或按通用比例估算头部范围，用于半身裁切与头顶气泡锚点。 */
+  function readHeadMetrics(im, art) {
+    try {
+      var headHit = im && im.hitAreas && im.hitAreas["Head"];
+      if (headHit && headHit.index != null && im.getDrawableBounds) {
+        var hb = im.getDrawableBounds(headHit.index);
+        if (hb && hb.width > 0 && hb.height > 0) return hb;
+      }
+    } catch (e) {}
+    return {
+      x: art.minX + art.width * 0.28,
+      y: art.minY + art.height * 0.04,
+      width: art.width * 0.44,
+      height: art.height * 0.22
+    };
+  }
+
+  /** 遍历所有可见 drawable 计算模型真实绘制包围盒（去除画布四周透明留白）。 */
+  function readArtBounds(im, baseW, baseH) {
+    var minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+    var count = 0;
+    try {
+      var core = im && im.coreModel;
+      var ids = im && im.getDrawableIDs ? im.getDrawableIDs() : null;
+      var n = ids ? ids.length : 0;
+      for (var i = 0; i < n; i++) {
+        if (core && core.getDrawableOpacity && core.getDrawableOpacity(i) <= 0.01) continue;
+        var b = im.getDrawableBounds(i);
+        if (!b || !isFinite(b.x) || !isFinite(b.y) || !(b.width > 0) || !(b.height > 0)) continue;
+        if (b.x < -baseW * 0.25 || b.x + b.width > baseW * 1.25) continue;
+        if (b.y < -baseH * 0.25 || b.y + b.height > baseH * 1.25) continue;
+        if (b.x < minX) minX = b.x;
+        if (b.y < minY) minY = b.y;
+        if (b.x + b.width > maxX) maxX = b.x + b.width;
+        if (b.y + b.height > maxY) maxY = b.y + b.height;
+        count++;
+      }
+    } catch (e) {}
+
+    if (count > 0 && maxX > minX && maxY > minY) {
+      return {
+        minX: minX,
+        minY: minY,
+        maxX: maxX,
+        maxY: maxY,
+        width: maxX - minX,
+        height: maxY - minY
+      };
+    }
+    return {
+      minX: baseW * 0.25,
+      minY: baseH * 0.05,
+      maxX: baseW * 0.75,
+      maxY: baseH * 0.96,
+      width: baseW * 0.50,
+      height: baseH * 0.91
+    };
+  }
+
+  function emitHeadAnchor(w, h, baseW, baseH, scale) {
+    if (!model || !(w > 0) || !(h > 0)) return;
+    var im = model.internalModel;
+    var art = readArtBounds(im, baseW, baseH);
+    var hb = readHeadMetrics(im, art);
+    var headCenterX = (hb && hb.width > 0) ? (hb.x + hb.width * 0.5) : (art.minX + art.width * 0.5);
+    var centerX = clamp01((model.x + headCenterX * scale) / w);
+    var topY = clamp01((model.y + art.minY * scale) / h);
+    var rightX = clamp01((model.x + (hb.x + hb.width) * scale) / w);
+    var midY = clamp01((model.y + (hb.y + hb.height * 0.38) * scale) / h);
+    window.__live2dLastHeadAnchor = { centerX: centerX, topY: topY, rightX: rightX, midY: midY };
+    if (window.__live2dHeadAnchor) {
+      window.__live2dHeadAnchor(centerX, topY, rightX, midY);
+    }
+  }
+
+  function computeUpperBodyMetrics(im, baseW, baseH) {
+    var art = readArtBounds(im, baseW, baseH);
+    var hb = readHeadMetrics(im, art);
+    var headCenterX = (hb && hb.width > 0) ? (hb.x + hb.width * 0.5) : (art.minX + art.width * 0.5);
+    var crownY = art.minY;
+    var upperH = art.height * 0.46;
+    var stageBodyH = art.height * 0.85;
+    return {
+      art: art,
+      hb: hb,
+      headCenterX: headCenterX,
+      crownY: crownY,
+      upperH: upperH,
+      stageBodyH: stageBodyH
+    };
+  }
+
+  function fitModel() {
+    if (!model || !app) return;
+    var w = app.renderer.width / app.renderer.resolution;
+    var h = app.renderer.height / app.renderer.resolution;
+
+    if (model.anchor && model.anchor.set) model.anchor.set(0, 0);
+    model.scale.set(1);
+    var im = model.internalModel;
+    var baseW = (im && im.originalWidth) || model.width || 1;
+    var baseH = (im && im.originalHeight) || model.height || 1;
+
+    var scale;
+    if (framingMode === "half_body") {
+      var m = computeUpperBodyMetrics(im, baseW, baseH);
+      var art = m.art;
+      var headCenterX = m.headCenterX;
+      var crownY = m.crownY;
+      var fullH = Math.max(art.height, m.stageBodyH, 1);
+
+      var scaleByHeight = (h * 0.90) / fullH;
+      var halfSpan = Math.max(headCenterX - art.minX, art.maxX - headCenterX, 1);
+      var scaleByWidth = (w * 0.50) / halfSpan;
+      scale = Math.min(scaleByHeight, scaleByWidth);
+
+      model.scale.set(scale);
+      model.x = w * 0.5 - headCenterX * scale;
+      model.y = h * 0.08 - crownY * scale;
+    } else {
+      scale = Math.min((w * 1.06) / baseW, (h * 1.02) / baseH);
+      model.scale.set(scale);
+      model.x = (w - baseW * scale) / 2;
+      model.y = h - baseH * scale + baseH * scale * 0.02;
+    }
+
+    emitHeadAnchor(w, h, baseW, baseH, scale);
+  }
+
+  function fitPreviewModel() {
+    if (!model || !app) return;
+    var w = app.renderer.width / app.renderer.resolution;
+    var h = app.renderer.height / app.renderer.resolution;
+    if (model.anchor && model.anchor.set) model.anchor.set(0, 0);
+    model.scale.set(1);
+    var im = model.internalModel;
+    var baseW = (im && im.originalWidth) || model.width || 1;
+    var baseH = (im && im.originalHeight) || model.height || 1;
+    var m = computeUpperBodyMetrics(im, baseW, baseH);
+    var bustH = Math.max(m.hb.height * 1.55, m.upperH * 0.84);
+    var halfSpan = Math.max(m.hb.width * 1.45, (m.headCenterX - m.art.minX) * 0.72, (m.art.maxX - m.headCenterX) * 0.72, 1);
+    var scale = Math.min((h * 0.90) / bustH, (w * 0.47) / halfSpan);
+    model.scale.set(scale);
+    model.x = w * 0.5 - m.headCenterX * scale;
+    model.y = h * 0.05 - m.crownY * scale;
+  }
+
+  function resize(w, h) {
+    if (app) {
+      app.renderer.resize(w, h);
+      fitModel();
+    }
+  }
+
+  // ---- 供 Kotlin 侧调用 ----
+  window.__live2dDestroy = function () {
+    destroyed = true;
+    try { if (app) app.destroy(true, { children: true }); } catch (e) {}
+    app = null; model = null;
+  };
+
+  window.__live2dExpression = function (name) {
+    try {
+      if (!model || !name) return;
+      if (name === currentExpression) return;
+      currentExpression = name;
+      var im = model.internalModel;
+      if (!hasFileExpression(im, name)) return;
+      var em = im.motionManager.expressionManager;
+      em.setExpression(name).catch(function (e) {
+        log("expression fail " + name + ": " + (e && e.message ? e.message : e));
+      });
+    } catch (e) {
+      log("expression error: " + (e && e.message ? e.message : e));
+    }
+  };
+
+  window.__live2dSpeaking = function (on) {
+    speaking = !!on;
+  };
+
+  window.__live2dAction = function (action) {
+    var allowed = ["idle", "thinking", "speaking", "greeting", "celebrating", "comforting", "explaining", "working"];
+    if (allowed.indexOf(action) < 0 || action === currentAction) return;
+    currentAction = action;
+    actionStarted = performance.now();
+  };
+
+  window.__live2dFraming = function (mode) {
+    var next = mode === "full" ? "full" : "half_body";
+    if (framingMode === next) return;
+    framingMode = next;
+    fitModel();
+  };
+
+  window.__live2dTap = function (x, y) {
+    try { if (model && model.focus) model.focus(x, y); } catch (e) {}
+  };
+
+  window.__live2dSetModel = function (nextUrl) {
+    if (!nextUrl || nextUrl === MODEL_URL) return;
+    loadModel(nextUrl);
+  };
+
+  window.__live2dCapture = function (skinId, modelUrl) {
+    if (!app || destroyed || !modelUrl) return;
+    var live2d = window.PIXI && window.PIXI.live2d;
+    if (!live2d || !live2d.Live2DModel) {
+      if (window.__live2dSnapshotError) window.__live2dSnapshotError(skinId, "pixi-live2d-display 未加载");
+      return;
+    }
+    var token = ++loadToken;
+    if (model) {
+      try { app.stage.removeChild(model); } catch (e) {}
+      try { model.destroy({ children: true }); } catch (e) {}
+      model = null;
+    }
+    live2d.Live2DModel.from(modelUrl, { autoInteract: false, autoUpdate: false })
+      .then(function (m) {
+        if (destroyed || token !== loadToken) {
+          try { m.destroy(); } catch (e) {}
+          return;
+        }
+        model = m;
+        app.renderer.resize(240, 240);
+        app.stage.addChild(model);
+        fitPreviewModel();
+        var capture = function (attempt) {
+          if (destroyed || token !== loadToken) return;
+          try {
+            m.update(16);
+            m.update(16);
+            app.renderer.render(app.stage);
+            var dataUrl = "";
+            try {
+              dataUrl = app.view.toDataURL("image/png");
+            } catch (err) {}
+            if ((!dataUrl || dataUrl.length < 400) && app.renderer.plugins && app.renderer.plugins.extract && app.renderer.plugins.extract.base64) {
+              dataUrl = app.renderer.plugins.extract.base64(app.stage);
+            }
+            if ((!dataUrl || dataUrl.length < 400) && attempt < 4) {
+              setTimeout(function () { capture(attempt + 1); }, 80);
+              return;
+            }
+            if (window.__live2dSnapshot) window.__live2dSnapshot(skinId, dataUrl);
+          } catch (e) {
+            if (window.__live2dSnapshotError) window.__live2dSnapshotError(skinId, e && e.message ? e.message : String(e));
+          }
+        };
+        requestAnimationFrame(function () { capture(0); });
+      })
+      .catch(function (e) {
+        if (token === loadToken && window.__live2dSnapshotError) {
+          window.__live2dSnapshotError(skinId, e && e.message ? e.message : String(e));
+        }
+      });
+  };
+
+  window.__live2dReload = function () {
+    loadModel(MODEL_URL);
+  };
+
+  boot();
+})();
+</script>
+</body>
+</html>

@@ -3,8 +3,11 @@ package com.ui.common
 import android.os.Build
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.systemBars
+import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
@@ -43,6 +46,18 @@ fun Modifier.pageInsetsBottom(): Modifier =
         windowInsetsPadding(
             WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom)
         )
+    } else {
+        this
+    }
+
+/**
+ * 只避开系统栏与刘海，不跟随 IME。
+ * 给 Live2D 舞台外层用，确保弹出软键盘时立绘可用矩形不变形。
+ */
+@Composable
+fun Modifier.stableInsets(): Modifier =
+    if (edgeToEdgeInsetsSupported) {
+        windowInsetsPadding(WindowInsets.systemBars.union(WindowInsets.displayCutout))
     } else {
         this
     }

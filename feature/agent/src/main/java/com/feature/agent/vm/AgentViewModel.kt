@@ -8,6 +8,7 @@ import com.core.ai.model.ChatMessage
 import com.core.ai.model.Friend
 import com.core.ai.model.GatewayModel
 import com.core.ai.model.ModelCost
+import com.core.avatar.AvatarCatalog
 import com.core.ai.model.ModelCosts
 import com.core.ai.model.ModelPrice
 import com.core.ai.model.ModelPriceRefresher
@@ -21,6 +22,7 @@ import com.core.ai.model.trimToBudget
 import com.core.common.BaseViewModel
 import com.core.common.GlobalUiEvent
 import com.core.common.GlobalUiEventManager
+import com.core.common.emotion.EmotionTagParser
 import com.core.network.withModelHint
 import com.core.persona.Persona
 import com.core.repository.balance.BalanceQuery
@@ -31,6 +33,7 @@ import com.core.repository.storage.FriendRepository
 import com.core.repository.storage.LegacyMigration
 import com.core.repository.storage.ProfileRepository
 import com.core.repository.storage.StoredMessage
+import com.core.repository.storage.UiPreferencesRepository
 import com.core.repository.settings.AIProviderCatalog
 import com.core.repository.settings.TTSProviderCatalog
 import com.core.repository.storage.TTSCredentials
@@ -51,6 +54,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -62,6 +66,7 @@ class AgentViewModel(application: Application) : BaseViewModel(application) {
     private val friendRepository = FriendRepository(application)
     private val profileRepository = ProfileRepository(application)
     private val avatarStore = AvatarStore(application)
+    private val uiPreferences = UiPreferencesRepository(application)
 
     private val ais = mutableMapOf<String, IAI>()
 
@@ -96,6 +101,26 @@ class AgentViewModel(application: Application) : BaseViewModel(application) {
             // 否则第一屏会显示内置快照里那些过期的价。
             runCatching { priceRefresher.restore() }
             runCatching { priceRefresher.refreshIfNeeded() }
+            val live2dEnabled = runCatching { uiPreferences.isLive2dEnabled() }.getOrDefault(true)
+            val defaultSkinId = runCatching { uiPreferences.defaultLive2dSkinId() }.getOrNull()
+            val live2dSkins = withContext(Dispatchers.IO) {
+                runCatching { AvatarCatalog.all(application) }.getOrDefault(emptyList())
+            }
+            _uiState.update {
+                it.copy(
+                    live2dEnabled = live2dEnabled,
+                    live2dSkins = live2dSkins,
+                    defaultLive2dSkinId = defaultSkinId
+                )
+            }
+            viewModelScope.launch {
+                AvatarCatalog.version.drop(1).collect {
+                    val refreshed = withContext(Dispatchers.IO) {
+                        runCatching { AvatarCatalog.all(application) }.getOrDefault(emptyList())
+                    }
+                    _uiState.update { it.copy(live2dSkins = refreshed) }
+                }
+            }
             loadFriends()
             refreshProviders()
             // 批量创建面板要列「已经配好的语音服务」，冷启动时快照还是空的
@@ -493,6 +518,35 @@ class AgentViewModel(application: Application) : BaseViewModel(application) {
         }
     }
 
+    fun setLive2dEnabled(enabled: Boolean) {
+        _uiState.update { it.copy(live2dEnabled = enabled) }
+        viewModelScope.launch {
+            runCatching { uiPreferences.setLive2dEnabled(enabled) }
+        }
+    }
+
+    fun setFriendLive2dSkin(friendId: String, skinId: String?) {
+        val normalized = skinId?.takeIf { it.isNotBlank() }
+        _uiState.update { state ->
+            state.copy(
+                friends = state.friends.map { friend ->
+                    if (friend.id == friendId) friend.copy(live2dSkinId = normalized) else friend
+                }
+            )
+        }
+        viewModelScope.launch {
+            runCatching { friendRepository.updateLive2dSkin(friendId, normalized) }
+        }
+    }
+
+    fun setDefaultLive2dSkin(skinId: String?) {
+        val normalized = skinId?.takeIf { it.isNotBlank() }
+        _uiState.update { it.copy(defaultLive2dSkinId = normalized) }
+        viewModelScope.launch {
+            runCatching { uiPreferences.setDefaultLive2dSkinId(normalized) }
+        }
+    }
+
     fun stopVoicePreview() {
         previewPlayer.stop()
     }
@@ -562,6 +616,7 @@ class AgentViewModel(application: Application) : BaseViewModel(application) {
         thinkingEnabled: Boolean = false,
         voiceId: String? = null,
         ttsConfigId: String? = null,
+        live2dSkinId: String? = null,
     ): Friend? {
         val trimmedName = name.trim()
         if (trimmedName.isEmpty()) return null
@@ -578,7 +633,8 @@ class AgentViewModel(application: Application) : BaseViewModel(application) {
             model = state.selectedModel.ifBlank { provider?.defaultModel.orEmpty() },
             thinkingEnabled = thinkingEnabled,
             voiceId = voiceId,
-            ttsConfigId = ttsConfigId
+            ttsConfigId = ttsConfigId,
+            live2dSkinId = live2dSkinId?.takeIf { it.isNotBlank() }
         )
         _uiState.update {
             it.copy(
@@ -704,6 +760,7 @@ class AgentViewModel(application: Application) : BaseViewModel(application) {
         ttsConfigId: String?,
         brand: String,
         model: String,
+        live2dSkinId: String? = null,
     ) {
         val trimmedName = name.trim()
         if (trimmedName.isEmpty()) return
@@ -729,7 +786,8 @@ class AgentViewModel(application: Application) : BaseViewModel(application) {
                             model = resolvedModel,
                             thinkingEnabled = thinkingEnabled,
                             voiceId = voiceId,
-                            ttsConfigId = ttsConfigId
+                            ttsConfigId = ttsConfigId,
+                            live2dSkinId = live2dSkinId?.takeIf { it.isNotBlank() }
                         )
                     } else {
                         friend
@@ -880,7 +938,16 @@ class AgentViewModel(application: Application) : BaseViewModel(application) {
         val reasoning = StringBuilder()
         var lastPush = 0L
         val requestMessages = history.trimToBudget()
-        val estimatedInput = TokenCounter.estimateInput(requestMessages, friend.systemPrompt)
+        val effectiveSystemPrompt = if (_uiState.value.live2dEnabled && _uiState.value.live2dSkins.isNotEmpty()) {
+            buildString {
+                append(friend.systemPrompt.trimEnd())
+                append("\n\n")
+                append(EmotionTagParser.PROMPT_INSTRUCTION)
+            }
+        } else {
+            friend.systemPrompt
+        }
+        val estimatedInput = TokenCounter.estimateInput(requestMessages, effectiveSystemPrompt)
         var usage = TokenUsage.EMPTY
         fun currentUsage(): TokenUsage = if (usage.total > 0) usage else TokenUsage(
             input = estimatedInput,
@@ -904,7 +971,7 @@ class AgentViewModel(application: Application) : BaseViewModel(application) {
             ai.chatStream(
                 messages = requestMessages,
                 model = friend.model,
-                systemPrompt = friend.systemPrompt,
+                systemPrompt = effectiveSystemPrompt,
                 enableThinking = friend.thinkingEnabled
             ).collect { delta ->
                 delta.usage?.let { usage = it }
@@ -961,10 +1028,12 @@ class AgentViewModel(application: Application) : BaseViewModel(application) {
         reasoning: StringBuilder,
         usage: TokenUsage = TokenUsage.EMPTY,
     ) {
+        val parsed = EmotionTagParser.parse(content.toString(), isStreaming = true)
         val snapshot = ChatMessage.assistant(
-            content.toString(),
-            reasoning.ifNotBlank(),
-            usage.takeIf { it.total > 0 },
+            content = parsed.visibleText,
+            reasoning = reasoning.ifNotBlank(),
+            usage = usage.takeIf { it.total > 0 },
+            emotion = parsed.emotion?.key,
         )
         streamingByFriend[friendId] = snapshot
         if (_uiState.value.activeFriendId != friendId) return
@@ -988,9 +1057,19 @@ class AgentViewModel(application: Application) : BaseViewModel(application) {
         }
         if (content.isBlank()) return
         if (_uiState.value.friends.none { it.id == friendId }) return
+        val parsed = EmotionTagParser.parse(content, isStreaming = false)
+        val visible = parsed.visibleText.ifBlank {
+            if (parsed.emotion == null) content else ""
+        }
+        if (visible.isBlank()) return
         appendMessage(
             friendId,
-            ChatMessage.assistant(content, reasoning.takeIf { it.isNotBlank() }, usage.takeIf { it.total > 0 })
+            ChatMessage.assistant(
+                content = visible,
+                reasoning = reasoning.takeIf { it.isNotBlank() },
+                usage = usage.takeIf { it.total > 0 },
+                emotion = parsed.emotion?.key,
+            )
         )
     }
 

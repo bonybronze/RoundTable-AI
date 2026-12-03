@@ -1,0 +1,35 @@
+[
+  {
+    "id": "deepseek_fish",
+    "name": "DeepSeek 蓝鲸鱼娘",
+    "modelPath": "model_deepseek_fish/deepseek_fish.model3.json",
+    "category": "原创",
+    "subtitle": "蓝白女仆装 · 鲸尾与呆毛",
+    "tags": ["蓝发", "女仆装", "鲸尾"],
+    "default": true
+  },
+  {
+    "id": "gemini_star",
+    "name": "Gemini 星光双马尾",
+    "modelPath": "model_gemini_star/gemini_star.model3.json",
+    "category": "原创",
+    "subtitle": "紫色双马尾 · 星光礼裙",
+    "tags": ["紫发", "双马尾", "星星"]
+  },
+  {
+    "id": "gemini2",
+    "name": "Gemini2 星瞳猫娘",
+    "modelPath": "model_gemini2/gemini2.model3.json",
+    "category": "奇幻",
+    "subtitle": "蓝紫长发 · 星形发饰与猫尾",
+    "tags": ["猫耳", "星星", "猫尾"]
+  },
+  {
+    "id": "claude",
+    "name": "Claude 琥珀缎带",
+    "modelPath": "model_claude/claude.model3.json",
+    "category": "洋装",
+    "subtitle": "橙色长发 · 黑金缎带与白色礼裙",
+    "tags": ["橙发", "蝴蝶结", "礼裙"]
+  }
+]
