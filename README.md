@@ -17,6 +17,7 @@
 [📸 界面预览](#-界面预览) ·
 [🐺 AI 狼人杀](#-ai-狼人杀) ·
 [🕵️ AI 谁是卧底](#️-ai-谁是卧底) ·
+[🎭 Live2D 形象](#-live2d-形象与自定义模型) ·
 [🔌 模型与朗读](#-模型与朗读生态) ·
 [🏗️ 架构与模块](#️-架构与模块) ·
 [🚀 构建与测试](#-构建与测试) ·
@@ -184,6 +185,56 @@ flowchart LR
 
 ---
 
+## 🎭 Live2D 形象与自定义模型
+
+1:1 对话页与狼人杀桌游支持内置 Live2D 角色舞台（基于 WebView 离线加载 PixiJS + `pixi-live2d-display`，拦截并阻断一切外网资源请求），支持 AI 回复情绪标签驱动差分表情、说话口型同步、头身待机动作以及每角色独立换装。
+
+> [!IMPORTANT]
+> **Live2D Cubism Core 许可说明**：受 Live2D 官方专有软件许可协议约束，源码仓库**不包含** `live2dcubismcore.min.js`。直接拉取仓库编译时应用仍可正常构建与运行，Live2D 功能会自动优雅降级回普通头像与文本界面；如需启用 Live2D 渲染，请按 [app/src/main/assets/live2d/core/README.md](app/src/main/assets/live2d/core/README.md) 从官网下载 Cubism SDK for Web 后接入本机路径。
+
+<details>
+<summary><b>🧩 Fork 开发者指南：如何添加自己的 Live2D 模型（零代码自动发现）</b></summary>
+
+1. **导出要求**：使用 **Live2D Cubism 3 / 4 / 5** 导出的模型包（含 `.model3.json`、`.moc3` 与贴图文件夹；不支持老版 Cubism 2 `.moc`）。
+2. **目录命名限制**：文件夹名与 `.model3.json` 文件名仅可使用字母、数字、`_`、`-` 和 `/`（需满足 `player.html` 的白名单正则 `^[A-Za-z0-9_\-\/]+\.model3\.json$`，避免中文、空格或 `..`）。
+3. **放入资产目录**：将模型文件夹复制到 `app/src/main/assets/live2d/` 下（深度 1–3 层，避开 `core/` 与 `lib/`），例如：
+   ```text
+   app/src/main/assets/live2d/model_mychar/
+   ├── mychar.model3.json
+   ├── mychar.moc3
+   ├── mychar.2048/
+   │   └── texture_00.png
+   ├── preview.png          # 可选：缺失时选皮套面板会自动抓拍半身透明预览图
+   └── skin.json            # 可选：自定义展示名称、分类、副标题与标签
+   ```
+   可选 `skin.json`（或统一登记在 [app/src/main/assets/live2d/skins.json](app/src/main/assets/live2d/skins.json)）格式示例：
+   ```json
+   {
+     "id": "mychar",
+     "name": "我的自定义角色",
+     "modelPath": "model_mychar/mychar.model3.json",
+     "category": "自定义",
+     "subtitle": "一句话介绍",
+     "tags": ["标签1", "标签2"],
+     "default": false
+   }
+   ```
+4. **表情与参数驱动（`F01`–`F12`）**：
+   - 若模型自带 `.exp3.json` 表情文件并命名为 `F01`–`F12`，引擎会直接触发对应表情文件；若无 `.exp3.json`，[player.html](app/src/main/assets/live2d/player.html) 会自动通过标准 Cubism 参数（`ParamAngleX/Y/Z`、`ParamBodyAngleX/Y/Z`、`ParamBreath`、`ParamMouthOpenY`、`ParamMouthForm`、`ParamEyeLOpen/ROpen`、`ParamEyeLSmile/RSmile`、`ParamBrowLY/RY/LAngle/RAngle`、`ParamEyeBallX/Y`）进行程序化差分驱动。
+
+   | 表情码 | 对应语义情绪 | 表情码 | 对应语义情绪 |
+   | :---: | :--- | :---: | :--- |
+   | `F01` | 平静 (`NEUTRAL`) | `F07` | 害羞 (`SHY`) |
+   | `F02` | 惊讶 (`SURPRISED`) | `F08` | 为难 (`TROUBLED`) |
+   | `F03` | 生气 (`ANGRY`) | `F09` | 专注 (`FOCUSED`) |
+   | `F04` | 难过 (`SAD`) | `F10` | 好奇 (`CURIOUS`) |
+   | `F05` | 开心 (`HAPPY`) | `F11` | 犯困 (`SLEEPY`) |
+   | `F06` | 疑惑 (`CONFUSED`) | `F12` | 得意 (`PROUD`) |
+
+</details>
+
+---
+
 ## 🔌 模型与朗读生态
 
 <details>
@@ -312,6 +363,7 @@ flowchart TB
 ## 🚀 构建与测试
 
 - **工具链**：Gradle toolchain 目标为 **JDK 21**（配置见 `gradle/gradle-daemon-jvm.properties`），`minSdk = 24`，`targetSdk = 36`，Android SDK 路径由本地 `local.properties` 提供。
+- **Live2D 运行时（可选）**：如需打包启用 Live2D 的 APK，需先按 [app/src/main/assets/live2d/core/README.md](app/src/main/assets/live2d/core/README.md) 放置 `live2dcubismcore.min.js`，或在 `local.properties` 中设置 `LIVE2D_CORE_JS=...`。不配置亦可正常编译并通过全部测试。
 - **签名打包**：在已 `.gitignore` 忽略的 `local.properties` 中填入 `RELEASE_STORE_FILE`、`RELEASE_KEY_ALIAS`、`RELEASE_STORE_PASSWORD`、`RELEASE_KEY_PASSWORD`，即可执行 `./gradlew :app:assembleRelease` 生成已签名 Release APK。
 
 ```bash
@@ -319,11 +371,8 @@ flowchart TB
 ./gradlew :app:assembleDebug
 ./gradlew :app:assembleRelease
 
-# 已验证单元测试套件
-./gradlew :core:ai:testDebugUnitTest            # 厂商报文、流式解析、上下文预算、联网开关（225 条）
-./gradlew :feature:werewolf:testDebugUnitTest   # 规则引擎、双波次并发、气泡锁、台账与存档（672 条）
-./gradlew :ui:werewolf:testDebugUnitTest        # 牌桌文案、交互状态与思考气泡取尾（34 条）
-./gradlew :feature:undercover:testDebugUnitTest # 谁是卧底规则、GM 编排与提示词（9 条）
+# 运行全量单元测试（共 165 个测试套件、1310 条用例）
+./gradlew testDebugUnitTest
 ```
 
 ---
@@ -342,6 +391,7 @@ flowchart TB
 
 ---
 
-## 📄 开源协议
+## 📄 开源协议与第三方声明
 
-本项目基于 [Apache License 2.0](LICENSE) 协议开源。
+- 本项目主体代码基于 [Apache License 2.0](LICENSE) 协议开源。
+- Live2D Cubism SDK Core、PixiJS、`pixi-live2d-display` 及内置模型归属详见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)（应用内「设置 → 关于与许可 → 第三方许可与声明」亦可查看）。
