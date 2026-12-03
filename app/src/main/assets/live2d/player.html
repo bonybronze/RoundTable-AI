@@ -55,14 +55,18 @@
 (function () {
   "use strict";
 
+  var DEFAULT_MODEL_URL = "model_deepseek_fish/deepseek_fish.model3.json";
   var queryModel = "";
   var isPreviewMode = false;
   try {
     var qs = new URLSearchParams(window.location.search);
-    queryModel = qs.get("model") || "";
+    var rawModel = (qs.get("model") || "").trim();
+    if (/^[A-Za-z0-9_\-\/]+\.model3\.json$/i.test(rawModel) && rawModel.indexOf("..") < 0 && rawModel.charAt(0) !== "/") {
+      queryModel = rawModel;
+    }
     isPreviewMode = qs.get("mode") === "preview";
   } catch (e) {}
-  var MODEL_URL = queryModel || "model_deepseek_fish/deepseek_fish.model3.json";
+  var MODEL_URL = queryModel || DEFAULT_MODEL_URL;
 
   function log(m) { if (window.__live2dLog) window.__live2dLog(String(m)); }
   function fail(m) { log("ERROR: " + m); if (window.__live2dFail) window.__live2dFail(String(m)); }

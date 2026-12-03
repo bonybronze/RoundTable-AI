@@ -929,7 +929,7 @@ class AgentViewModel(application: Application) : BaseViewModel(application) {
         val reasoning = StringBuilder()
         var lastPush = 0L
         val requestMessages = history.trimToBudget()
-        val effectiveSystemPrompt = if (_uiState.value.live2dEnabled) {
+        val effectiveSystemPrompt = if (_uiState.value.live2dEnabled && _uiState.value.live2dSkins.isNotEmpty()) {
             buildString {
                 append(friend.systemPrompt.trimEnd())
                 append("\n\n")

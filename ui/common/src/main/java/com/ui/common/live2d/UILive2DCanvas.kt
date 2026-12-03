@@ -25,6 +25,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.viewinterop.AndroidView
 import org.json.JSONObject
+import java.io.ByteArrayInputStream
 
 const val LIVE2D_ASSET_HOST = "appassets.androidplatform.net"
 const val LIVE2D_PLAYER_URL = "https://$LIVE2D_ASSET_HOST/live2d/player.html"
@@ -136,14 +137,15 @@ fun UILive2DCanvas(
                 addJavascriptInterface(bridge, "AndroidLive2D")
 
                 webViewClient = object : WebViewClient() {
+                    override fun shouldOverrideUrlLoading(
+                        view: WebView,
+                        request: WebResourceRequest
+                    ): Boolean = true
+
                     override fun shouldInterceptRequest(
                         view: WebView,
                         request: WebResourceRequest
-                    ): WebResourceResponse? {
-                        val url = request.url
-                        if (url.host != LIVE2D_ASSET_HOST) return null
-                        return readLive2DAsset(context, url.path)
-                    }
+                    ): WebResourceResponse = interceptLive2DAsset(context, request)
 
                     override fun onPageFinished(view: WebView, url: String?) {
                         super.onPageFinished(view, url)
@@ -178,6 +180,7 @@ fun UILive2DCanvas(
         },
         onRelease = { view ->
             if (webView === view) webView = null
+            runCatching { view.evaluateJavascript("window.__live2dDestroy && window.__live2dDestroy()", null) }
             view.destroy()
         }
     )
@@ -259,6 +262,27 @@ private const val BRIDGE_JS = """
   }
 })();
 """
+
+/** 拦截 WebView 请求：仅放行 `https://appassets.androidplatform.net/live2d/...` 本地资源，其余全部 403 阻断。 */
+fun interceptLive2DAsset(
+    context: Context,
+    request: WebResourceRequest
+): WebResourceResponse {
+    val url = request.url
+    if (url.scheme != "https" || url.host != LIVE2D_ASSET_HOST) {
+        return blockedWebResponse()
+    }
+    return readLive2DAsset(context, url.path) ?: blockedWebResponse()
+}
+
+private fun blockedWebResponse(): WebResourceResponse = WebResourceResponse(
+    "text/plain",
+    "UTF-8",
+    403,
+    "Forbidden",
+    emptyMap(),
+    ByteArrayInputStream(ByteArray(0))
+)
 
 /** 从 assets/live2d 下按请求路径读取模型与脚本文件。 */
 fun readLive2DAsset(

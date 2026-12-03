@@ -75,6 +75,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import com.core.ai.model.Live2DSkin
 import com.core.ai.model.Live2DSkinCatalog
 import com.ui.agent.live2d.Live2DPreviewStore
+import com.ui.common.live2d.interceptLive2DAsset
 import com.ui.common.theme.UIAtelierSand
 import com.ui.common.theme.UIFriendBarItemMetaColor
 import com.ui.common.theme.UIFriendBarSubtitleColor
@@ -641,14 +642,15 @@ private fun Live2DPreviewGenerator(
                     }
                     addJavascriptInterface(bridge, "AndroidLive2DPreview")
                     webViewClient = object : WebViewClient() {
+                        override fun shouldOverrideUrlLoading(
+                            view: WebView,
+                            request: WebResourceRequest
+                        ): Boolean = true
+
                         override fun shouldInterceptRequest(
                             view: WebView,
                             request: WebResourceRequest
-                        ): WebResourceResponse? {
-                            val url = request.url
-                            if (url.host != LIVE2D_ASSET_HOST) return null
-                            return readLive2DAsset(ctx, url.path)
-                        }
+                        ): WebResourceResponse = interceptLive2DAsset(ctx, request)
 
                         override fun onPageFinished(view: WebView, url: String?) {
                             super.onPageFinished(view, url)
@@ -660,6 +662,7 @@ private fun Live2DPreviewGenerator(
             },
             onRelease = { view ->
                 if (webView === view) webView = null
+                runCatching { view.evaluateJavascript("window.__live2dDestroy && window.__live2dDestroy()", null) }
                 view.destroy()
             }
         )

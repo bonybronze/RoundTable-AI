@@ -229,6 +229,7 @@ fun UIFriendChatPage(
     val resolvedSkin = remember(live2dSkins, live2dSkinId, defaultLive2dSkinId) {
         Live2DSkinCatalog.resolve(live2dSkins, live2dSkinId, defaultLive2dSkinId)
     }
+    val live2dActive = live2dEnabled && resolvedSkin != null
     var recallDismissed by remember { mutableStateOf(false) }
     LaunchedEffect(isSending, lastThinking) {
         if (isSending || lastThinking.isNotBlank()) {
@@ -250,10 +251,10 @@ fun UIFriendChatPage(
         else -> ""
     }
     val showThoughtItem = isThinkingPhase || (!isSending && lastThinking.isNotBlank() && !recallDismissed)
-    val showHeadStack = live2dEnabled && (showThoughtItem || headReplyMessage != null)
+    val showHeadStack = live2dActive && (showThoughtItem || headReplyMessage != null)
 
     UIGradientBackground(modifier = Modifier.fillMaxSize()) {
-        if (live2dEnabled) {
+        if (live2dActive) {
             // 虚拟形象分屏模式：顶栏 + 上 2/3 半身舞台（头顶向上冒泡：思考 + 最新 AI 回复） + 下 1/3 透明历史区
             Column(
                 modifier = Modifier
@@ -781,23 +782,25 @@ private fun ChatTopBar(
                 )
             }
         }
-        Spacer(Modifier.width(6.dp))
-        Box(
-            modifier = Modifier
-                .size(34.dp)
-                .uiControl(
-                    shape = RoundedCornerShape(10.dp),
-                    color = if (live2dOn) UIFriendBarTagBgBlue else UIGlassSurfaceStrong
+        if (showSkinButton || live2dOn) {
+            Spacer(Modifier.width(6.dp))
+            Box(
+                modifier = Modifier
+                    .size(34.dp)
+                    .uiControl(
+                        shape = RoundedCornerShape(10.dp),
+                        color = if (live2dOn) UIFriendBarTagBgBlue else UIGlassSurfaceStrong
+                    )
+                    .clickable(onClick = onToggleLive2D),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = if (live2dOn) Icons.Filled.Person else Icons.Outlined.Person,
+                    contentDescription = if (live2dOn) "关闭立绘" else "显示立绘",
+                    tint = if (live2dOn) UIFriendBarTagTextBlue else UIFriendBarItemMetaColor,
+                    modifier = Modifier.size(17.dp)
                 )
-                .clickable(onClick = onToggleLive2D),
-            contentAlignment = Alignment.Center
-        ) {
-            Icon(
-                imageVector = if (live2dOn) Icons.Filled.Person else Icons.Outlined.Person,
-                contentDescription = if (live2dOn) "关闭立绘" else "显示立绘",
-                tint = if (live2dOn) UIFriendBarTagTextBlue else UIFriendBarItemMetaColor,
-                modifier = Modifier.size(17.dp)
-            )
+            }
         }
     }
 }
