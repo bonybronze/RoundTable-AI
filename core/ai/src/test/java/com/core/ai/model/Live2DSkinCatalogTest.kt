@@ -171,4 +171,60 @@ class Live2DSkinCatalogTest {
         org.junit.Assert.assertTrue(runCatching { Live2DSkinCatalog.validateRemoteVrmUrl("http://example.com/a.vrm") }.isFailure)
         org.junit.Assert.assertTrue(runCatching { Live2DSkinCatalog.validateRemoteVrmUrl("file:///sdcard/a.vrm") }.isFailure)
     }
+
+    @Test
+    fun `extractVrmsFromZip extracts VRM entries from BOOTH zip archives and rejects empty zips`() {
+        val tempDir = java.nio.file.Files.createTempDirectory("vrm_zip_test").toFile()
+        try {
+            val zipWithVrm = java.io.File(tempDir, "booth_avatar.zip")
+            val storeRoot = java.io.File(tempDir, "store")
+            java.util.zip.ZipOutputStream(zipWithVrm.outputStream()).use { zos ->
+                zos.putNextEntry(java.util.zip.ZipEntry("README.txt"))
+                zos.write("BOOTH usage terms".toByteArray())
+                zos.closeEntry()
+
+                zos.putNextEntry(java.util.zip.ZipEntry("__MACOSX/._ModelA.vrm"))
+                zos.write(buildGlbVrm("""{"extensions":{"VRM":{"meta":{"title":"Junk"}}}}"""))
+                zos.closeEntry()
+
+                zos.putNextEntry(java.util.zip.ZipEntry("Model/Casual.vrm"))
+                zos.write(buildGlbVrm("""{"extensions":{"VRM":{"meta":{"title":"BOOTH 角色","author":"Creator"}}}}"""))
+                zos.closeEntry()
+            }
+
+            val extracted = Live2DSkinCatalog.extractVrmsFromZip(zipWithVrm, storeRoot, "本地导入")
+            assertEquals(1, extracted.size)
+            assertEquals("BOOTH 角色", extracted[0].name)
+            assertEquals(AvatarEngine.VRM, extracted[0].engine)
+            assertEquals(true, extracted[0].isLocal)
+
+            val zipNoVrm = java.io.File(tempDir, "no_vrm.zip")
+            java.util.zip.ZipOutputStream(zipNoVrm.outputStream()).use { zos ->
+                zos.putNextEntry(java.util.zip.ZipEntry("outfit.vroidcustomitem"))
+                zos.write(byteArrayOf(1, 2, 3))
+                zos.closeEntry()
+            }
+            val missingErr = runCatching {
+                Live2DSkinCatalog.extractVrmsFromZip(zipNoVrm, storeRoot, "本地导入")
+            }
+            org.junit.Assert.assertTrue(missingErr.isFailure)
+        } finally {
+            tempDir.deleteRecursively()
+        }
+    }
+
+    private fun buildGlbVrm(json: String): ByteArray {
+        var jsonBytes = json.toByteArray(Charsets.UTF_8)
+        val pad = (4 - (jsonBytes.size % 4)) % 4
+        if (pad > 0) jsonBytes += ByteArray(pad) { 0x20 }
+        val totalLen = 12 + 8 + jsonBytes.size
+        val buf = java.nio.ByteBuffer.allocate(totalLen).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+        buf.putInt(0x46546C67)
+        buf.putInt(2)
+        buf.putInt(totalLen)
+        buf.putInt(jsonBytes.size)
+        buf.putInt(0x4E4F534A)
+        buf.put(jsonBytes)
+        return buf.array()
+    }
 }
