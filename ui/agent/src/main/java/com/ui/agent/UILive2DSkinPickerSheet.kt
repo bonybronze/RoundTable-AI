@@ -1,8 +1,10 @@
 package com.ui.agent
 
 import android.annotation.SuppressLint
+import android.content.Intent
 import android.graphics.BitmapFactory
 import android.graphics.Color as AndroidColor
+import android.net.Uri
 import android.os.Handler
 import android.os.Looper
 import android.webkit.JavascriptInterface
@@ -26,6 +28,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.size
@@ -36,17 +39,24 @@ import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.outlined.CloudDownload
 import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -120,6 +130,7 @@ fun UILive2DSkinPickerSheet(
     var selectedCategory by rememberSaveable { mutableStateOf<String?>(null) }
     var importing by remember { mutableStateOf(false) }
     var importError by remember { mutableStateOf<String?>(null) }
+    var showCommunityDialog by remember { mutableStateOf(false) }
 
     val vrmPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri == null || importing) return@rememberLauncherForActivityResult
@@ -172,34 +183,62 @@ fun UILive2DSkinPickerSheet(
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text(
-                text = "共 ${skins.size} 款可用（Live2D / VRM）",
+                text = "共 ${skins.size} 款可用",
                 fontSize = 12.sp,
                 color = UIFriendBarItemMetaColor
             )
             Row(
-                modifier = Modifier
-                    .clip(RoundedCornerShape(50))
-                    .background(UIFriendBarTagBgBlue)
-                    .border(0.8.dp, UIFriendBarTagTextBlue.copy(alpha = 0.35f), RoundedCornerShape(50))
-                    .clickable(enabled = !importing) {
-                        vrmPicker.launch(arrayOf("*/*"))
-                    }
-                    .padding(horizontal = 10.dp, vertical = 5.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Icon(
-                    imageVector = Icons.Filled.Add,
-                    contentDescription = null,
-                    tint = UIFriendBarTagTextBlue,
-                    modifier = Modifier.size(14.dp)
-                )
-                Spacer(Modifier.width(4.dp))
-                Text(
-                    text = if (importing) "导入中…" else "导入 .vrm",
-                    fontSize = 11.5.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = UIFriendBarTagTextBlue
-                )
+                Row(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(50))
+                        .background(UIAtelierSand)
+                        .border(0.8.dp, UIGlassStroke, RoundedCornerShape(50))
+                        .clickable(enabled = !importing) { showCommunityDialog = true }
+                        .padding(horizontal = 10.dp, vertical = 5.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.CloudDownload,
+                        contentDescription = null,
+                        tint = UIFriendBarTitleColor,
+                        modifier = Modifier.size(14.dp)
+                    )
+                    Spacer(Modifier.width(4.dp))
+                    Text(
+                        text = "社区下载",
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = UIFriendBarTitleColor
+                    )
+                }
+                Row(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(50))
+                        .background(UIFriendBarTagBgBlue)
+                        .border(0.8.dp, UIFriendBarTagTextBlue.copy(alpha = 0.35f), RoundedCornerShape(50))
+                        .clickable(enabled = !importing) {
+                            vrmPicker.launch(arrayOf("*/*"))
+                        }
+                        .padding(horizontal = 10.dp, vertical = 5.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Add,
+                        contentDescription = null,
+                        tint = UIFriendBarTagTextBlue,
+                        modifier = Modifier.size(14.dp)
+                    )
+                    Spacer(Modifier.width(4.dp))
+                    Text(
+                        text = if (importing) "导入中…" else "导入 .vrm",
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = UIFriendBarTagTextBlue
+                    )
+                }
             }
         }
 
@@ -345,7 +384,7 @@ fun UILive2DSkinPickerSheet(
                     ) {
                         Text(
                             text = if (skins.isEmpty()) {
-                                "暂无可用形象，点击右上角「导入 .vrm」即可加载本地 3D 模型"
+                                "暂无可用形象，点击右上角「社区下载」或「导入 .vrm」加载本地 3D 模型"
                             } else {
                                 "未找到匹配的形象皮套"
                             },
@@ -365,6 +404,305 @@ fun UILive2DSkinPickerSheet(
             )
         }
     }
+
+    if (showCommunityDialog) {
+        CommunityVrmDownloadDialog(
+            onDismiss = { showCommunityDialog = false },
+            onImported = { skin ->
+                showCommunityDialog = false
+                onPick(skin.id)
+            }
+        )
+    }
+}
+
+private data class CommunityVrmPreset(
+    val title: String,
+    val subtitle: String,
+    val url: String,
+    val nameOverride: String
+)
+
+private data class CommunitySiteLink(
+    val title: String,
+    val subtitle: String,
+    val url: String
+)
+
+private val COMMUNITY_VRM_PRESETS = listOf(
+    CommunityVrmPreset(
+        title = "Seed-san（VirtualCast 官方示例）",
+        subtitle = "VRM 0.x · VRM Public License 1.0 · 约 10.3 MB",
+        url = "https://raw.githubusercontent.com/madjin/vrm-samples/master/Seed-san/vrm/Seed-san.vrm",
+        nameOverride = "Seed-san"
+    ),
+    CommunityVrmPreset(
+        title = "three-vrm 官方标准示例",
+        subtitle = "VRM 1.0 · pixiv/three-vrm MIT 示例 · 约 10.3 MB",
+        url = "https://raw.githubusercontent.com/pixiv/three-vrm/dev/packages/three-vrm/examples/models/VRM1_Constraint_Twist_Sample.vrm",
+        nameOverride = "three-vrm 示例角色"
+    )
+)
+
+private val COMMUNITY_SITE_LINKS = listOf(
+    CommunitySiteLink(
+        title = "VRoid Hub（可下载角色）",
+        subtitle = "Pixiv 官方最大 VRM 社区，登录后可下载创作者开放的角色模型",
+        url = "https://hub.vroid.com/en/models?is_downloadable=1"
+    ),
+    CommunitySiteLink(
+        title = "BOOTH（免费 VRM 专区）",
+        subtitle = "大量免费/付费同人 3D 角色，下载 .vrm 后点「导入 .vrm」即可",
+        url = "https://booth.pm/en/browse/3D%20Characters?max_price=0&tags%5B%5D=VRM"
+    )
+)
+
+@Composable
+private fun CommunityVrmDownloadDialog(
+    onDismiss: () -> Unit,
+    onImported: (Live2DSkin) -> Unit
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var customUrl by rememberSaveable { mutableStateOf("") }
+    var downloadingLabel by remember { mutableStateOf<String?>(null) }
+    var downloadedBytes by remember { mutableStateOf(0L) }
+    var totalBytes by remember { mutableStateOf(-1L) }
+    var errorMsg by remember { mutableStateOf<String?>(null) }
+
+    fun startDownload(url: String, label: String, nameOverride: String?) {
+        if (downloadingLabel != null) return
+        downloadingLabel = label
+        downloadedBytes = 0L
+        totalBytes = -1L
+        errorMsg = null
+        scope.launch {
+            val result = Live2DSkinCatalog.importRemoteVrm(
+                context = context,
+                rawUrl = url,
+                displayNameOverride = nameOverride,
+                onProgress = { got, total ->
+                    downloadedBytes = got
+                    totalBytes = total
+                }
+            )
+            downloadingLabel = null
+            result.onSuccess { skin ->
+                onImported(skin)
+            }.onFailure { err ->
+                errorMsg = err.message ?: "下载或解析 VRM 失败"
+            }
+        }
+    }
+
+    AlertDialog(
+        onDismissRequest = { if (downloadingLabel == null) onDismiss() },
+        title = {
+            Text(
+                text = "从社区下载 VRM 模型",
+                fontSize = 16.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = UIFriendBarTitleColor
+            )
+        },
+        text = {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 420.dp)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                if (downloadingLabel != null) {
+                    val gotMb = String.format(java.util.Locale.US, "%.1f", downloadedBytes / (1024f * 1024f))
+                    val progressText = if (totalBytes > 0L) {
+                        val totMb = String.format(java.util.Locale.US, "%.1f", totalBytes / (1024f * 1024f))
+                        "正在下载 $downloadingLabel（$gotMb / $totMb MB）…"
+                    } else {
+                        "正在下载 $downloadingLabel（$gotMb MB）…"
+                    }
+                    Text(
+                        text = progressText,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = UIFriendBarTagTextBlue
+                    )
+                    if (totalBytes > 0L) {
+                        LinearProgressIndicator(
+                            progress = { (downloadedBytes.toFloat() / totalBytes.toFloat()).coerceIn(0f, 1f) },
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    } else {
+                        LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                    }
+                }
+
+                if (!errorMsg.isNullOrBlank()) {
+                    Text(
+                        text = errorMsg.orEmpty(),
+                        fontSize = 11.5.sp,
+                        color = UIFriendBarRed
+                    )
+                }
+
+                Text(
+                    text = "开源示例一键直装",
+                    fontSize = 11.5.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = UIFriendBarItemMetaColor
+                )
+
+                COMMUNITY_VRM_PRESETS.forEach { preset ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(UIAtelierSand)
+                            .border(0.8.dp, UIGlassStroke, RoundedCornerShape(12.dp))
+                            .clickable(enabled = downloadingLabel == null) {
+                                startDownload(preset.url, preset.nameOverride, preset.nameOverride)
+                            }
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = preset.title,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = UIFriendBarTitleColor
+                            )
+                            Spacer(Modifier.height(2.dp))
+                            Text(
+                                text = preset.subtitle,
+                                fontSize = 11.sp,
+                                color = UIFriendBarItemMetaColor
+                            )
+                        }
+                        Spacer(Modifier.width(8.dp))
+                        Icon(
+                            imageVector = Icons.Outlined.CloudDownload,
+                            contentDescription = "下载",
+                            tint = UIFriendBarTagTextBlue,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                }
+
+                Text(
+                    text = "或粘贴社区 .vrm 直链（HTTPS）",
+                    fontSize = 11.5.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = UIFriendBarItemMetaColor
+                )
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(UIAtelierSand)
+                            .border(0.8.dp, UIGlassStroke, RoundedCornerShape(10.dp))
+                            .padding(horizontal = 10.dp, vertical = 9.dp)
+                    ) {
+                        if (customUrl.isEmpty()) {
+                            Text(
+                                text = "https://.../avatar.vrm",
+                                fontSize = 12.5.sp,
+                                color = UIFriendBarItemMetaColor.copy(alpha = 0.75f)
+                            )
+                        }
+                        BasicTextField(
+                            value = customUrl,
+                            onValueChange = { customUrl = it },
+                            singleLine = true,
+                            enabled = downloadingLabel == null,
+                            textStyle = TextStyle(fontSize = 12.5.sp, color = UIFriendBarTitleColor),
+                            cursorBrush = SolidColor(UIFriendBarTagTextBlue),
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(UIFriendBarTagBgBlue)
+                            .clickable(enabled = downloadingLabel == null && customUrl.isNotBlank()) {
+                                startDownload(customUrl, "自定义模型", null)
+                            }
+                            .padding(horizontal = 12.dp, vertical = 9.dp)
+                    ) {
+                        Text(
+                            text = "下载",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = UIFriendBarTagTextBlue
+                        )
+                    }
+                }
+
+                Text(
+                    text = "前往社区浏览下载后点「导入 .vrm」",
+                    fontSize = 11.5.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = UIFriendBarItemMetaColor
+                )
+
+                COMMUNITY_SITE_LINKS.forEach { site ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(UIGlassSurfaceStrong)
+                            .border(0.8.dp, UIGlassStroke, RoundedCornerShape(12.dp))
+                            .clickable {
+                                runCatching {
+                                    context.startActivity(
+                                        Intent(Intent.ACTION_VIEW, Uri.parse(site.url))
+                                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                    )
+                                }
+                            }
+                            .padding(horizontal = 12.dp, vertical = 9.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = site.title,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = UIFriendBarTitleColor
+                            )
+                            Spacer(Modifier.height(2.dp))
+                            Text(
+                                text = site.subtitle,
+                                fontSize = 11.sp,
+                                color = UIFriendBarItemMetaColor
+                            )
+                        }
+                        Spacer(Modifier.width(8.dp))
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.OpenInNew,
+                            contentDescription = "在浏览器打开",
+                            tint = UIFriendBarItemMetaColor,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                enabled = downloadingLabel == null,
+                onClick = onDismiss
+            ) {
+                Text("关闭")
+            }
+        }
+    )
 }
 
 @Composable

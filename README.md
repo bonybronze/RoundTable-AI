@@ -189,7 +189,7 @@ flowchart LR
 
 1:1 对话页与狼人杀桌游支持统一的角色形象舞台（基于 WebView 全离线同源拦截，阻断一切外网资源请求），同时兼容 **Live2D（2D 骨骼）** 与 **VRM（3D 骨骼，VRM 0.x / 1.0）**，支持 AI 回复情绪标签驱动差分表情、说话口型同步、头身待机动作、点击注视及半身预览自动抓拍。
 
-- **直接导入本地 `.vrm`（无需 Fork / 重编译）**：在 1:1 聊天顶栏或创建/编辑智能体页打开「选择角色形象」，点击右上角 **「导入 .vrm」** 即可直接从手机导入 `.vrm` 3D 模型（自动解析模型名称与作者并保存至应用私有目录，且由 Three.js + `@pixiv/three-vrm` MIT 开源引擎离线驱动，**即使未配置 Live2D Cubism Core 也可直接使用**）。
+- **直接导入或社区下载 `.vrm`（无需 Fork / 重编译）**：在 1:1 聊天顶栏或创建/编辑智能体页打开「选择角色形象」，可直接点 **「社区下载」**（一键拉取开源示例 / 粘贴社区 `.vrm` HTTPS 直链 / 跳转 VRoid Hub 与 BOOTH）或点 **「导入 .vrm」** 从手机导入本地 `.vrm` 3D 模型（自动解析模型名称与作者并保存至应用私有目录，由 Three.js + `@pixiv/three-vrm` MIT 开源引擎离线驱动，**即使未配置 Live2D Cubism Core 也可直接使用**）。
 
 > [!IMPORTANT]
 > **Live2D Cubism Core 许可说明**：受 Live2D 官方专有软件许可协议约束，源码仓库**不包含** `live2dcubismcore.min.js`。直接拉取仓库编译时应用仍可正常构建与运行：Live2D 皮套会自动隐藏，而 VRM 3D 渲染与本地 `.vrm` 导入功能开箱即用；如需同时启用 Live2D 渲染，请按 [app/src/main/assets/live2d/core/README.md](app/src/main/assets/live2d/core/README.md) 从官网下载 Cubism SDK for Web 后接入本机路径。

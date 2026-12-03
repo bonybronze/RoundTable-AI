@@ -157,4 +157,18 @@ class Live2DSkinCatalogTest {
             root.deleteRecursively()
         }
     }
+
+    @Test
+    fun `validateRemoteVrmUrl requires non-empty https url`() {
+        val ok = Live2DSkinCatalog.validateRemoteVrmUrl(
+            "  https://raw.githubusercontent.com/pixiv/three-vrm/dev/packages/three-vrm/examples/models/VRM1_Constraint_Twist_Sample.vrm  "
+        )
+        assertEquals(
+            "https://raw.githubusercontent.com/pixiv/three-vrm/dev/packages/three-vrm/examples/models/VRM1_Constraint_Twist_Sample.vrm",
+            ok
+        )
+        org.junit.Assert.assertTrue(runCatching { Live2DSkinCatalog.validateRemoteVrmUrl("") }.isFailure)
+        org.junit.Assert.assertTrue(runCatching { Live2DSkinCatalog.validateRemoteVrmUrl("http://example.com/a.vrm") }.isFailure)
+        org.junit.Assert.assertTrue(runCatching { Live2DSkinCatalog.validateRemoteVrmUrl("file:///sdcard/a.vrm") }.isFailure)
+    }
 }

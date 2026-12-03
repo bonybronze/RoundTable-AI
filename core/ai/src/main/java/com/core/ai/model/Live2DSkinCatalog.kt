@@ -5,6 +5,8 @@ import android.content.res.AssetManager
 import android.net.Uri
 import android.provider.OpenableColumns
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -15,6 +17,10 @@ import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import java.io.File
 import java.io.FileOutputStream
+import java.io.InputStream
+import java.net.HttpURLConnection
+import java.net.URI
+import java.net.URL
 
 /** 虚拟形象渲染引擎类型。 */
 enum class AvatarEngine {
@@ -135,82 +141,202 @@ object Live2DSkinCatalog {
                 val tmpFile = File(root, "import_${System.currentTimeMillis()}.tmp")
                 try {
                     val copiedBytes = appCtx.contentResolver.openInputStream(uri)?.use { input ->
-                        FileOutputStream(tmpFile).use { output ->
-                            val buf = ByteArray(32 * 1024)
-                            var total = 0L
-                            while (true) {
-                                val n = input.read(buf)
-                                if (n < 0) break
-                                total += n
-                                if (total > MAX_LOCAL_VRM_BYTES) {
-                                    throw IllegalArgumentException("模型文件超过 200 MB 上限")
-                                }
-                                output.write(buf, 0, n)
-                            }
-                            total
-                        }
+                        copyStreamToFile(input, tmpFile)
                     } ?: throw IllegalStateException("无法读取所选文件，请重新选择")
 
                     if (copiedBytes <= 0L) {
                         throw IllegalArgumentException("所选文件为空")
                     }
 
-                    val meta = VrmMetadataParser.parse(tmpFile)
-                    val baseStem = rawFileName.substringBeforeLast('.')
-                        .replace(Regex("[^a-zA-Z0-9_-]"), "_")
-                        .trim('_')
-                        .take(20)
-                        .ifEmpty { "model" }
-                    val uniqueId = "vrm_${baseStem}_${java.lang.Long.toHexString(System.currentTimeMillis()).takeLast(6)}"
-                    val modelDir = File(root, uniqueId)
-                    if (!modelDir.exists()) modelDir.mkdirs()
-
-                    val targetFile = File(modelDir, LOCAL_VRM_FILENAME)
-                    if (!tmpFile.renameTo(targetFile)) {
-                        tmpFile.copyTo(targetFile, overwrite = true)
-                        tmpFile.delete()
-                    }
-
-                    val displayName = meta.title
-                        ?: rawFileName.substringBeforeLast('.').trim().ifEmpty { uniqueId }
-                    val subtitle = buildString {
-                        append("VRM ")
-                        append(meta.specVersion)
-                        if (!meta.author.isNullOrBlank()) {
-                            append(" · ")
-                            append(meta.author)
-                        } else {
-                            append(" · 本地导入")
-                        }
-                    }
-                    val entry = Live2DSkinManifestEntry(
-                        id = uniqueId,
-                        name = displayName,
-                        modelPath = "$LOCAL_PATH_PREFIX$uniqueId/$LOCAL_VRM_FILENAME",
-                        category = "本地 VRM",
-                        subtitle = subtitle,
-                        tags = listOf("VRM", meta.specVersion),
-                    )
-                    File(modelDir, FOLDER_META_FILE).writeText(
-                        json.encodeToString(entry),
-                        Charsets.UTF_8
-                    )
-                    clearCache()
-                    all(appCtx).firstOrNull { it.id == uniqueId } ?: Live2DSkin(
-                        id = entry.id,
-                        name = entry.name,
-                        modelPath = entry.modelPath,
-                        category = entry.category,
-                        subtitle = entry.subtitle,
-                        tags = entry.tags,
-                        engine = AvatarEngine.VRM,
-                        isLocal = true
+                    finalizeImportedVrm(
+                        appCtx = appCtx,
+                        root = root,
+                        tmpFile = tmpFile,
+                        rawFileName = rawFileName,
+                        fallbackSourceLabel = "本地导入",
+                        nameOverride = null
                     )
                 } finally {
                     if (tmpFile.exists()) tmpFile.delete()
                 }
             }
         }
+
+    /**
+     * 通过 HTTPS 社区直链下载并校验导入 `.vrm` 模型到应用私有目录。
+     */
+    suspend fun importRemoteVrm(
+        context: Context,
+        rawUrl: String,
+        displayNameOverride: String? = null,
+        onProgress: (downloadedBytes: Long, totalBytes: Long) -> Unit = { _, _ -> }
+    ): Result<Live2DSkin> =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val validUrl = validateRemoteVrmUrl(rawUrl)
+                val appCtx = context.applicationContext
+                val root = localVrmRoot(appCtx)
+                if (!root.exists()) root.mkdirs()
+
+                val fileFromUrl = runCatching {
+                    URI(validUrl).path?.substringAfterLast('/')?.trim()?.takeIf { it.isNotEmpty() }
+                }.getOrNull() ?: "community.vrm"
+                val tmpFile = File(root, "download_${System.currentTimeMillis()}.tmp")
+                var conn: HttpURLConnection? = null
+                try {
+                    var currentUrl = validUrl
+                    var hops = 0
+                    while (true) {
+                        currentCoroutineContext().ensureActive()
+                        val nextConn = (URL(currentUrl).openConnection() as HttpURLConnection).apply {
+                            instanceFollowRedirects = false
+                            connectTimeout = 15_000
+                            readTimeout = 30_000
+                            setRequestProperty("User-Agent", "RoundTable-AI/Android")
+                        }
+                        conn = nextConn
+                        val code = nextConn.responseCode
+                        if (code in 300..399) {
+                            val loc = nextConn.getHeaderField("Location")?.trim().orEmpty()
+                            nextConn.disconnect()
+                            if (loc.isEmpty() || ++hops > 4) {
+                                throw IllegalStateException("下载重定向次数过多或地址无效")
+                            }
+                            val resolved = URL(URL(currentUrl), loc).toString()
+                            currentUrl = validateRemoteVrmUrl(resolved)
+                            continue
+                        }
+                        if (code !in 200..299) {
+                            throw IllegalStateException("下载失败（HTTP $code），请检查链接或网络环境")
+                        }
+                        val totalBytes = nextConn.contentLengthLong.coerceAtLeast(-1L)
+                        if (totalBytes > MAX_LOCAL_VRM_BYTES) {
+                            throw IllegalArgumentException("模型文件超过 200 MB 上限")
+                        }
+                        val copied = nextConn.inputStream.use { input ->
+                            copyStreamToFile(input, tmpFile, totalBytes, onProgress)
+                        }
+                        if (copied <= 0L) {
+                            throw IllegalArgumentException("下载内容为空")
+                        }
+                        break
+                    }
+
+                    finalizeImportedVrm(
+                        appCtx = appCtx,
+                        root = root,
+                        tmpFile = tmpFile,
+                        rawFileName = fileFromUrl,
+                        fallbackSourceLabel = "社区下载",
+                        nameOverride = displayNameOverride
+                    )
+                } finally {
+                    conn?.disconnect()
+                    if (tmpFile.exists()) tmpFile.delete()
+                }
+            }
+        }
+
+    internal fun validateRemoteVrmUrl(rawUrl: String): String {
+        val trimmed = rawUrl.trim()
+        require(trimmed.isNotEmpty()) { "请输入模型下载链接" }
+        val uri = runCatching { URI(trimmed) }.getOrNull()
+            ?: throw IllegalArgumentException("链接格式无效")
+        require(uri.scheme.equals("https", ignoreCase = true) && !uri.host.isNullOrBlank()) {
+            "仅支持安全的 https:// 模型下载链接"
+        }
+        return uri.toString()
+    }
+
+    private suspend fun copyStreamToFile(
+        input: InputStream,
+        tmpFile: File,
+        totalBytes: Long = -1L,
+        onProgress: (downloadedBytes: Long, totalBytes: Long) -> Unit = { _, _ -> }
+    ): Long = FileOutputStream(tmpFile).use { output ->
+        val buf = ByteArray(32 * 1024)
+        var total = 0L
+        var lastReported = 0L
+        while (true) {
+            currentCoroutineContext().ensureActive()
+            val n = input.read(buf)
+            if (n < 0) break
+            total += n
+            if (total > MAX_LOCAL_VRM_BYTES) {
+                throw IllegalArgumentException("模型文件超过 200 MB 上限")
+            }
+            output.write(buf, 0, n)
+            if (total - lastReported >= 65_536L || (totalBytes > 0L && total >= totalBytes)) {
+                lastReported = total
+                onProgress(total, totalBytes)
+            }
+        }
+        onProgress(total, totalBytes)
+        total
+    }
+
+    private fun finalizeImportedVrm(
+        appCtx: Context,
+        root: File,
+        tmpFile: File,
+        rawFileName: String,
+        fallbackSourceLabel: String,
+        nameOverride: String?
+    ): Live2DSkin {
+        val meta = VrmMetadataParser.parse(tmpFile)
+        val baseStem = rawFileName.substringBeforeLast('.')
+            .replace(Regex("[^a-zA-Z0-9_-]"), "_")
+            .trim('_')
+            .take(20)
+            .ifEmpty { "model" }
+        val uniqueId = "vrm_${baseStem}_${java.lang.Long.toHexString(System.currentTimeMillis()).takeLast(6)}"
+        val modelDir = File(root, uniqueId)
+        if (!modelDir.exists()) modelDir.mkdirs()
+
+        val targetFile = File(modelDir, LOCAL_VRM_FILENAME)
+        if (!tmpFile.renameTo(targetFile)) {
+            tmpFile.copyTo(targetFile, overwrite = true)
+            tmpFile.delete()
+        }
+
+        val displayName = nameOverride?.trim()?.takeIf { it.isNotEmpty() }
+            ?: meta.title
+            ?: rawFileName.substringBeforeLast('.').trim().ifEmpty { uniqueId }
+        val subtitle = buildString {
+            append("VRM ")
+            append(meta.specVersion)
+            if (!meta.author.isNullOrBlank()) {
+                append(" · ")
+                append(meta.author)
+            } else {
+                append(" · ")
+                append(fallbackSourceLabel)
+            }
+        }
+        val entry = Live2DSkinManifestEntry(
+            id = uniqueId,
+            name = displayName,
+            modelPath = "$LOCAL_PATH_PREFIX$uniqueId/$LOCAL_VRM_FILENAME",
+            category = "本地 VRM",
+            subtitle = subtitle,
+            tags = listOf("VRM", meta.specVersion),
+        )
+        File(modelDir, FOLDER_META_FILE).writeText(
+            json.encodeToString(entry),
+            Charsets.UTF_8
+        )
+        clearCache()
+        return all(appCtx).firstOrNull { it.id == uniqueId } ?: Live2DSkin(
+            id = entry.id,
+            name = entry.name,
+            modelPath = entry.modelPath,
+            category = entry.category,
+            subtitle = entry.subtitle,
+            tags = entry.tags,
+            engine = AvatarEngine.VRM,
+            isLocal = true
+        )
+    }
 
     /** 删除由用户导入的本地 VRM 模型（内置资源不受影响）。 */
     suspend fun deleteLocalSkin(context: Context, skinId: String): Boolean =
