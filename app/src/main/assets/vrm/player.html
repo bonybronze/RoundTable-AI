@@ -1,0 +1,626 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no" />
+<style>
+  html, body {
+    margin: 0; padding: 0; width: 100%; height: 100%;
+    background: transparent; overflow: hidden;
+    -webkit-user-select: none; user-select: none;
+    touch-action: none;
+  }
+  #stage {
+    position: fixed;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+  }
+  #dock-frost {
+    position: fixed;
+    left: 0; right: 0; bottom: 0;
+    height: 35%;
+    pointer-events: none;
+    background: linear-gradient(
+      to bottom,
+      rgba(255, 255, 255, 0.00) 0%,
+      rgba(255, 255, 255, 0.06) 45%,
+      rgba(255, 255, 255, 0.14) 100%
+    );
+  }
+  body.preview #dock-frost { display: none; }
+</style>
+</head>
+<body>
+<div id="stage"></div>
+<div id="dock-frost" aria-hidden="true"></div>
+<script type="module">
+import * as THREE from "./lib/three.module.min.js";
+import { GLTFLoader } from "./lib/GLTFLoader.js";
+import { VRMLoaderPlugin, VRMUtils } from "./lib/three-vrm.module.min.js";
+
+(function () {
+  "use strict";
+
+  var DEFAULT_MODEL_URL = "";
+  var queryModel = "";
+  var isPreviewMode = false;
+  try {
+    var qs = new URLSearchParams(window.location.search);
+    var rawModel = (qs.get("model") || "").trim();
+    if (/^[A-Za-z0-9_\-\/]+\.vrm$/i.test(rawModel) && rawModel.indexOf("..") < 0 && rawModel.charAt(0) !== "/") {
+      queryModel = rawModel;
+    }
+    isPreviewMode = qs.get("mode") === "preview";
+  } catch (e) {}
+  var MODEL_URL = queryModel || DEFAULT_MODEL_URL;
+
+  function log(m) { if (window.__live2dLog) window.__live2dLog("[VRM] " + String(m)); }
+  function fail(m) { log("ERROR: " + m); if (window.__live2dFail) window.__live2dFail(String(m)); }
+
+  var renderer = null;
+  var scene = null;
+  var camera = null;
+  var lookTarget = null;
+  var currentVrm = null;
+  var destroyed = false;
+  var rafId = 0;
+  var loadToken = 0;
+
+  var framingMode = "half_body";
+  var currentExpression = "F01";
+  var currentAction = "idle";
+  var actionStarted = 0;
+  var speaking = false;
+  var speakPhase = 0;
+  var speechMix = 0;
+  var blinkElapsed = 0;
+  var nextBlinkWait = 2600;
+  var tapLook = { x: 0, y: 0, until: 0 };
+  var idleGaze = { x: 0, y: 0, nextAt: 0 };
+  var lastTime = 0;
+  var exprCur = Object.create(null);
+
+  // VRM 0.x 与 1.0 统一语义表情权重表（F01-F12）
+  var EXPR_TARGETS = {
+    F01: { neutral: 1.0 },
+    F02: { surprised: 0.95 },
+    F03: { angry: 0.92 },
+    F04: { sad: 0.90 },
+    F05: { happy: 0.95 },
+    F06: { relaxed: 0.35, surprised: 0.20 },
+    F07: { happy: 0.55, relaxed: 0.45 },
+    F08: { sad: 0.65 },
+    F09: { neutral: 0.85 },
+    F10: { surprised: 0.40, happy: 0.20 },
+    F11: { relaxed: 0.85 },
+    F12: { happy: 0.72 }
+  };
+
+  function clamp01(v) { return Math.max(0, Math.min(1, v)); }
+
+  function initRenderer() {
+    var host = document.getElementById("stage");
+    if (isPreviewMode && document.body) {
+      document.body.classList.add("preview");
+    }
+    var w = isPreviewMode ? 240 : Math.max(host.clientWidth, 1);
+    var h = isPreviewMode ? 240 : Math.max(host.clientHeight, 1);
+
+    renderer = new THREE.WebGLRenderer({
+      alpha: true,
+      antialias: true,
+      preserveDrawingBuffer: isPreviewMode,
+      powerPreference: "high-performance"
+    });
+    renderer.setPixelRatio(isPreviewMode ? 1 : Math.min(window.devicePixelRatio || 1, 2));
+    renderer.setSize(w, h, false);
+    renderer.outputColorSpace = THREE.SRGBColorSpace;
+    renderer.setClearColor(0x000000, 0);
+    renderer.domElement.style.display = "block";
+    renderer.domElement.style.width = "100%";
+    renderer.domElement.style.height = "100%";
+    host.appendChild(renderer.domElement);
+
+    scene = new THREE.Scene();
+    camera = new THREE.PerspectiveCamera(24, w / h, 0.08, 30);
+    camera.position.set(0, 1.35, 1.65);
+
+    // 柔光三点照明，兼顾 MToon 与 PBR 材质
+    var hemi = new THREE.HemisphereLight(0xfff9f2, 0xb8c5d8, 1.05);
+    scene.add(hemi);
+
+    var keyLight = new THREE.DirectionalLight(0xffffff, 1.25);
+    keyLight.position.set(1.2, 2.2, 2.5);
+    scene.add(keyLight);
+
+    var fillLight = new THREE.DirectionalLight(0xdce9ff, 0.55);
+    fillLight.position.set(-1.8, 1.0, 1.4);
+    scene.add(fillLight);
+
+    lookTarget = new THREE.Object3D();
+    lookTarget.position.set(0, 1.4, 2.0);
+    scene.add(lookTarget);
+
+    if (!isPreviewMode) {
+      if (window.ResizeObserver && host) {
+        var ro = new ResizeObserver(function () {
+          resize(Math.max(host.clientWidth, 1), Math.max(host.clientHeight, 1));
+        });
+        ro.observe(host);
+      }
+      window.addEventListener("resize", function () {
+        var nh = document.getElementById("stage");
+        if (nh) resize(Math.max(nh.clientWidth, 1), Math.max(nh.clientHeight, 1));
+      });
+      renderer.domElement.addEventListener("pointerdown", function (e) {
+        window.__live2dTap(e.clientX, e.clientY);
+      });
+      renderer.domElement.addEventListener("pointermove", function (e) {
+        if (e.buttons) window.__live2dTap(e.clientX, e.clientY);
+      });
+    }
+  }
+
+  function resize(w, h) {
+    if (!renderer || !camera) return;
+    renderer.setSize(w, h, false);
+    camera.aspect = w / h;
+    camera.updateProjectionMatrix();
+    fitModel();
+  }
+
+  function bone(vrm, name) {
+    return vrm && vrm.humanoid ? vrm.humanoid.getNormalizedBoneNode(name) : null;
+  }
+
+  function setBoneRot(vrm, name, x, y, z) {
+    var node = bone(vrm, name);
+    if (node) node.rotation.set(x, y, z);
+  }
+
+  function applyRelaxedBasePose(vrm) {
+    if (!vrm) return;
+    // 消除 VRM 默认 T-pose，让双臂自然下垂并轻微微曲
+    setBoneRot(vrm, "leftUpperArm", 0.05, -0.08, -1.16);
+    setBoneRot(vrm, "rightUpperArm", 0.05, 0.08, 1.16);
+    setBoneRot(vrm, "leftLowerArm", 0.04, -0.18, -0.06);
+    setBoneRot(vrm, "rightLowerArm", 0.04, 0.18, 0.06);
+    setBoneRot(vrm, "leftHand", 0.0, 0.0, -0.06);
+    setBoneRot(vrm, "rightHand", 0.0, 0.0, 0.06);
+  }
+
+  function computeModelFraming(vrm, previewMode) {
+    if (!vrm || !camera || !renderer) return;
+    vrm.scene.updateMatrixWorld(true);
+    var box = new THREE.Box3().setFromObject(vrm.scene);
+    if (!isFinite(box.min.y) || !isFinite(box.max.y) || box.max.y <= box.min.y) {
+      box.set(new THREE.Vector3(-0.35, 0, -0.2), new THREE.Vector3(0.35, 1.6, 0.2));
+    }
+
+    var totalH = Math.max(box.max.y - box.min.y, 0.4);
+    var headNode = bone(vrm, "head");
+    var chestNode = bone(vrm, "chest") || bone(vrm, "spine");
+    var hipsNode = bone(vrm, "hips");
+
+    var headPos = new THREE.Vector3(0, box.max.y - totalH * 0.14, 0);
+    if (headNode) headNode.getWorldPosition(headPos);
+    var chestPos = new THREE.Vector3(0, box.max.y - totalH * 0.30, 0);
+    if (chestNode) chestNode.getWorldPosition(chestPos);
+    var hipsPos = new THREE.Vector3(0, box.max.y - totalH * 0.52, 0);
+    if (hipsNode) hipsNode.getWorldPosition(hipsPos);
+
+    var crownY = box.max.y;
+    var fovRad = (camera.fov * Math.PI) / 180;
+    var aspect = camera.aspect || 1;
+    var tanHalf = Math.tan(fovRad * 0.5);
+
+    var targetX = headPos.x;
+    var topFocusY;
+    var bottomFocusY;
+
+    if (previewMode) {
+      topFocusY = crownY + totalH * 0.03;
+      bottomFocusY = chestPos.y - totalH * 0.10;
+    } else if (framingMode === "half_body") {
+      // 上 2/3 舞台完整展示头肩与上身，裙摆/下肢柔和延伸进底部 1/3 毛玻璃区域
+      topFocusY = crownY + totalH * 0.07;
+      bottomFocusY = Math.max(box.min.y, hipsPos.y - totalH * 0.24);
+    } else {
+      topFocusY = crownY + totalH * 0.04;
+      bottomFocusY = box.min.y - totalH * 0.03;
+    }
+
+    var spanY = Math.max(topFocusY - bottomFocusY, totalH * 0.32);
+    var centerY = (topFocusY + bottomFocusY) * 0.5;
+    var distH = (spanY * 0.5) / tanHalf;
+    var bodyWidth = Math.max(box.max.x - box.min.x, totalH * 0.38);
+    var distW = ((previewMode ? bodyWidth * 0.55 : bodyWidth * 0.52) * 0.5) / (tanHalf * aspect);
+    var dist = Math.max(distH, distW, 0.75);
+
+    camera.position.set(targetX, centerY + totalH * 0.01, dist);
+    camera.lookAt(targetX, centerY, 0);
+    camera.updateMatrixWorld(true);
+
+    if (!previewMode) {
+      emitHeadAnchor(vrm, headPos, crownY, totalH);
+    }
+  }
+
+  function emitHeadAnchor(vrm, headPos, crownY, totalH) {
+    if (!camera) return;
+    var headTop = new THREE.Vector3(headPos.x, crownY, headPos.z).project(camera);
+    var headCenter = new THREE.Vector3(headPos.x, headPos.y + totalH * 0.04, headPos.z).project(camera);
+    var headRight = new THREE.Vector3(headPos.x + totalH * 0.08, headPos.y + totalH * 0.04, headPos.z).project(camera);
+
+    var cx = clamp01((headCenter.x + 1) * 0.5);
+    var ty = clamp01((1 - headTop.y) * 0.5);
+    var rx = clamp01((headRight.x + 1) * 0.5);
+    var my = clamp01((1 - headCenter.y) * 0.5);
+    window.__live2dLastHeadAnchor = { centerX: cx, topY: ty, rightX: rx, midY: my };
+    if (window.__live2dHeadAnchor) {
+      window.__live2dHeadAnchor(cx, ty, rx, my);
+    }
+  }
+
+  function fitModel() {
+    if (!currentVrm) return;
+    computeModelFraming(currentVrm, isPreviewMode);
+  }
+
+  function disposeVrm(vrm) {
+    if (!vrm) return;
+    try { if (scene) scene.remove(vrm.scene); } catch (e) {}
+    try { VRMUtils.deepDispose(vrm.scene); } catch (e) {}
+  }
+
+  function resolveExpressionSupport(vrm, targetObj) {
+    var em = vrm && vrm.expressionManager;
+    if (!em) return {};
+    var available = em.expressionMap || em._expressionMap || {};
+    var out = Object.create(null);
+    var has = function (k) { return !!available[k]; };
+    for (var k in targetObj) {
+      if (has(k)) {
+        out[k] = targetObj[k];
+      } else if (k === "surprised" && has("happy")) {
+        out.happy = Math.max(out.happy || 0, targetObj[k] * 0.35);
+      } else if (k === "relaxed" && has("happy")) {
+        out.happy = Math.max(out.happy || 0, targetObj[k] * 0.40);
+      }
+    }
+    return out;
+  }
+
+  function updateExpressions(vrm, dt, now) {
+    var em = vrm && vrm.expressionManager;
+    if (!em) return;
+
+    var rawTarget = EXPR_TARGETS[currentExpression] || EXPR_TARGETS.F01;
+    var target = resolveExpressionSupport(vrm, rawTarget);
+    var allKeys = ["neutral", "happy", "angry", "sad", "relaxed", "surprised"];
+    var kExpr = dt > 0 ? (1 - Math.exp(-dt * 8)) : 1;
+
+    for (var i = 0; i < allKeys.length; i++) {
+      var name = allKeys[i];
+      var goal = target[name] || 0;
+      var cur = exprCur[name] || 0;
+      cur += (goal - cur) * kExpr;
+      exprCur[name] = cur;
+      try { em.setValue(name, clamp01(cur)); } catch (e) {}
+    }
+
+    // 自然眨眼（闭眼表情 F11 时半闭兜底）
+    var blinkVal = currentExpression === "F11" ? 0.45 : 0;
+    blinkElapsed += dt * 1000;
+    if (blinkElapsed >= nextBlinkWait) {
+      var bDur = 155;
+      var bp = (blinkElapsed - nextBlinkWait) / bDur;
+      if (bp >= 1) {
+        blinkElapsed = 0;
+        nextBlinkWait = 2300 + Math.random() * 2900;
+      } else {
+        var pulse = bp < 0.5 ? (bp * 2) : (2 - bp * 2);
+        blinkVal = Math.max(blinkVal, pulse);
+      }
+    }
+    try { em.setValue("blink", clamp01(blinkVal)); } catch (e) {}
+
+    // 说话口型（元音轮替叠加）
+    if (speaking) speakPhase += dt * 10.5;
+    speechMix += ((speaking ? 1 : 0) - speechMix) * (1 - Math.exp(-dt * (speaking ? 22 : 14)));
+    var aa = 0, ih = 0, ou = 0;
+    if (speaking || speechMix > 0.01) {
+      var amp = speechMix * (0.25 + 0.65 * Math.abs(Math.sin(speakPhase)));
+      var vowel = (Math.sin(speakPhase * 0.43) + 1) * 0.5;
+      aa = amp * (0.45 + 0.55 * vowel);
+      ih = amp * 0.35 * (1 - vowel);
+      ou = amp * 0.25 * Math.abs(Math.cos(speakPhase * 0.7));
+    }
+    try {
+      em.setValue("aa", clamp01(aa));
+      em.setValue("ih", clamp01(ih));
+      em.setValue("ou", clamp01(ou));
+    } catch (e) {}
+  }
+
+  function updatePose(vrm, now) {
+    var breath = Math.sin(now * 0.0017);
+    var sway = Math.sin(now * 0.0011);
+    var actionAge = Math.max(0, now - actionStarted) / 1000;
+    var env = actionAge > 5.0 ? 0 : Math.exp(-actionAge * 0.32) * clamp01((5.0 - actionAge) / 0.8);
+
+    var headX = Math.sin(now * 0.0009) * 0.035;
+    var headY = Math.sin(now * 0.0007) * 0.07;
+    var headZ = sway * 0.045;
+    var spineX = breath * 0.015;
+    var spineZ = sway * 0.02;
+
+    var lArmZ = -1.16 + breath * 0.025;
+    var rArmZ = 1.16 - breath * 0.025;
+    var lArmX = 0.05;
+    var rArmX = 0.05;
+    var lForeY = -0.18;
+    var rForeY = 0.18;
+
+    if (currentAction === "thinking") {
+      headX += 0.10;
+      headZ += -0.11 + Math.sin(now * 0.0018) * 0.03;
+      headY += -0.08;
+      spineZ += -0.025;
+      rArmX = -0.35; rArmZ = 0.92; rForeY = 0.75;
+    } else if (currentAction === "greeting") {
+      var wave = Math.sin(actionAge * 6.8);
+      headZ += 0.08 * env;
+      lArmZ = -1.16 + 0.55 * env;
+      lForeY = -0.18 - (0.65 + 0.35 * wave) * env;
+    } else if (currentAction === "celebrating") {
+      var bounce = Math.abs(Math.sin(actionAge * 4.8)) * env;
+      headX += -0.08 * bounce;
+      spineX += -0.05 * bounce;
+      lArmZ = -1.16 + 0.42 * bounce;
+      rArmZ = 1.16 - 0.42 * bounce;
+      lForeY = -0.18 - 0.45 * bounce;
+      rForeY = 0.18 + 0.45 * bounce;
+    } else if (currentAction === "speaking" || currentAction === "explaining") {
+      var talk = Math.max(speechMix, env * 0.75);
+      var beat = Math.sin(now * 0.0042);
+      headX += -0.04 * beat * talk;
+      headZ += 0.04 * Math.sin(now * 0.0023) * talk;
+      lArmZ += 0.12 * talk;
+      rArmZ -= 0.14 * talk;
+      lForeY -= (0.28 + 0.12 * beat) * talk;
+      rForeY += (0.34 - 0.14 * beat) * talk;
+    } else if (currentAction === "comforting") {
+      headZ += -0.10 * env;
+      headX += 0.05 * env;
+      lArmZ += 0.12 * env;
+      rArmZ -= 0.12 * env;
+    } else if (currentAction === "working") {
+      headX += 0.08;
+      headY += Math.sin(actionAge * 2.2) * 0.05;
+    }
+
+    // 情绪微姿态叠加
+    if (currentExpression === "F03") { headX += 0.06; spineX += 0.03; }
+    else if (currentExpression === "F06") { headZ += 0.14; headY += -0.08; }
+    else if (currentExpression === "F07") { headX += 0.08; headZ += -0.10; }
+    else if (currentExpression === "F04" || currentExpression === "F08") { headX += 0.09; spineX += 0.02; }
+
+    setBoneRot(vrm, "spine", spineX, 0, spineZ);
+    setBoneRot(vrm, "chest", breath * 0.018, 0, 0);
+    setBoneRot(vrm, "neck", headX * 0.35, headY * 0.35, headZ * 0.35);
+    setBoneRot(vrm, "head", headX * 0.65, headY * 0.65, headZ * 0.65);
+    setBoneRot(vrm, "leftUpperArm", lArmX, -0.08, lArmZ);
+    setBoneRot(vrm, "rightUpperArm", rArmX, 0.08, rArmZ);
+    setBoneRot(vrm, "leftLowerArm", 0.04, lForeY, -0.06);
+    setBoneRot(vrm, "rightLowerArm", 0.04, rForeY, 0.06);
+
+    if (lookTarget && camera) {
+      if (now > idleGaze.nextAt) {
+        idleGaze.nextAt = now + 1800 + Math.random() * 2600;
+        idleGaze.x = (Math.random() * 2 - 1) * 0.28;
+        idleGaze.y = (Math.random() * 2 - 1) * 0.14;
+      }
+      var gx = now < tapLook.until ? tapLook.x : idleGaze.x;
+      var gy = now < tapLook.until ? tapLook.y : idleGaze.y;
+      var targetWorldY = camera.position.y + gy;
+      lookTarget.position.x += (gx - lookTarget.position.x) * 0.08;
+      lookTarget.position.y += (targetWorldY - lookTarget.position.y) * 0.08;
+      lookTarget.position.z = camera.position.z + 0.5;
+    }
+  }
+
+  function animate(now) {
+    if (destroyed) return;
+    rafId = requestAnimationFrame(animate);
+    var dt = lastTime ? Math.min((now - lastTime) / 1000, 0.1) : 0.016;
+    lastTime = now;
+
+    if (currentVrm) {
+      updatePose(currentVrm, now);
+      updateExpressions(currentVrm, dt, now);
+      try { currentVrm.update(dt); } catch (e) {}
+    }
+    if (renderer && scene && camera) {
+      renderer.render(scene, camera);
+    }
+  }
+
+  function loadVrmModel(url) {
+    if (destroyed || !url) return Promise.resolve();
+    var token = ++loadToken;
+    MODEL_URL = url;
+
+    if (currentVrm) {
+      disposeVrm(currentVrm);
+      currentVrm = null;
+    }
+    exprCur = Object.create(null);
+
+    var loader = new GLTFLoader();
+    loader.register(function (parser) {
+      return new VRMLoaderPlugin(parser);
+    });
+
+    return loader.loadAsync(url)
+      .then(function (gltf) {
+        if (destroyed || token !== loadToken) {
+          try { VRMUtils.deepDispose(gltf.scene); } catch (e) {}
+          return;
+        }
+        var vrm = gltf.userData && gltf.userData.vrm;
+        if (!vrm) throw new Error("文件未包含有效的 VRM 角色数据");
+
+        try { VRMUtils.removeUnnecessaryVertices(gltf.scene); } catch (e) {}
+        try { VRMUtils.combineSkeletons(gltf.scene); } catch (e) {}
+        try { VRMUtils.rotateVRM0(vrm); } catch (e) {}
+
+        vrm.scene.traverse(function (obj) {
+          if (obj && obj.isMesh) obj.frustumCulled = false;
+        });
+
+        currentVrm = vrm;
+        if (vrm.lookAt && lookTarget) {
+          vrm.lookAt.target = lookTarget;
+        }
+        applyRelaxedBasePose(vrm);
+        scene.add(vrm.scene);
+        try { vrm.update(0.016); } catch (e) {}
+        fitModel();
+
+        log("model ready: " + url);
+        window.__live2dWasReady = true;
+        if (window.__live2dReady) window.__live2dReady();
+      })
+      .catch(function (e) {
+        if (token === loadToken) {
+          fail("VRM 加载失败: " + (e && e.message ? e.message : e));
+        }
+      });
+  }
+
+  // ---- 统一桥接 API（与 Live2D player.html 保持完全兼容）----
+  window.__live2dDestroy = function () {
+    destroyed = true;
+    if (rafId) cancelAnimationFrame(rafId);
+    if (currentVrm) { disposeVrm(currentVrm); currentVrm = null; }
+    try { if (renderer) renderer.dispose(); } catch (e) {}
+    renderer = null; scene = null; camera = null;
+  };
+
+  window.__live2dExpression = function (name) {
+    if (!name || name === currentExpression) return;
+    currentExpression = name;
+  };
+
+  window.__live2dSpeaking = function (on) {
+    speaking = !!on;
+  };
+
+  window.__live2dAction = function (action) {
+    var allowed = ["idle", "thinking", "speaking", "greeting", "celebrating", "comforting", "explaining", "working"];
+    if (allowed.indexOf(action) < 0 || action === currentAction) return;
+    currentAction = action;
+    actionStarted = performance.now();
+  };
+
+  window.__live2dFraming = function (mode) {
+    var next = mode === "full" ? "full" : "half_body";
+    if (framingMode === next) return;
+    framingMode = next;
+    fitModel();
+  };
+
+  window.__live2dTap = function (x, y) {
+    if (!renderer) return;
+    var rect = renderer.domElement.getBoundingClientRect();
+    if (!(rect.width > 0 && rect.height > 0)) return;
+    var nx = ((x - rect.left) / rect.width) * 2 - 1;
+    var ny = 1 - ((y - rect.top) / rect.height) * 2;
+    tapLook.x = nx * 0.65;
+    tapLook.y = ny * 0.45;
+    tapLook.until = performance.now() + 2600;
+  };
+
+  window.__live2dSetModel = function (nextUrl) {
+    if (!nextUrl || nextUrl === MODEL_URL) return;
+    loadVrmModel(nextUrl);
+  };
+
+  window.__live2dCapture = function (skinId, modelUrl) {
+    if (!renderer || destroyed || !modelUrl) return;
+    var token = ++loadToken;
+    if (currentVrm) {
+      disposeVrm(currentVrm);
+      currentVrm = null;
+    }
+
+    var loader = new GLTFLoader();
+    loader.register(function (parser) {
+      return new VRMLoaderPlugin(parser);
+    });
+
+    loader.loadAsync(modelUrl)
+      .then(function (gltf) {
+        if (destroyed || token !== loadToken) {
+          try { VRMUtils.deepDispose(gltf.scene); } catch (e) {}
+          return;
+        }
+        var vrm = gltf.userData && gltf.userData.vrm;
+        if (!vrm) throw new Error("无效 VRM 模型");
+        try { VRMUtils.removeUnnecessaryVertices(gltf.scene); } catch (e) {}
+        try { VRMUtils.combineSkeletons(gltf.scene); } catch (e) {}
+        try { VRMUtils.rotateVRM0(vrm); } catch (e) {}
+
+        currentVrm = vrm;
+        applyRelaxedBasePose(vrm);
+        var em = vrm.expressionManager;
+        if (em) {
+          try { em.setValue("happy", 0.25); } catch (e) {}
+        }
+        scene.add(vrm.scene);
+        try { vrm.update(0.016); vrm.update(0.016); } catch (e) {}
+        renderer.setSize(240, 240, false);
+        camera.aspect = 1;
+        camera.updateProjectionMatrix();
+        computeModelFraming(vrm, true);
+
+        requestAnimationFrame(function () {
+          if (destroyed || token !== loadToken) return;
+          try {
+            renderer.render(scene, camera);
+            var dataUrl = renderer.domElement.toDataURL("image/png");
+            if (window.__live2dSnapshot) window.__live2dSnapshot(skinId, dataUrl);
+          } catch (e) {
+            if (window.__live2dSnapshotError) window.__live2dSnapshotError(skinId, e && e.message ? e.message : String(e));
+          }
+        });
+      })
+      .catch(function (e) {
+        if (token === loadToken && window.__live2dSnapshotError) {
+          window.__live2dSnapshotError(skinId, e && e.message ? e.message : String(e));
+        }
+      });
+  };
+
+  window.__live2dReload = function () {
+    loadVrmModel(MODEL_URL);
+  };
+
+  try {
+    initRenderer();
+    if (isPreviewMode) {
+      window.__live2dPreviewReadyFlag = true;
+      if (window.__live2dPreviewReady) window.__live2dPreviewReady();
+    } else {
+      rafId = requestAnimationFrame(animate);
+      if (MODEL_URL) loadVrmModel(MODEL_URL);
+    }
+  } catch (e) {
+    fail(e && e.message ? e.message : e);
+  }
+})();
+</script>
+</body>
+</html>

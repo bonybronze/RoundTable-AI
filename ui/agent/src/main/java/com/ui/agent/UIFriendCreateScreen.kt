@@ -518,49 +518,51 @@ fun UIFriendCreateScreen(
                             color = UIFriendBarRed
                         )
                     }
-                    if (live2dSkins.isNotEmpty()) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 16.dp)
-                                .height(0.75.dp)
-                                .background(UISeparator)
-                        )
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable { pickingSkin = true }
-                                .padding(start = 16.dp, end = 12.dp, top = 11.dp, bottom = 11.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = "内置皮套",
-                                    fontSize = 14.5.sp,
-                                    fontWeight = FontWeight.Medium,
-                                    color = UIFriendBarTitleColor
-                                )
-                                Spacer(Modifier.height(2.dp))
-                                val skinLabel = Live2DSkinCatalog.displayLabel(
-                                    skins = live2dSkins,
-                                    friendSkinId = live2dSkinId,
-                                    defaultSkinId = defaultLive2dSkinId
-                                )
-                                Text(
-                                    text = "$skinLabel（共 ${live2dSkins.size} 款内置可选）",
-                                    fontSize = 12.sp,
-                                    color = UIFriendBarItemMetaColor,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp)
+                            .height(0.75.dp)
+                            .background(UISeparator)
+                    )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { pickingSkin = true }
+                            .padding(start = 16.dp, end = 12.dp, top = 11.dp, bottom = 11.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = "更换 ›",
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = UIFriendBarTagTextBlue
+                                text = "角色形象（Live2D / VRM）",
+                                fontSize = 14.5.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = UIFriendBarTitleColor
+                            )
+                            Spacer(Modifier.height(2.dp))
+                            val skinLabel = Live2DSkinCatalog.displayLabel(
+                                skins = live2dSkins,
+                                friendSkinId = live2dSkinId,
+                                defaultSkinId = defaultLive2dSkinId
+                            )
+                            Text(
+                                text = if (live2dSkins.isEmpty()) {
+                                    "点击导入本地 .vrm 3D 模型"
+                                } else {
+                                    "$skinLabel（共 ${live2dSkins.size} 款可选）"
+                                },
+                                fontSize = 12.sp,
+                                color = UIFriendBarItemMetaColor,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
+                        Text(
+                            text = "更换 ›",
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = UIFriendBarTagTextBlue
+                        )
                     }
                 }
             }

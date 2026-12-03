@@ -11,6 +11,8 @@ import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -38,9 +40,11 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -72,12 +76,15 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import com.core.ai.model.AvatarEngine
 import com.core.ai.model.Live2DSkin
 import com.core.ai.model.Live2DSkinCatalog
 import com.ui.agent.live2d.Live2DPreviewStore
+import com.ui.common.live2d.VRM_PLAYER_URL
 import com.ui.common.live2d.interceptLive2DAsset
 import com.ui.common.theme.UIAtelierSand
 import com.ui.common.theme.UIFriendBarItemMetaColor
+import com.ui.common.theme.UIFriendBarRed
 import com.ui.common.theme.UIFriendBarSubtitleColor
 import com.ui.common.theme.UIFriendBarTagBgBlue
 import com.ui.common.theme.UIFriendBarTagTextBlue
@@ -96,7 +103,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONObject
 
 /**
- * 内置 Live2D 皮套选择面板（针对 20+ 内置皮套优化，支持搜索与分类筛选，仅展示应用内置资源，不提供用户上传）。
+ * 虚拟形象（Live2D / VRM）选择面板：展示应用内置形象与用户从手机导入的本地 `.vrm` 3D 模型。
  */
 @Composable
 fun UILive2DSkinPickerSheet(
@@ -108,8 +115,26 @@ fun UILive2DSkinPickerSheet(
     onSetDefault: ((String) -> Unit)? = null,
 ) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     var query by rememberSaveable { mutableStateOf("") }
     var selectedCategory by rememberSaveable { mutableStateOf<String?>(null) }
+    var importing by remember { mutableStateOf(false) }
+    var importError by remember { mutableStateOf<String?>(null) }
+
+    val vrmPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri == null || importing) return@rememberLauncherForActivityResult
+        importing = true
+        importError = null
+        scope.launch {
+            val result = Live2DSkinCatalog.importLocalVrm(context, uri)
+            importing = false
+            result.onSuccess { imported ->
+                onPick(imported.id)
+            }.onFailure { err ->
+                importError = err.message ?: "导入 VRM 模型失败"
+            }
+        }
+    }
 
     val cachedPreviews by Live2DPreviewStore.observe().collectAsState()
     var attemptedIds by remember { mutableStateOf<Set<String>>(emptySet()) }
@@ -119,7 +144,9 @@ fun UILive2DSkinPickerSheet(
     }
 
     val pendingSkins = remember(skins, cachedPreviews, attemptedIds) {
-        skins.filter { it.previewPath == null && cachedPreviews[it.id] == null && it.id !in attemptedIds }
+        skins
+            .filter { it.previewPath == null && cachedPreviews[it.id] == null && it.id !in attemptedIds }
+            .sortedBy { it.engine }
     }
 
     val categories = remember(skins) { Live2DSkinCatalog.categoriesOf(skins) }
@@ -133,7 +160,7 @@ fun UILive2DSkinPickerSheet(
     val showFollowDefault = query.isBlank() && effectiveCategory == null
 
     UISheetDialog(
-        title = "选择内置皮套",
+        title = "选择角色形象",
         onDismiss = onDismiss,
         maxHeight = 620.dp
     ) {
@@ -145,14 +172,45 @@ fun UILive2DSkinPickerSheet(
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text(
-                text = "共 ${skins.size} 款应用内置皮套",
+                text = "共 ${skins.size} 款可用（Live2D / VRM）",
                 fontSize = 12.sp,
                 color = UIFriendBarItemMetaColor
             )
+            Row(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(50))
+                    .background(UIFriendBarTagBgBlue)
+                    .border(0.8.dp, UIFriendBarTagTextBlue.copy(alpha = 0.35f), RoundedCornerShape(50))
+                    .clickable(enabled = !importing) {
+                        vrmPicker.launch(arrayOf("*/*"))
+                    }
+                    .padding(horizontal = 10.dp, vertical = 5.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.Add,
+                    contentDescription = null,
+                    tint = UIFriendBarTagTextBlue,
+                    modifier = Modifier.size(14.dp)
+                )
+                Spacer(Modifier.width(4.dp))
+                Text(
+                    text = if (importing) "导入中…" else "导入 .vrm",
+                    fontSize = 11.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = UIFriendBarTagTextBlue
+                )
+            }
+        }
+
+        if (!importError.isNullOrBlank()) {
             Text(
-                text = "点卡片即时切换",
+                text = importError.orEmpty(),
                 fontSize = 11.5.sp,
-                color = UIFriendBarTagTextBlue
+                color = UIFriendBarRed,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp)
             )
         }
 
@@ -264,7 +322,17 @@ fun UILive2DSkinPickerSheet(
                     selected = isSelected,
                     isGlobalDefault = isDefault,
                     onClick = { onPick(skin.id) },
-                    onSetDefault = onSetDefault?.let { setter -> { setter(skin.id) } }
+                    onSetDefault = onSetDefault?.let { setter -> { setter(skin.id) } },
+                    onDeleteLocal = if (skin.isLocal) {
+                        {
+                            scope.launch {
+                                val deleted = Live2DSkinCatalog.deleteLocalSkin(context, skin.id)
+                                if (deleted && skin.id == currentSkinId) {
+                                    onPick(null)
+                                }
+                            }
+                        }
+                    } else null
                 )
             }
             if (filtered.isEmpty()) {
@@ -272,11 +340,15 @@ fun UILive2DSkinPickerSheet(
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(vertical = 28.dp),
+                            .padding(vertical = 28.dp, horizontal = 12.dp),
                         contentAlignment = Alignment.Center
                     ) {
                         Text(
-                            text = if (skins.isEmpty()) "暂未检测到内置皮套资源" else "未找到匹配的内置皮套",
+                            text = if (skins.isEmpty()) {
+                                "暂无可用形象，点击右上角「导入 .vrm」即可加载本地 3D 模型"
+                            } else {
+                                "未找到匹配的形象皮套"
+                            },
                             fontSize = 13.sp,
                             color = UIFriendBarItemMetaColor
                         )
@@ -372,11 +444,12 @@ private fun BuiltInSkinGridCard(
     selected: Boolean,
     isGlobalDefault: Boolean,
     onClick: () -> Unit,
-    onSetDefault: (() -> Unit)?
+    onSetDefault: (() -> Unit)?,
+    onDeleteLocal: (() -> Unit)? = null
 ) {
     val isDark = UIIsDarkTheme
     val accentColors = remember(skin.id, isDark) { cardTintFor(skin.id, isDark) }
-    val previewBitmap = rememberSkinPreviewBitmap(skin.previewPath, cachedFilePath)
+    val previewBitmap = rememberSkinPreviewBitmap(skin.engine, skin.previewPath, cachedFilePath)
 
     Column(
         modifier = Modifier
@@ -500,7 +573,18 @@ private fun BuiltInSkinGridCard(
                 Spacer(Modifier.width(1.dp))
             }
 
-            if (selected) {
+            if (onDeleteLocal != null) {
+                Icon(
+                    imageVector = Icons.Outlined.DeleteOutline,
+                    contentDescription = "删除本地模型",
+                    tint = UIFriendBarItemMetaColor,
+                    modifier = Modifier
+                        .size(18.dp)
+                        .clip(CircleShape)
+                        .clickable(onClick = onDeleteLocal)
+                        .padding(1.dp)
+                )
+            } else if (selected) {
                 Text(
                     text = "使用中",
                     fontSize = 10.sp,
@@ -532,19 +616,22 @@ private fun SelectedCheckBadge() {
 
 @Composable
 private fun rememberSkinPreviewBitmap(
+    engine: AvatarEngine,
     assetPreviewPath: String?,
     cachedFilePath: String?
 ): ImageBitmap? {
     val context = LocalContext.current
     val state by produceState<ImageBitmap?>(
         initialValue = null,
+        engine,
         assetPreviewPath,
         cachedFilePath
     ) {
         value = withContext(Dispatchers.IO) {
+            val assetRoot = if (engine == AvatarEngine.VRM) "vrm" else "live2d"
             val fromAsset = assetPreviewPath?.takeIf { it.isNotBlank() }?.let { rel ->
                 runCatching {
-                    context.assets.open("live2d/$rel").use { stream ->
+                    context.assets.open("$assetRoot/$rel").use { stream ->
                         BitmapFactory.decodeStream(stream)?.asImageBitmap()
                     }
                 }.getOrNull()
@@ -571,6 +658,7 @@ private fun Live2DPreviewGenerator(
     val mainHandler = remember { Handler(Looper.getMainLooper()) }
     var webView by remember { mutableStateOf<WebView?>(null) }
     var ready by remember { mutableStateOf(false) }
+    var activeEngine by remember { mutableStateOf(pendingSkins.firstOrNull()?.engine ?: AvatarEngine.LIVE2D) }
     var activeSignal by remember { mutableStateOf<CompletableDeferred<Unit>?>(null) }
     val latestSkins by rememberUpdatedState(allSkins)
     val latestOnFinished by rememberUpdatedState(onSkinFinished)
@@ -604,9 +692,16 @@ private fun Live2DPreviewGenerator(
     }
 
     LaunchedEffect(ready, pendingSkins.firstOrNull()?.id) {
-        if (!ready) return@LaunchedEffect
         val target = pendingSkins.firstOrNull() ?: return@LaunchedEffect
         val view = webView ?: return@LaunchedEffect
+        if (target.engine != activeEngine) {
+            ready = false
+            activeEngine = target.engine
+            val nextUrl = if (target.engine == AvatarEngine.VRM) "$VRM_PLAYER_URL?mode=preview" else "$LIVE2D_PLAYER_URL?mode=preview"
+            view.loadUrl(nextUrl)
+            return@LaunchedEffect
+        }
+        if (!ready) return@LaunchedEffect
         val deferred = CompletableDeferred<Unit>()
         activeSignal = deferred
         val idArg = JSONObject.quote(target.id)
@@ -615,7 +710,7 @@ private fun Live2DPreviewGenerator(
             "window.__live2dCapture && window.__live2dCapture($idArg, $pathArg)",
             null
         )
-        withTimeoutOrNull(6000L) { deferred.await() }
+        withTimeoutOrNull(8000L) { deferred.await() }
         if (activeSignal === deferred) activeSignal = null
         latestOnFinished(target.id)
     }
@@ -629,6 +724,13 @@ private fun Live2DPreviewGenerator(
         AndroidView(
             modifier = Modifier.requiredSize(220.dp),
             factory = { ctx ->
+                val initialEngine = pendingSkins.firstOrNull()?.engine ?: AvatarEngine.LIVE2D
+                activeEngine = initialEngine
+                val initialUrl = if (initialEngine == AvatarEngine.VRM) {
+                    "$VRM_PLAYER_URL?mode=preview"
+                } else {
+                    "$LIVE2D_PLAYER_URL?mode=preview"
+                }
                 WebView(ctx).apply {
                     setBackgroundColor(AndroidColor.TRANSPARENT)
                     setLayerType(WebView.LAYER_TYPE_HARDWARE, null)
@@ -657,7 +759,7 @@ private fun Live2DPreviewGenerator(
                             view.evaluateJavascript(PREVIEW_BRIDGE_JS, null)
                         }
                     }
-                    loadUrl("$LIVE2D_PLAYER_URL?mode=preview")
+                    loadUrl(initialUrl)
                 }.also { webView = it }
             },
             onRelease = { view ->

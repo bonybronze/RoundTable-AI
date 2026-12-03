@@ -298,7 +298,8 @@ fun WerewolfRoute(
     }
     // 座位 → 好友头像。牌桌上认人主要靠头像，名字在 60dp 里会被截断。
     val avatars = remember(friends) { friends.associate { it.id to it.avatarPath } }
-    val live2dSkins by produceState(initialValue = emptyList<Live2DSkin>(), context) {
+    val catalogVersion by Live2DSkinCatalog.version.collectAsState()
+    val live2dSkins by produceState(initialValue = emptyList<Live2DSkin>(), context, catalogVersion) {
         value = withContext(Dispatchers.IO) { Live2DSkinCatalog.all(context) }
     }
     // 仅当 AI 好友主动绑定了内置皮套（live2dSkinId 非空）时才展示皮套舞台；未绑皮套仍走气泡展示。

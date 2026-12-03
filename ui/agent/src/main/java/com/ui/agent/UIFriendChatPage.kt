@@ -269,7 +269,8 @@ fun UIFriendChatPage(
                     onBack = onBack,
                     onAvatarClick = onAvatarClick,
                     live2dOn = true,
-                    showSkinButton = live2dSkins.isNotEmpty(),
+                    showSkinButton = true,
+                    showToggleButton = live2dSkins.isNotEmpty() || live2dEnabled,
                     onOpenSkinPicker = { pickingSkin = true },
                     onToggleLive2D = { onToggleLive2d(false) }
                 )
@@ -374,7 +375,8 @@ fun UIFriendChatPage(
                     onBack = onBack,
                     onAvatarClick = onAvatarClick,
                     live2dOn = false,
-                    showSkinButton = live2dSkins.isNotEmpty(),
+                    showSkinButton = true,
+                    showToggleButton = live2dSkins.isNotEmpty(),
                     onOpenSkinPicker = { pickingSkin = true },
                     onToggleLive2D = { onToggleLive2d(true) }
                 )
@@ -437,7 +439,7 @@ fun UIFriendChatPage(
         )
     }
 
-    if (pickingSkin && live2dSkins.isNotEmpty()) {
+    if (pickingSkin) {
         UILive2DSkinPickerSheet(
             skins = live2dSkins,
             currentSkinId = live2dSkinId,
@@ -687,7 +689,8 @@ private fun ChatTopBar(
     onBack: () -> Unit,
     onAvatarClick: () -> Unit,
     live2dOn: Boolean,
-    showSkinButton: Boolean = false,
+    showSkinButton: Boolean = true,
+    showToggleButton: Boolean = true,
     onOpenSkinPicker: () -> Unit = {},
     onToggleLive2D: () -> Unit
 ) {
@@ -776,13 +779,13 @@ private fun ChatTopBar(
             ) {
                 Icon(
                     imageVector = Icons.Outlined.Checkroom,
-                    contentDescription = "更换内置皮套",
+                    contentDescription = "更换形象（Live2D / VRM）",
                     tint = UIFriendBarTitleColor,
                     modifier = Modifier.size(17.dp)
                 )
             }
         }
-        if (showSkinButton || live2dOn) {
+        if (showToggleButton) {
             Spacer(Modifier.width(6.dp))
             Box(
                 modifier = Modifier

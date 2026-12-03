@@ -2,16 +2,37 @@ package com.core.ai.model
 
 import android.content.Context
 import android.content.res.AssetManager
+import android.net.Uri
+import android.provider.OpenableColumns
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+import java.io.File
+import java.io.FileOutputStream
+
+/** 虚拟形象渲染引擎类型。 */
+enum class AvatarEngine {
+    LIVE2D,
+    VRM;
+
+    companion object {
+        fun fromPath(path: String?): AvatarEngine =
+            if (path != null && path.trim().endsWith(".vrm", ignoreCase = true)) VRM else LIVE2D
+    }
+}
 
 /**
- * 一套内置 Live2D 皮套的描述。
+ * 虚拟形象皮套描述（统一承载内置 Live2D 与 VRM / 用户本地导入的 `.vrm` 模型）。
  *
- * 所有皮套都打包在 `assets/live2d/` 下，不接受用户外部导入：
- * 后续扩充到 20+ 款时，只需往 `assets/live2d/` 放入模型目录（可选配 `skins.json` 或目录内 `skin.json` / `preview.png`），
- * 目录索引会自动合并并展示在选择器里。
+ * - 内置 Live2D 位于 `assets/live2d/`；
+ * - 内置 VRM 位于 `assets/vrm/`；
+ * - 用户导入的本地 `.vrm` 保存于 `filesDir/vrm_models/`，[modelPath] 形如 `local/<id>/avatar.vrm`。
  */
 data class Live2DSkin(
     val id: String,
@@ -20,9 +41,11 @@ data class Live2DSkin(
     val category: String = DEFAULT_CATEGORY,
     val subtitle: String = "",
     val tags: List<String> = emptyList(),
-    /** 相对于 `assets/live2d/` 的缩略图路径（可选），为空时 UI 渲染名称徽章。 */
+    /** 相对于对应引擎根目录的缩略图路径（可选），为空时由 UI 自动抓拍半身像或渲染徽章。 */
     val previewPath: String? = null,
-    val isDefault: Boolean = false
+    val isDefault: Boolean = false,
+    val engine: AvatarEngine = AvatarEngine.fromPath(modelPath),
+    val isLocal: Boolean = false
 ) {
     companion object {
         const val DEFAULT_CATEGORY = "默认"
@@ -45,9 +68,15 @@ internal data class Live2DSkinManifestEntry(
 object Live2DSkinCatalog {
 
     private const val ASSETS_ROOT = "live2d"
+    private const val VRM_ASSETS_ROOT = "vrm"
     private const val CORE_JS_PATH = "$ASSETS_ROOT/core/live2dcubismcore.min.js"
     private const val MANIFEST_PATH = "$ASSETS_ROOT/skins.json"
+    private const val VRM_MANIFEST_PATH = "$VRM_ASSETS_ROOT/skins.json"
     private const val FOLDER_META_FILE = "skin.json"
+    private const val LOCAL_VRM_DIR = "vrm_models"
+    private const val LOCAL_PATH_PREFIX = "local/"
+    private const val LOCAL_VRM_FILENAME = "avatar.vrm"
+    private const val MAX_LOCAL_VRM_BYTES = 200L * 1024L * 1024L
     private val SKIP_DIRS = setOf("core", "lib")
     private val PREVIEW_CANDIDATES = listOf("preview.png", "preview.webp", "preview.jpg", "icon.png")
 
@@ -56,30 +85,194 @@ object Live2DSkinCatalog {
     @Volatile
     private var cached: List<Live2DSkin>? = null
 
+    private val _version = MutableStateFlow(0)
+    /** 目录变化版本号（导入或删除本地 `.vrm` 时递增，供界面即时刷新）。 */
+    val version: StateFlow<Int> = _version.asStateFlow()
+
     /**
-     * 检查专有运行时 `live2dcubismcore.min.js` 是否已打包进 APK assets。
-     * GitHub 源码仓库默认不包含该文件；缺失时退回纯文本模式而不展示空白 WebView。
+     * 检查 Live2D 专有运行时 `live2dcubismcore.min.js` 是否已打包进 APK assets。
+     * GitHub 源码仓库默认不包含该文件；缺失时跳过 Live2D 皮套，不影响 MIT 开源渲染的 VRM 模型。
      */
     fun isCoreAvailable(context: Context): Boolean =
         assetExists(context.applicationContext.assets, CORE_JS_PATH)
 
     /**
-     * 读取应用内置皮套目录（线程安全缓存一次）。
-     * 应在 IO 线程调用；首次扫描后常驻内存，界面切换零开销。
+     * 读取当前可用形象目录（内置 Live2D + 内置 VRM + 本地导入 `.vrm`，线程安全缓存）。
      */
     fun all(context: Context): List<Live2DSkin> {
         cached?.let { return it }
         synchronized(this) {
             cached?.let { return it }
-            val loaded = loadFromAssets(context.applicationContext.assets)
+            val appCtx = context.applicationContext
+            val assets = appCtx.assets
+            val live2dSkins = loadFromAssets(assets)
+            val assetVrmSkins = loadVrmFromAssets(assets)
+            val localVrmSkins = loadLocalVrms(localVrmRoot(appCtx))
+            val loaded = mergeSkins(live2dSkins + assetVrmSkins, localVrmSkins)
             cached = loaded
             return loaded
         }
     }
 
-    /** 清空缓存（测试或热刷新目录时使用）。 */
+    /** 清空缓存（测试、导入或删除模型时调用）。 */
     fun clearCache() {
         cached = null
+        _version.value = _version.value + 1
+    }
+
+    /**
+     * 从系统文件选择器返回的 [Uri] 导入本地 `.vrm` 模型到应用私有目录。
+     * 不需要重新编译 APK，也不向 WebView 暴露 `file://` 或外部存储权限。
+     */
+    suspend fun importLocalVrm(context: Context, uri: Uri): Result<Live2DSkin> =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val appCtx = context.applicationContext
+                val root = localVrmRoot(appCtx)
+                if (!root.exists()) root.mkdirs()
+
+                val rawFileName = resolveDisplayName(appCtx, uri) ?: "custom.vrm"
+                val tmpFile = File(root, "import_${System.currentTimeMillis()}.tmp")
+                try {
+                    val copiedBytes = appCtx.contentResolver.openInputStream(uri)?.use { input ->
+                        FileOutputStream(tmpFile).use { output ->
+                            val buf = ByteArray(32 * 1024)
+                            var total = 0L
+                            while (true) {
+                                val n = input.read(buf)
+                                if (n < 0) break
+                                total += n
+                                if (total > MAX_LOCAL_VRM_BYTES) {
+                                    throw IllegalArgumentException("模型文件超过 200 MB 上限")
+                                }
+                                output.write(buf, 0, n)
+                            }
+                            total
+                        }
+                    } ?: throw IllegalStateException("无法读取所选文件，请重新选择")
+
+                    if (copiedBytes <= 0L) {
+                        throw IllegalArgumentException("所选文件为空")
+                    }
+
+                    val meta = VrmMetadataParser.parse(tmpFile)
+                    val baseStem = rawFileName.substringBeforeLast('.')
+                        .replace(Regex("[^a-zA-Z0-9_-]"), "_")
+                        .trim('_')
+                        .take(20)
+                        .ifEmpty { "model" }
+                    val uniqueId = "vrm_${baseStem}_${java.lang.Long.toHexString(System.currentTimeMillis()).takeLast(6)}"
+                    val modelDir = File(root, uniqueId)
+                    if (!modelDir.exists()) modelDir.mkdirs()
+
+                    val targetFile = File(modelDir, LOCAL_VRM_FILENAME)
+                    if (!tmpFile.renameTo(targetFile)) {
+                        tmpFile.copyTo(targetFile, overwrite = true)
+                        tmpFile.delete()
+                    }
+
+                    val displayName = meta.title
+                        ?: rawFileName.substringBeforeLast('.').trim().ifEmpty { uniqueId }
+                    val subtitle = buildString {
+                        append("VRM ")
+                        append(meta.specVersion)
+                        if (!meta.author.isNullOrBlank()) {
+                            append(" · ")
+                            append(meta.author)
+                        } else {
+                            append(" · 本地导入")
+                        }
+                    }
+                    val entry = Live2DSkinManifestEntry(
+                        id = uniqueId,
+                        name = displayName,
+                        modelPath = "$LOCAL_PATH_PREFIX$uniqueId/$LOCAL_VRM_FILENAME",
+                        category = "本地 VRM",
+                        subtitle = subtitle,
+                        tags = listOf("VRM", meta.specVersion),
+                    )
+                    File(modelDir, FOLDER_META_FILE).writeText(
+                        json.encodeToString(entry),
+                        Charsets.UTF_8
+                    )
+                    clearCache()
+                    all(appCtx).firstOrNull { it.id == uniqueId } ?: Live2DSkin(
+                        id = entry.id,
+                        name = entry.name,
+                        modelPath = entry.modelPath,
+                        category = entry.category,
+                        subtitle = entry.subtitle,
+                        tags = entry.tags,
+                        engine = AvatarEngine.VRM,
+                        isLocal = true
+                    )
+                } finally {
+                    if (tmpFile.exists()) tmpFile.delete()
+                }
+            }
+        }
+
+    /** 删除由用户导入的本地 VRM 模型（内置资源不受影响）。 */
+    suspend fun deleteLocalSkin(context: Context, skinId: String): Boolean =
+        withContext(Dispatchers.IO) {
+            if (!isSafeSingleSegment(skinId)) return@withContext false
+            val appCtx = context.applicationContext
+            val root = localVrmRoot(appCtx).canonicalFile
+            val targetDir = File(root, skinId).canonicalFile
+            if (!targetDir.path.startsWith(root.path + File.separator) || !targetDir.isDirectory) {
+                return@withContext false
+            }
+            val deleted = targetDir.deleteRecursively()
+            if (deleted) clearCache()
+            deleted
+        }
+
+    /** 解析本地导入 VRM 的受限私有文件路径；仅允许 `filesDir/vrm_models/` 下的 `.vrm` 文件。 */
+    fun localVrmFile(context: Context, relativePath: String): File? {
+        val cleaned = relativePath.trimStart('/')
+        if (!cleaned.startsWith(LOCAL_PATH_PREFIX) || cleaned.contains("..")) return null
+        val sub = cleaned.removePrefix(LOCAL_PATH_PREFIX)
+        if (sub.isEmpty() || !sub.endsWith(".vrm", ignoreCase = true)) return null
+        val root = localVrmRoot(context.applicationContext).canonicalFile
+        val target = File(root, sub).canonicalFile
+        if (!target.path.startsWith(root.path + File.separator)) return null
+        return target.takeIf { it.isFile }
+    }
+
+    internal fun localVrmRoot(context: Context): File =
+        File(context.applicationContext.filesDir, LOCAL_VRM_DIR)
+
+    internal fun loadLocalVrms(root: File): List<Live2DSkin> {
+        if (!root.isDirectory) return emptyList()
+        val dirs = root.listFiles()
+            ?.filter { it.isDirectory && isSafeSingleSegment(it.name) }
+            ?.sortedByDescending { it.lastModified() }
+            ?: return emptyList()
+        val out = ArrayList<Live2DSkin>(dirs.size)
+        for (dir in dirs) {
+            val vrmFile = File(dir, LOCAL_VRM_FILENAME).takeIf { it.isFile }
+                ?: dir.listFiles()?.firstOrNull { it.isFile && it.name.endsWith(".vrm", ignoreCase = true) }
+                ?: continue
+            val modelPath = "$LOCAL_PATH_PREFIX${dir.name}/${vrmFile.name}"
+            val metaFile = File(dir, FOLDER_META_FILE)
+            val meta = if (metaFile.isFile) {
+                runCatching { parseSingleSkinJson(metaFile.readText(Charsets.UTF_8)) }.getOrNull()
+            } else {
+                null
+            }
+            out += Live2DSkin(
+                id = meta?.id?.takeIf { it.isNotBlank() } ?: dir.name,
+                name = meta?.name?.takeIf { it.isNotBlank() } ?: dir.name,
+                modelPath = modelPath,
+                category = meta?.category?.takeIf { it.isNotBlank() } ?: "本地 VRM",
+                subtitle = meta?.subtitle.orEmpty().ifBlank { "本地导入 VRM 模型" },
+                tags = meta?.tags?.ifEmpty { listOf("VRM") } ?: listOf("VRM"),
+                isDefault = false,
+                engine = AvatarEngine.VRM,
+                isLocal = true
+            )
+        }
+        return out
     }
 
     internal fun loadFromAssets(assets: AssetManager): List<Live2DSkin> {
@@ -92,32 +285,51 @@ object Live2DSkinCatalog {
             entry.modelPath.isNotBlank() && assetExists(assets, "$ASSETS_ROOT/${entry.modelPath}")
         }
 
-        val discovered = discoverSkinFolders(assets)
+        val discovered = discoverSkinFolders(assets, ASSETS_ROOT, ".model3.json")
         return mergeSkins(validManifest, discovered)
     }
 
-    private fun discoverSkinFolders(assets: AssetManager): List<Live2DSkin> {
+    internal fun loadVrmFromAssets(assets: AssetManager): List<Live2DSkin> {
+        val manifest = runCatching {
+            assets.open(VRM_MANIFEST_PATH).bufferedReader(Charsets.UTF_8).use { it.readText() }
+        }.getOrNull()?.let(::parseCatalogJson).orEmpty()
+
+        val validManifest = manifest.filter { entry ->
+            entry.modelPath.isNotBlank() && assetExists(assets, "$VRM_ASSETS_ROOT/${entry.modelPath}")
+        }
+
+        val discovered = discoverSkinFolders(assets, VRM_ASSETS_ROOT, ".vrm")
+        return mergeSkins(validManifest, discovered)
+    }
+
+    private fun discoverSkinFolders(
+        assets: AssetManager,
+        assetsRoot: String,
+        modelSuffix: String
+    ): List<Live2DSkin> {
         val result = ArrayList<Live2DSkin>()
-        val topEntries = runCatching { assets.list(ASSETS_ROOT) }.getOrNull().orEmpty().sorted()
+        val topEntries = runCatching { assets.list(assetsRoot) }.getOrNull().orEmpty().sorted()
         for (entry in topEntries) {
             if (entry in SKIP_DIRS || entry.contains('.')) continue
-            scanDir(assets, relativeDir = entry, depth = 1, out = result)
+            scanDir(assets, assetsRoot, relativeDir = entry, depth = 1, modelSuffix = modelSuffix, out = result)
         }
         return result
     }
 
     private fun scanDir(
         assets: AssetManager,
+        assetsRoot: String,
         relativeDir: String,
         depth: Int,
+        modelSuffix: String,
         out: MutableList<Live2DSkin>
     ) {
         if (depth > 3) return
-        val fullDir = "$ASSETS_ROOT/$relativeDir"
+        val fullDir = "$assetsRoot/$relativeDir"
         val items = runCatching { assets.list(fullDir) }.getOrNull().orEmpty().sorted()
         if (items.isEmpty()) return
 
-        val modelFile = items.firstOrNull { it.endsWith(".model3.json", ignoreCase = true) }
+        val modelFile = items.firstOrNull { it.endsWith(modelSuffix, ignoreCase = true) }
         if (modelFile != null) {
             val modelPath = "$relativeDir/$modelFile"
             val previewFile = PREVIEW_CANDIDATES.firstOrNull { candidate ->
@@ -141,21 +353,41 @@ object Live2DSkinCatalog {
                 subtitle = meta?.subtitle.orEmpty(),
                 tags = meta?.tags.orEmpty(),
                 previewPath = meta?.previewPath?.takeIf {
-                    it.isNotBlank() && assetExists(assets, "$ASSETS_ROOT/$it")
+                    it.isNotBlank() && assetExists(assets, "$assetsRoot/$it")
                 } ?: previewFile?.let { "$relativeDir/$it" },
-                isDefault = meta?.isDefault == true
+                isDefault = meta?.isDefault == true,
+                engine = AvatarEngine.fromPath(modelPath),
+                isLocal = false
             )
             return
         }
 
         for (child in items) {
             if (child.contains('.')) continue
-            scanDir(assets, relativeDir = "$relativeDir/$child", depth = depth + 1, out = out)
+            scanDir(assets, assetsRoot, relativeDir = "$relativeDir/$child", depth = depth + 1, modelSuffix = modelSuffix, out = out)
         }
     }
 
     private fun assetExists(assets: AssetManager, path: String): Boolean =
         runCatching { assets.open(path).use { true } }.getOrDefault(false)
+
+    private fun resolveDisplayName(context: Context, uri: Uri): String? {
+        runCatching {
+            context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+                if (c.moveToFirst()) {
+                    val idx = c.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                    if (idx >= 0) {
+                        val name = c.getString(idx)?.trim()
+                        if (!name.isNullOrEmpty()) return name
+                    }
+                }
+            }
+        }
+        return uri.lastPathSegment?.substringAfterLast('/')?.trim()?.takeIf { it.isNotEmpty() }
+    }
+
+    private fun isSafeSingleSegment(segment: String): Boolean =
+        segment.isNotEmpty() && !segment.contains('/') && !segment.contains('\\') && !segment.contains("..")
 
     internal fun parseCatalogJson(raw: String): List<Live2DSkin> {
         val entries = runCatching {
@@ -173,7 +405,9 @@ object Live2DSkinCatalog {
                 subtitle = entry.subtitle.trim(),
                 tags = entry.tags.map { it.trim() }.filter { it.isNotEmpty() },
                 previewPath = entry.previewPath?.trim()?.trimStart('/')?.takeIf { it.isNotEmpty() },
-                isDefault = entry.isDefault
+                isDefault = entry.isDefault,
+                engine = AvatarEngine.fromPath(modelPath),
+                isLocal = false
             )
         }
     }
@@ -183,7 +417,7 @@ object Live2DSkinCatalog {
 
     /**
      * 合并清单元数据与目录自动扫描结果：
-     * 清单条目排在前面并决定展示名称、分类、标签；仅靠目录扫描到的模型补在后面，
+     * 清单条目排在前面并决定展示名称、分类、标签；仅靠目录扫描/本地导入的模型补在后面，
      * 同时把扫描到的 `preview.png` 回填给没有手写 `previewPath` 的清单条目。
      */
     internal fun mergeSkins(
@@ -210,7 +444,10 @@ object Live2DSkinCatalog {
             if (item.modelPath in seenPaths) continue
             var uniqueId = item.id
             if (uniqueId in seenIds) {
-                uniqueId = item.modelPath.replace('/', '_').removeSuffix(".model3.json")
+                uniqueId = item.modelPath
+                    .replace('/', '_')
+                    .removeSuffix(".model3.json")
+                    .removeSuffix(".vrm")
             }
             if (seenIds.add(uniqueId) && seenPaths.add(item.modelPath)) {
                 merged += if (uniqueId == item.id) item else item.copy(id = uniqueId)
@@ -244,7 +481,7 @@ object Live2DSkinCatalog {
 
     /**
      * 解析最终应加载的皮套：
-     * 角色指定 id（命中内置目录） -> 全局默认 id -> 清单标记 default -> 第一款可用皮套。
+     * 角色指定 id -> 全局默认 id -> 清单标记 default -> 第一款可用皮套。
      */
     fun resolve(
         skins: List<Live2DSkin>,
@@ -269,7 +506,7 @@ object Live2DSkinCatalog {
     ): String {
         val defaultSkin = resolve(skins, null, defaultSkinId)
         if (friendSkinId.isNullOrBlank()) {
-            return if (defaultSkin != null) "跟随默认 · ${defaultSkin.name}" else "跟随默认"
+            return if (defaultSkin != null) "跟随默认 · ${defaultSkin.name}" else "未选择（支持导入 .vrm）"
         }
         val matched = skins.firstOrNull { it.id == friendSkinId }
         if (matched != null) return matched.name
@@ -285,7 +522,10 @@ object Live2DSkinCatalog {
         if (folder.isNotEmpty() && folder != "runtime") return folder
         val parent = relativeDir.substringBeforeLast('/', "").substringAfterLast('/').removePrefix("model_").trim()
         if (parent.isNotEmpty()) return parent
-        return modelFile.removeSuffix(".model3.json").ifBlank { "default" }
+        return modelFile
+            .removeSuffix(".model3.json")
+            .removeSuffix(".vrm")
+            .ifBlank { "default" }
     }
 
     internal fun formatDisplayName(id: String): String =
@@ -294,5 +534,4 @@ object Live2DSkinCatalog {
             .joinToString(" ") { part ->
                 part.replaceFirstChar { ch -> if (ch.isLowerCase()) ch.titlecase() else ch.toString() }
             }
-            .ifBlank { id }
 }

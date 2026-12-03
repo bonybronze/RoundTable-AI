@@ -420,6 +420,10 @@ private fun ThirdPartyNoticesDialog(onDismiss: () -> Unit) {
                     body = "Copyright (c) 2020 guansss\nLicensed under the MIT License."
                 )
                 NoticeBlock(
+                    title = "Three.js (v0.170.0) & @pixiv/three-vrm (v3.6.1)",
+                    body = "Copyright © three.js authors / Copyright (c) 2019-2024 pixiv Inc.\nLicensed under the MIT License."
+                )
+                NoticeBlock(
                     title = "内置 Live2D 模型资源",
                     body = "内置角色模型均由本项目制作（MOC3 v5），人物造型为对应大模型拟人化主题创作，非官方品牌角色，也不包含 Live2D 官方示例模型。"
                 )

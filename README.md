@@ -17,7 +17,7 @@
 [📸 界面预览](#-界面预览) ·
 [🐺 AI 狼人杀](#-ai-狼人杀) ·
 [🕵️ AI 谁是卧底](#️-ai-谁是卧底) ·
-[🎭 Live2D 形象](#-live2d-形象与自定义模型) ·
+[🎭 形象与 VRM](#-live2d-与-vrm-3d-形象) ·
 [🔌 模型与朗读](#-模型与朗读生态) ·
 [🏗️ 架构与模块](#️-架构与模块) ·
 [🚀 构建与测试](#-构建与测试) ·
@@ -185,15 +185,17 @@ flowchart LR
 
 ---
 
-## 🎭 Live2D 形象与自定义模型
+## 🎭 Live2D 与 VRM 3D 形象
 
-1:1 对话页与狼人杀桌游支持内置 Live2D 角色舞台（基于 WebView 离线加载 PixiJS + `pixi-live2d-display`，拦截并阻断一切外网资源请求），支持 AI 回复情绪标签驱动差分表情、说话口型同步、头身待机动作以及每角色独立换装。
+1:1 对话页与狼人杀桌游支持统一的角色形象舞台（基于 WebView 全离线同源拦截，阻断一切外网资源请求），同时兼容 **Live2D（2D 骨骼）** 与 **VRM（3D 骨骼，VRM 0.x / 1.0）**，支持 AI 回复情绪标签驱动差分表情、说话口型同步、头身待机动作、点击注视及半身预览自动抓拍。
+
+- **直接导入本地 `.vrm`（无需 Fork / 重编译）**：在 1:1 聊天顶栏或创建/编辑智能体页打开「选择角色形象」，点击右上角 **「导入 .vrm」** 即可直接从手机导入 `.vrm` 3D 模型（自动解析模型名称与作者并保存至应用私有目录，且由 Three.js + `@pixiv/three-vrm` MIT 开源引擎离线驱动，**即使未配置 Live2D Cubism Core 也可直接使用**）。
 
 > [!IMPORTANT]
-> **Live2D Cubism Core 许可说明**：受 Live2D 官方专有软件许可协议约束，源码仓库**不包含** `live2dcubismcore.min.js`。直接拉取仓库编译时应用仍可正常构建与运行，Live2D 功能会自动优雅降级回普通头像与文本界面；如需启用 Live2D 渲染，请按 [app/src/main/assets/live2d/core/README.md](app/src/main/assets/live2d/core/README.md) 从官网下载 Cubism SDK for Web 后接入本机路径。
+> **Live2D Cubism Core 许可说明**：受 Live2D 官方专有软件许可协议约束，源码仓库**不包含** `live2dcubismcore.min.js`。直接拉取仓库编译时应用仍可正常构建与运行：Live2D 皮套会自动隐藏，而 VRM 3D 渲染与本地 `.vrm` 导入功能开箱即用；如需同时启用 Live2D 渲染，请按 [app/src/main/assets/live2d/core/README.md](app/src/main/assets/live2d/core/README.md) 从官网下载 Cubism SDK for Web 后接入本机路径。
 
 <details>
-<summary><b>🧩 Fork 开发者指南：如何添加自己的 Live2D 模型（零代码自动发现）</b></summary>
+<summary><b>🧩 Fork 开发者指南：内置自定义 Live2D 模型 & VRM 表情映射说明</b></summary>
 
 1. **导出要求**：使用 **Live2D Cubism 3 / 4 / 5** 导出的模型包（含 `.model3.json`、`.moc3` 与贴图文件夹；不支持老版 Cubism 2 `.moc`）。
 2. **目录命名限制**：文件夹名与 `.model3.json` 文件名仅可使用字母、数字、`_`、`-` 和 `/`（需满足 `player.html` 的白名单正则 `^[A-Za-z0-9_\-\/]+\.model3\.json$`，避免中文、空格或 `..`）。
@@ -363,7 +365,7 @@ flowchart TB
 ## 🚀 构建与测试
 
 - **工具链**：Gradle toolchain 目标为 **JDK 21**（配置见 `gradle/gradle-daemon-jvm.properties`），`minSdk = 24`，`targetSdk = 36`，Android SDK 路径由本地 `local.properties` 提供。
-- **Live2D 运行时（可选）**：如需打包启用 Live2D 的 APK，需先按 [app/src/main/assets/live2d/core/README.md](app/src/main/assets/live2d/core/README.md) 放置 `live2dcubismcore.min.js`，或在 `local.properties` 中设置 `LIVE2D_CORE_JS=...`。不配置亦可正常编译并通过全部测试。
+- **Live2D 运行时（可选）**：如需打包启用 Live2D 的 APK，需先按 [app/src/main/assets/live2d/core/README.md](app/src/main/assets/live2d/core/README.md) 放置 `live2dcubismcore.min.js`，或在 `local.properties` 中设置 `LIVE2D_CORE_JS=...`。不配置亦可正常编译并通过全部测试，且 **VRM 3D 本地模型导入不依赖 Cubism Core，可直接运行**。
 - **签名打包**：在已 `.gitignore` 忽略的 `local.properties` 中填入 `RELEASE_STORE_FILE`、`RELEASE_KEY_ALIAS`、`RELEASE_STORE_PASSWORD`、`RELEASE_KEY_PASSWORD`，即可执行 `./gradlew :app:assembleRelease` 生成已签名 Release APK。
 
 ```bash

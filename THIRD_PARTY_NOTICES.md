@@ -78,3 +78,61 @@ SOFTWARE.
 - **Format**: Live2D Cubism MOC3 (version 5)
 - **Origin & Attribution**:
   All bundled Live2D models are original/project-created models for RoundTable AI (see each folder's `source.txt`). No official Live2D Inc. sample models (such as Haru or Hiyori) are distributed. Character themes are inspired by AI model personas and are not official brand mascots of DeepSeek, Google Gemini, or Anthropic Claude.
+
+---
+
+## 5. Three.js (`v0.170.0`)
+
+- **Files**: `app/src/main/assets/vrm/lib/three.module.min.js`, `GLTFLoader.js`, `BufferGeometryUtils.js`
+- **Copyright**: Copyright © 2010-2024 three.js authors
+- **Repository**: https://github.com/mrdoob/three.js
+- **License**: MIT License
+
+```text
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
+---
+
+## 6. `@pixiv/three-vrm` (`v3.6.1`)
+
+- **File**: `app/src/main/assets/vrm/lib/three-vrm.module.min.js`
+- **Copyright**: Copyright (c) 2019-2024 pixiv Inc.
+- **Repository**: https://github.com/pixiv/three-vrm
+- **License**: MIT License
+
+```text
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
