@@ -75,13 +75,12 @@
   var model = null;
   var destroyed = false;
 
-  // ---- 表现层状态 ----
+  // ---- 通用表现层状态 ----
   var framingMode = "half_body";  // "half_body" | "full"
-  var currentExpression = null;   // 当前表情名，避免重复播放
-  var speaking = false;           // 正在「说话」，驱动口型
-  var currentAction = "idle";     // 对话情境：思考、问候、庆祝、安慰、讲解
+  var currentExpression = null;
+  var speaking = false;
+  var currentAction = "idle";
   var actionStarted = 0;
-  // 以模型参数单位保存动作偏移，切换或结束动作时沿用上一帧的姿态。
   var gesturePose = Object.create(null);
 
   function applyGesture(core, id, target, idleOffset, blend) {
@@ -90,16 +89,15 @@
     gesturePose[id] = value;
     core.addParameterValueById(id, idleOffset + value, 1);
   }
-  var speakPhase = 0;             // 口型正弦相位
+
+  var speakPhase = 0;
   var speechMix = 0;
-  var lastHeadAngle = null;
-  var hairLag = 0;
-  var headTargetX = 0;            // 待机时的头部目标角度
+  var headTargetX = 0;
   var headTargetY = 0;
   var headCurX = 0;
   var headCurY = 0;
-  var nextHeadShift = 0;          // 下次换头的时刻
-  var eyeTargetX = 0;             // 自然微扫视（避免眼神死板盯正前方）
+  var nextHeadShift = 0;
+  var eyeTargetX = 0;
   var eyeTargetY = 0;
   var eyeCurX = 0;
   var eyeCurY = 0;
@@ -113,45 +111,33 @@
   var idlePose = {
     headX: 0, headY: 0, headZ: 0,
     bodyX: 0, bodyY: 0, bodyZ: 0,
-    breathAdd: 0, smileAdd: 0, eyeSmileAdd: 0, tailBoost: 1,
-    earL: 0, earR: 0,
-    armR1: 0, armR2: 0, armR3: 0,
-    armL1: 0, armL2: 0, armL3: 0
+    breathAdd: 0, smileAdd: 0, eyeSmileAdd: 0
   };
-  var earTwitch = { side: 0, started: 0, nextAt: 3200 };
-  var skirtSway = 0;
-  var bodyZCur = 0;
   var lastTick = 0;
-  var armDt = 0;
-  var armState = {
-    L: { a1: 0, a2: 0, a3: 0 },
-    R: { a1: 0, a2: 0, a3: 0 }
-  };
   var blinkElapsed = 0;
   var nextBlinkWait = 2800;
   var loadToken = 0;
-  var emoCur = { eyeSmile: 0, browY: 0, browR: 0, browAngle: 0, browRAngle: 0, mouthForm: 0, eyeY: 0, eyeX: 0, eyeOpen: 1, mouthOpen: 0, earLift: 0, earAsym: 0 };
+  var emoCur = { eyeSmile: 0, browY: 0, browR: 0, browAngle: 0, browRAngle: 0, mouthForm: 0, eyeY: 0, eyeX: 0, eyeOpen: 1, mouthOpen: 0 };
 
-  // 大肥鱼等无 .exp3.json 模型的精致程序化差分表情（含眉眼、眉角、嘴角与鳍耳姿态）
+  // 无 .exp3.json 时的通用标准 Cubism 4 程序化表情兜底（F01-F12）
   var EMOTION_PROFILES = {
-    F01: { eyeSmile: 0.16, browY: 0.08, browR: 0.08, browAngle: -0.05, browRAngle: -0.05, mouthForm: 0.28, eyeY: 0, eyeX: 0, mouthOpen: 0, earLift: 0.04, earAsym: 0 },
-    F02: { eyeSmile: 0, browY: 0.85, browR: 0.85, browAngle: -0.25, browRAngle: -0.25, mouthForm: -0.10, eyeY: 0.08, eyeX: 0, mouthOpen: 0.44, earLift: 0.15, earAsym: 0 },
-    F03: { eyeSmile: 0, browY: -0.82, browR: -0.82, browAngle: 0.82, browRAngle: 0.82, mouthForm: -0.78, eyeY: 0, eyeX: 0, mouthOpen: 0.08, earLift: -0.12, earAsym: 0 },
-    F04: { eyeSmile: 0, browY: -0.62, browR: -0.62, browAngle: -0.78, browRAngle: -0.78, mouthForm: -0.68, eyeY: -0.32, eyeX: 0, mouthOpen: 0, earLift: -0.15, earAsym: 0 },
-    F05: { eyeSmile: 0.95, browY: 0.34, browR: 0.34, browAngle: -0.18, browRAngle: -0.18, mouthForm: 0.92, eyeY: 0, eyeX: 0, mouthOpen: 0.16, earLift: 0.14, earAsym: 0 },
-    F06: { eyeSmile: 0, browY: 0.58, browR: -0.45, browAngle: -0.35, browRAngle: 0.45, mouthForm: -0.22, eyeY: 0.12, eyeX: 0.34, mouthOpen: 0, earLift: 0.05, earAsym: 0.16 },
-    F07: { eyeSmile: 0.72, browY: -0.12, browR: -0.12, browAngle: -0.35, browRAngle: -0.35, mouthForm: 0.45, eyeY: -0.18, eyeX: -0.38, mouthOpen: 0.04, earLift: -0.09, earAsym: 0 },
-    F08: { eyeSmile: 0, browY: -0.50, browR: -0.50, browAngle: -0.65, browRAngle: -0.65, mouthForm: -0.48, eyeY: -0.22, eyeX: 0.14, mouthOpen: 0, earLift: -0.12, earAsym: 0 },
-    F09: { eyeSmile: -0.08, browY: -0.20, browR: -0.20, browAngle: 0.18, browRAngle: 0.18, mouthForm: 0.04, eyeY: -0.30, eyeX: 0, eyeOpen: 0.78, mouthOpen: 0, earLift: -0.02, earAsym: 0 },
-    F10: { eyeSmile: 0.18, browY: 0.48, browR: 0.12, browAngle: -0.42, browRAngle: 0.24, mouthForm: 0.30, eyeY: 0.20, eyeX: -0.22, eyeOpen: 1, mouthOpen: 0.12, earLift: 0.16, earAsym: 0.22 },
-    F11: { eyeSmile: 0.12, browY: -0.10, browR: -0.10, browAngle: 0.05, browRAngle: 0.05, mouthForm: -0.14, eyeY: -0.48, eyeX: 0, eyeOpen: 0.42, mouthOpen: 0, earLift: -0.22, earAsym: 0 },
-    F12: { eyeSmile: 0.52, browY: 0.18, browR: 0.18, browAngle: 0.18, browRAngle: 0.18, mouthForm: 0.68, eyeY: 0.02, eyeX: 0, eyeOpen: 0.84, mouthOpen: 0.06, earLift: 0.18, earAsym: 0 }
+    F01: { eyeSmile: 0.12, browY: 0.06, browR: 0.06, browAngle: -0.04, browRAngle: -0.04, mouthForm: 0.22, eyeY: 0, eyeX: 0, eyeOpen: 1, mouthOpen: 0 },
+    F02: { eyeSmile: 0, browY: 0.80, browR: 0.80, browAngle: -0.22, browRAngle: -0.22, mouthForm: -0.10, eyeY: 0.08, eyeX: 0, eyeOpen: 1, mouthOpen: 0.42 },
+    F03: { eyeSmile: 0, browY: -0.78, browR: -0.78, browAngle: 0.78, browRAngle: 0.78, mouthForm: -0.72, eyeY: 0, eyeX: 0, eyeOpen: 1, mouthOpen: 0.08 },
+    F04: { eyeSmile: 0, browY: -0.60, browR: -0.60, browAngle: -0.74, browRAngle: -0.74, mouthForm: -0.64, eyeY: -0.30, eyeX: 0, eyeOpen: 1, mouthOpen: 0 },
+    F05: { eyeSmile: 0.90, browY: 0.30, browR: 0.30, browAngle: -0.16, browRAngle: -0.16, mouthForm: 0.88, eyeY: 0, eyeX: 0, eyeOpen: 1, mouthOpen: 0.14 },
+    F06: { eyeSmile: 0, browY: 0.54, browR: -0.42, browAngle: -0.32, browRAngle: 0.42, mouthForm: -0.20, eyeY: 0.12, eyeX: 0.32, eyeOpen: 1, mouthOpen: 0 },
+    F07: { eyeSmile: 0.68, browY: -0.10, browR: -0.10, browAngle: -0.32, browRAngle: -0.32, mouthForm: 0.42, eyeY: -0.16, eyeX: -0.34, eyeOpen: 1, mouthOpen: 0.04 },
+    F08: { eyeSmile: 0, browY: -0.48, browR: -0.48, browAngle: -0.62, browRAngle: -0.62, mouthForm: -0.45, eyeY: -0.20, eyeX: 0.12, eyeOpen: 1, mouthOpen: 0 },
+    F09: { eyeSmile: -0.08, browY: -0.18, browR: -0.18, browAngle: 0.16, browRAngle: 0.16, mouthForm: 0.04, eyeY: -0.26, eyeX: 0, eyeOpen: 0.78, mouthOpen: 0 },
+    F10: { eyeSmile: 0.16, browY: 0.44, browR: 0.10, browAngle: -0.38, browRAngle: 0.22, mouthForm: 0.26, eyeY: 0.18, eyeX: -0.20, eyeOpen: 1, mouthOpen: 0.10 },
+    F11: { eyeSmile: 0.10, browY: -0.10, browR: -0.10, browAngle: 0.05, browRAngle: 0.05, mouthForm: -0.12, eyeY: -0.44, eyeX: 0, eyeOpen: 0.42, mouthOpen: 0 },
+    F12: { eyeSmile: 0.48, browY: 0.16, browR: 0.16, browAngle: 0.16, browRAngle: 0.16, mouthForm: 0.64, eyeY: 0.02, eyeX: 0, eyeOpen: 0.84, mouthOpen: 0.05 }
   };
 
   function isIdleLike(now) {
     if (speaking || currentAction === "thinking") return false;
     if (currentAction === "idle") return true;
-    // 语义动作播放约 4.6 秒自然收尾后，无缝回到连续待机微动作循环，避免停在动作末尾僵住
     return (now - actionStarted) > 4600;
   }
 
@@ -169,18 +155,12 @@
       try { model.destroy({ children: true }); } catch (e) {}
       model = null;
     }
-    emoCur = { eyeSmile: 0, browY: 0, browR: 0, browAngle: 0, browRAngle: 0, mouthForm: 0, eyeY: 0, eyeX: 0, mouthOpen: 0, earLift: 0, earAsym: 0 };
+    emoCur = { eyeSmile: 0, browY: 0, browR: 0, browAngle: 0, browRAngle: 0, mouthForm: 0, eyeY: 0, eyeX: 0, eyeOpen: 1, mouthOpen: 0 };
     lastTick = 0;
-    armDt = 0;
-    armState = { L: { a1: 0, a2: 0, a3: 0 }, R: { a1: 0, a2: 0, a3: 0 } };
     eyeCurX = 0; eyeCurY = 0; eyeTargetX = 0; eyeTargetY = 0; nextEyeShift = 0;
     idleRoutine = "calm"; idleStarted = 0; nextIdleAt = performance.now() + 1400; lastIdleKind = "";
-    for (var pk in idlePose) idlePose[pk] = pk === "tailBoost" ? 1 : 0;
-    earTwitch = { side: 0, started: 0, nextAt: performance.now() + 2600 };
-    skirtSway = 0; bodyZCur = 0;
+    for (var pk in idlePose) idlePose[pk] = 0;
     gesturePose = Object.create(null);
-    lastHeadAngle = null;
-    hairLag = 0;
     speechMix = 0;
     speakPhase = 0;
 
@@ -224,8 +204,6 @@
       var w = isPreviewMode ? 240 : Math.max(host.clientWidth, 1);
       var h = isPreviewMode ? 240 : Math.max(host.clientHeight, 1);
 
-      // autoDensity 让 canvas 的 CSS 尺寸跟 width/height 对齐、内部分辨率乘 resolution，
-      // 关闭它时二者会不一致，立绘会画小或发虚。
       app = new PIXI.Application({
         width: w,
         height: h,
@@ -275,398 +253,17 @@
     }
   }
 
-  /**
-   * 每帧在 coreModel.update() 之前插一脚，覆盖参数。
-   *
-   * 时机很关键：beforeModelUpdate 在表情/眨眼/物理都算完之后、真正提交之前触发，
-   * 只有在这里写参数才不会被随后的计算覆盖掉。
-   */
   function attachHooks() {
     var im = model.internalModel;
     if (!im || !im.on) { log("no hook api"); return; }
     im.on("beforeModelUpdate", function () {
-      try { applyPerformance(); } catch (e) { }
+      try { applyPerformance(); } catch (e) {}
     });
-    ensureArmHook(im);
     log("hooks attached");
   }
 
-  function hasNativeArmParams(core) {
-    if (!core) return false;
-    // Cubism 4 的 getParameterIndex 对不存在的参数会注册虚拟索引并返回 >= 0，必须检查模型真实参数列表
-    var paramIds = core._parameterIds || (core._model && core._model.parameters && core._model.parameters.ids);
-    if (!paramIds) return false;
-    var count = typeof core.getParameterCount === "function" ? core.getParameterCount() : paramIds.length;
-    var targets = ["ParamArmL", "ParamArmR", "ParamArmLA", "ParamArmRA", "ParamArmLB", "ParamArmRB"];
-    for (var i = 0; i < count; i++) {
-      if (targets.indexOf(paramIds[i]) >= 0) return true;
-    }
-    return false;
-  }
-
-  function ensureArmHook(im) {
-    var core = im && im.coreModel;
-    if (!core || core.__armHooked || typeof core.update !== "function") return;
-    core.__armHooked = true;
-    var origCoreUpdate = core.update.bind(core);
-    core.update = function () {
-      origCoreUpdate();
-      try {
-        articulateArms(im, core);
-        articulateEars(core);
-        articulateSkirt(core);
-      } catch (e) {}
-    };
-  }
-
-  function smoothstep01(edge0, edge1, x) {
-    var t = Math.max(0, Math.min(1, (x - edge0) / (edge1 - edge0)));
-    return t * t * (3 - 2 * t);
-  }
-
-  function rotateAround(px, py, ox, oy, angle) {
-    if (Math.abs(angle) < 1e-5) return [px, py];
-    var c = Math.cos(angle), s = Math.sin(angle);
-    var dx = px - ox, dy = py - oy;
-    return [ox + dx * c - dy * s, oy + dx * s + dy * c];
-  }
-
-  function findDrawableIndexByIds(core, candidateIds) {
-    if (!core || !core.getDrawableIndex) return -1;
-    for (var i = 0; i < candidateIds.length; i++) {
-      var idx = core.getDrawableIndex(candidateIds[i]);
-      if (idx >= 0) return idx;
-    }
-    return -1;
-  }
-
-  function computeDrawableCenterX(core, idx) {
-    if (idx < 0) return null;
-    var verts = core.getDrawableVertexPositions(idx);
-    var count = core.getDrawableVertexCount(idx);
-    if (!verts || !(count > 0)) return null;
-    var sum = 0;
-    for (var i = 0; i < count; i++) sum += verts[i * 2];
-    return sum / count;
-  }
-
-  function applyArmChain(verts, count, armHeightSignCenterX, angles) {
-    var yMin = Infinity, yMax = -Infinity, sumX = 0;
-    for (var i = 0; i < count; i++) {
-      var x = verts[i * 2], y = verts[i * 2 + 1];
-      sumX += x;
-      if (y < yMin) yMin = y;
-      if (y > yMax) yMax = y;
-    }
-    var armH = yMax - yMin;
-    if (!(armH > 0.05)) return;
-
-    var avgX = sumX / count;
-    // +1 表示屏幕左侧手臂（需要逆时针旋转向身体收拢），-1 表示屏幕右侧手臂
-    var inward = avgX < armHeightSignCenterX ? 1 : -1;
-
-    var shSumX = 0, shCnt = 0;
-    var elSumX = 0, elSumY = 0, elCnt = 0;
-    var wrSumX = 0, wrSumY = 0, wrCnt = 0;
-    var tipSumX = 0, tipSumY = 0, tipCnt = 0;
-    for (var j = 0; j < count; j++) {
-      var vx = verts[j * 2], vy = verts[j * 2 + 1];
-      var t = (yMax - vy) / armH;
-      if (t >= 0.02 && t <= 0.16) { shSumX += vx; shCnt++; }
-      if (t >= 0.43 && t <= 0.53) { elSumX += vx; elSumY += vy; elCnt++; }
-      if (t >= 0.73 && t <= 0.83) { wrSumX += vx; wrSumY += vy; wrCnt++; }
-      if (t >= 0.88) { tipSumX += vx; tipSumY += vy; tipCnt++; }
-    }
-
-    var shX = shCnt > 0 ? shSumX / shCnt : avgX;
-    var shY = yMax - armH * 0.08;
-    var elX = elCnt > 0 ? elSumX / elCnt : avgX;
-    var elY = elCnt > 0 ? elSumY / elCnt : (yMax - armH * 0.48);
-    var wrX = wrCnt > 0 ? wrSumX / wrCnt : avgX;
-    var wrY = wrCnt > 0 ? wrSumY / wrCnt : (yMax - armH * 0.78);
-    var tipX = tipCnt > 0 ? tipSumX / tipCnt : wrX;
-    var tipY = tipCnt > 0 ? tipSumY / tipCnt : yMin;
-
-    var a1 = inward * angles.a1;
-    var a2 = inward * angles.a2;
-    var a3 = inward * angles.a3;
-
-    var p1 = rotateAround(elX, elY, shX, shY, a1);
-    var p2AfterSh = rotateAround(wrX, wrY, shX, shY, a1);
-    var p2 = rotateAround(p2AfterSh[0], p2AfterSh[1], p1[0], p1[1], a2);
-
-    var tipR1 = rotateAround(tipX, tipY, shX, shY, a1);
-    var tipR2 = rotateAround(tipR1[0], tipR1[1], p1[0], p1[1], a2);
-    var tipR3 = rotateAround(tipR2[0], tipR2[1], p2[0], p2[1], a3);
-    var hdx = tipR3[0] - p2[0], hdy = tipR3[1] - p2[1];
-    var hLen = Math.hypot(hdx, hdy) || 1;
-    // 垂直于手掌中心轴、指向身体内侧的单位法向量
-    var normInX = inward * (-hdy / hLen);
-    var normInY = inward * (hdx / hLen);
-
-    for (var k = 0; k < count; k++) {
-      var xk = verts[k * 2], yk = verts[k * 2 + 1];
-      var tk = Math.max(0, Math.min(1, (yMax - yk) / armH));
-      var w1 = smoothstep01(0.03, 0.22, tk);
-      var w2 = smoothstep01(0.36, 0.56, tk);
-      var w3 = smoothstep01(0.70, 0.85, tk);
-      var wF = smoothstep01(0.84, 0.97, tk);
-
-      if (w1 > 0.001) {
-        var r1 = rotateAround(xk, yk, shX, shY, a1 * w1);
-        xk = r1[0]; yk = r1[1];
-      }
-      if (w2 > 0.001) {
-        var r2 = rotateAround(xk, yk, p1[0], p1[1], a2 * w2);
-        xk = r2[0]; yk = r2[1];
-      }
-      if (w3 > 0.001) {
-        var r3 = rotateAround(xk, yk, p2[0], p2[1], a3 * w3);
-        xk = r3[0]; yk = r3[1];
-      }
-      if (wF > 0.001) {
-        // 仅将外侧张开的小指/无名指柔顺向掌心收拢，保持内侧拇指不贴入裙摆
-        var lat = (xk - p2[0]) * normInX + (yk - p2[1]) * normInY;
-        if (lat < 0) {
-          var pull = -lat * 0.22 * wF;
-          xk += normInX * pull;
-          yk += normInY * pull;
-        }
-      }
-      verts[k * 2] = xk;
-      verts[k * 2 + 1] = yk;
-    }
-  }
-
-  function articulateArms(im, core) {
-    if (!core || hasNativeArmParams(core)) return;
-    if (!core.getDrawableVertexPositions || !core.getDrawableVertexCount) return;
-
-    var idxR = findDrawableIndexByIds(core, ["HandwearR", "ArmR", "HandR"]);
-    var idxL = findDrawableIndexByIds(core, ["HandwearL", "ArmL", "HandL"]);
-    if (idxR < 0 && idxL < 0) return;
-
-    var torsoIdx = findDrawableIndexByIds(core, ["Topwear", "Face", "Neck"]);
-    var bodyCenterX = computeDrawableCenterX(core, torsoIdx);
-    if (bodyCenterX === null) bodyCenterX = 0;
-
-    var now = performance.now();
-    var dt = armDt > 0 ? armDt : 0.016;
-    var blend = isPreviewMode ? 1 : (1 - Math.exp(-dt * 8));
-
-    // 自然下垂微弯基础姿态：上臂微收靠近腰线、肘部柔顺微屈、手腕向内下垂（贴近裙摆外沿但不裁切）
-    var rT1 = 0.100, rT2 = 0.025, rT3 = 0.135;
-    var lT1 = 0.085, lT2 = 0.032, lT3 = 0.115;
-
-    if (!isPreviewMode) {
-      var breath = Math.sin(now * 0.0017);
-      var breathLag = Math.sin(now * 0.0017 - 0.85);
-      var swayR = Math.sin(now * 0.00115);
-      var swayL = Math.sin(now * 0.00130 + 1.45);
-      var swayScale = currentAction === "thinking" ? 0.45 : 1.0;
-
-      rT1 += -0.014 * breath + 0.014 * swayR * swayScale + idlePose.armR1;
-      rT2 += 0.014 * breathLag + 0.016 * swayR * swayScale + idlePose.armR2;
-      rT3 += 0.018 * breathLag + 0.020 * Math.sin(now * 0.00115 - 0.6) * swayScale + idlePose.armR3;
-
-      lT1 += -0.014 * breath + 0.014 * swayL * swayScale + idlePose.armL1;
-      lT2 += 0.014 * breathLag + 0.016 * swayL * swayScale + idlePose.armL2;
-      lT3 += 0.018 * breathLag + 0.020 * Math.sin(now * 0.00130 + 0.85) * swayScale + idlePose.armL3;
-
-      var actionAge = Math.max(0, now - actionStarted) / 1000;
-      var env = actionAge > 5.0 ? 0 : Math.exp(-actionAge * 0.32) * Math.max(0, Math.min(1, (5.0 - actionAge) / 0.8));
-
-      if (currentAction === "greeting") {
-        var wave = Math.sin(actionAge * 6.8);
-        var waveLag = Math.sin(actionAge * 6.8 - 0.7);
-        lT1 += -0.18 * env;
-        lT2 += (-0.18 + 0.18 * wave) * env;
-        lT3 += (0.08 + 0.22 * waveLag) * env;
-      } else if (currentAction === "celebrating") {
-        var bounceR = Math.abs(Math.sin(actionAge * 4.8));
-        var bounceL = Math.abs(Math.sin(actionAge * 4.8 + 0.85));
-        var swayHand = Math.sin(actionAge * 6.4);
-        rT1 += -0.16 * bounceR * env;
-        rT2 += -0.18 * bounceR * env;
-        rT3 += (0.14 * swayHand) * env;
-        lT1 += -0.16 * bounceL * env;
-        lT2 += -0.18 * bounceL * env;
-        lT3 += (-0.14 * swayHand) * env;
-      } else if (currentAction === "explaining" || currentAction === "speaking") {
-        var talk = Math.max(speechMix, env * 0.75);
-        var beat = Math.sin(now * 0.0044);
-        var beatLag = Math.sin(now * 0.0044 - 0.65);
-        rT1 += (-0.09 - 0.04 * beat) * talk;
-        rT2 += (-0.08 - 0.09 * beat) * talk;
-        rT3 += (0.06 + 0.12 * beatLag) * talk;
-        lT1 += (-0.06 + 0.03 * beat) * talk;
-        lT2 += (-0.05 + 0.06 * beat) * talk;
-        lT3 += (0.04 - 0.09 * beatLag) * talk;
-      } else if (currentAction === "thinking") {
-        rT1 += -0.02; rT2 += 0.03; rT3 += 0.08;
-        lT1 += -0.04; lT2 += -0.05; lT3 += 0.06;
-      } else if (currentAction === "comforting") {
-        rT1 += -0.10 * env; rT2 += -0.08 * env; rT3 += 0.10 * env;
-        lT1 += -0.10 * env; lT2 += -0.08 * env; lT3 += 0.10 * env;
-      } else if (currentAction === "working") {
-        var workTap = Math.sin(actionAge * 3.4);
-        rT1 += -0.035; rT2 += -0.045 + workTap * 0.018; rT3 += 0.045;
-        lT1 += -0.018; lT2 += -0.025 - workTap * 0.012; lT3 += 0.025;
-      }
-
-      // 情绪微肢体联动：保持在裙摆外侧自然舒展，不穿模
-      if (currentExpression === "F03") {
-        rT1 += 0.01; rT2 += 0.02; rT3 += 0.06;
-        lT1 += 0.01; lT2 += 0.02; lT3 += 0.06;
-      } else if (currentExpression === "F06") {
-        lT1 += -0.11; lT2 += -0.12; lT3 += 0.16;
-      } else if (currentExpression === "F02") {
-        rT1 += -0.11; rT2 += -0.10; lT1 += -0.11; lT2 += -0.10;
-      } else if (currentExpression === "F07") {
-        rT1 += 0.01; rT2 += 0.01; lT1 += 0.01; lT2 += 0.01;
-      }
-    } else {
-      armState.R.a1 = rT1; armState.R.a2 = rT2; armState.R.a3 = rT3;
-      armState.L.a1 = lT1; armState.L.a2 = lT2; armState.L.a3 = lT3;
-    }
-
-    if (!isPreviewMode) {
-      armState.R.a1 += (rT1 - armState.R.a1) * blend;
-      armState.R.a2 += (rT2 - armState.R.a2) * blend;
-      armState.R.a3 += (rT3 - armState.R.a3) * blend;
-      armState.L.a1 += (lT1 - armState.L.a1) * blend;
-      armState.L.a2 += (lT2 - armState.L.a2) * blend;
-      armState.L.a3 += (lT3 - armState.L.a3) * blend;
-    }
-
-    if (idxR >= 0 && core.getDrawableOpacity(idxR) > 0.01) {
-      var vR = core.getDrawableVertexPositions(idxR);
-      var cR = core.getDrawableVertexCount(idxR);
-      if (vR && cR >= 12) applyArmChain(vR, cR, bodyCenterX, armState.R);
-    }
-    if (idxL >= 0 && core.getDrawableOpacity(idxL) > 0.01) {
-      var vL = core.getDrawableVertexPositions(idxL);
-      var cL = core.getDrawableVertexCount(idxL);
-      if (vL && cL >= 12) applyArmChain(vL, cL, bodyCenterX, armState.L);
-    }
-  }
-
-  function applyFinEar(verts, count, bodyCenterX, liftRad) {
-    var xMin = Infinity, xMax = -Infinity, sumX = 0, sumY = 0;
-    for (var i = 0; i < count; i++) {
-      var x = verts[i * 2], y = verts[i * 2 + 1];
-      sumX += x; sumY += y;
-      if (x < xMin) xMin = x;
-      if (x > xMax) xMax = x;
-    }
-    var earW = xMax - xMin;
-    if (!(earW > 0.02)) return;
-    var avgX = sumX / count;
-    var avgY = sumY / count;
-    var isLeftScreen = avgX < bodyCenterX;
-    // 屏幕左耳向左侧延伸，顺时针（负角）抬起；屏幕右耳向右侧延伸，逆时针（正角）抬起
-    var liftSign = isLeftScreen ? -1 : 1;
-
-    var rSumX = 0, rSumY = 0, rCnt = 0;
-    for (var j = 0; j < count; j++) {
-      var vx = verts[j * 2], vy = verts[j * 2 + 1];
-      var u = isLeftScreen ? (xMax - vx) / earW : (vx - xMin) / earW;
-      if (u <= 0.16) { rSumX += vx; rSumY += vy; rCnt++; }
-    }
-    var rootX = rCnt > 0 ? rSumX / rCnt : (isLeftScreen ? xMax : xMin);
-    var rootY = rCnt > 0 ? rSumY / rCnt : avgY;
-
-    var angle = liftSign * liftRad;
-    for (var k = 0; k < count; k++) {
-      var xk = verts[k * 2], yk = verts[k * 2 + 1];
-      var uk = Math.max(0, Math.min(1, isLeftScreen ? (xMax - xk) / earW : (xk - xMin) / earW));
-      var w = smoothstep01(0.06, 0.56, uk);
-      if (w > 0.001) {
-        var r = rotateAround(xk, yk, rootX, rootY, angle * w);
-        verts[k * 2] = r[0];
-        verts[k * 2 + 1] = r[1];
-      }
-    }
-  }
-
-  function articulateEars(core) {
-    if (!core || !core.getDrawableVertexPositions || !core.getDrawableVertexCount) return;
-    var idxR = findDrawableIndexByIds(core, ["EarsR", "EarR"]);
-    var idxL = findDrawableIndexByIds(core, ["EarsL", "EarL"]);
-    if (idxR < 0 && idxL < 0) return;
-
-    var torsoIdx = findDrawableIndexByIds(core, ["Face", "Topwear", "Neck"]);
-    var bodyCenterX = computeDrawableCenterX(core, torsoIdx);
-    if (bodyCenterX === null) bodyCenterX = 0;
-
-    var now = performance.now();
-    var twitchR = 0, twitchL = 0;
-    if (!isPreviewMode && earTwitch.started > 0) {
-      var tp = (now - earTwitch.started) / 520;
-      if (tp >= 0 && tp < 1) {
-        var pulse = Math.sin(tp * Math.PI * 2) * (1 - tp) * 0.13;
-        if (earTwitch.side <= 0) twitchR = pulse; else twitchL = pulse;
-      }
-    }
-
-    var baseLift = emoCur.earLift || 0;
-    var asym = emoCur.earAsym || 0;
-    var floatR = isPreviewMode ? 0 : Math.sin(now * 0.0022) * 0.026;
-    var floatL = isPreviewMode ? 0 : Math.sin(now * 0.0022 + 0.75) * 0.026;
-
-    if (idxR >= 0 && core.getDrawableOpacity(idxR) > 0.01) {
-      var vR = core.getDrawableVertexPositions(idxR);
-      var cR = core.getDrawableVertexCount(idxR);
-      if (vR && cR >= 4) {
-        var liftR = baseLift - asym * 0.5 + idlePose.earR + twitchR + floatR - hairLag * 0.045;
-        applyFinEar(vR, cR, bodyCenterX, liftR);
-      }
-    }
-    if (idxL >= 0 && core.getDrawableOpacity(idxL) > 0.01) {
-      var vL = core.getDrawableVertexPositions(idxL);
-      var cL = core.getDrawableVertexCount(idxL);
-      if (vL && cL >= 4) {
-        var liftL = baseLift + asym * 0.5 + idlePose.earL + twitchL + floatL + hairLag * 0.045;
-        applyFinEar(vL, cL, bodyCenterX, liftL);
-      }
-    }
-  }
-
-  function articulateSkirt(core) {
-    if (!core || hasNativeArmParams(core)) return;
-    if (!core.getDrawableVertexPositions || !core.getDrawableVertexCount) return;
-    var idx = findDrawableIndexByIds(core, ["Bottomwear", "Skirt"]);
-    if (idx < 0 || core.getDrawableOpacity(idx) <= 0.01) return;
-
-    var verts = core.getDrawableVertexPositions(idx);
-    var count = core.getDrawableVertexCount(idx);
-    if (!verts || count < 8) return;
-
-    var yMin = Infinity, yMax = -Infinity, sumX = 0;
-    for (var i = 0; i < count; i++) {
-      sumX += verts[i * 2];
-      var y = verts[i * 2 + 1];
-      if (y < yMin) yMin = y;
-      if (y > yMax) yMax = y;
-    }
-    var skirtH = yMax - yMin;
-    if (!(skirtH > 0.05) || Math.abs(skirtSway) < 1e-4) return;
-    var pivotX = sumX / count;
-
-    for (var k = 0; k < count; k++) {
-      var xk = verts[k * 2], yk = verts[k * 2 + 1];
-      var t = Math.max(0, Math.min(1, (yMax - yk) / skirtH));
-      var w = smoothstep01(0.22, 0.94, t);
-      if (w > 0.001) {
-        var r = rotateAround(xk, yk, pivotX, yMax, skirtSway * w);
-        verts[k * 2] = r[0];
-        verts[k * 2 + 1] = r[1];
-      }
-    }
-  }
-
   function pickNextIdleRoutine(now) {
-    var pool = ["curious_tilt", "gentle_stretch", "playful_sway", "hand_fidget", "peek_smile", "listening_nod", "tail_wave", "reading_glance"];
+    var pool = ["curious_tilt", "gentle_stretch", "playful_sway", "peek_smile", "listening_nod", "reading_glance"];
     var idx = Math.floor(Math.random() * pool.length);
     var choice = pool[idx];
     if (choice === lastIdleKind) choice = pool[(idx + 1) % pool.length];
@@ -674,24 +271,15 @@
     idleRoutine = choice;
     idleStarted = now;
     idleDir = Math.random() < 0.5 ? 1 : -1;
-    idleDuration = choice === "playful_sway" ? 3100 : choice === "gentle_stretch" ? 2700 : choice === "tail_wave" ? 2900 : 2500;
+    idleDuration = choice === "playful_sway" ? 3100 : choice === "gentle_stretch" ? 2700 : 2500;
     nextIdleAt = now + idleDuration + 900 + Math.random() * 1400;
   }
 
   function updateIdleChoreography(now, dt) {
-    if (now > earTwitch.nextAt) {
-      earTwitch.side = Math.random() < 0.5 ? -1 : 1;
-      earTwitch.started = now;
-      earTwitch.nextAt = now + 3400 + Math.random() * 3800;
-    }
-
     var target = {
       headX: 0, headY: 0, headZ: 0,
       bodyX: 0, bodyY: 0, bodyZ: 0,
-      breathAdd: 0, smileAdd: 0, eyeSmileAdd: 0, tailBoost: 1,
-      earL: 0, earR: 0,
-      armR1: 0, armR2: 0, armR3: 0,
-      armL1: 0, armL2: 0, armL3: 0
+      breathAdd: 0, smileAdd: 0, eyeSmileAdd: 0
     };
 
     if (isIdleLike(now)) {
@@ -704,85 +292,40 @@
           idleRoutine = "calm";
         } else {
           var p = Math.max(0, Math.min(1, elapsed / idleDuration));
-          var env = Math.sin(Math.PI * p); // 平滑起落包络
+          var env = Math.sin(Math.PI * p);
           var softBell = Math.pow(env, 0.8);
           if (idleRoutine === "curious_tilt") {
-            target.headZ = idleDir * 13.5 * softBell;
-            target.headX = -idleDir * 7.5 * softBell;
-            target.headY = 4.2 * softBell;
-            target.bodyZ = idleDir * 2.4 * softBell;
-            target.smileAdd = 0.24 * softBell;
-            target.earR = (idleDir > 0 ? 0.11 : 0.05) * softBell;
-            target.earL = (idleDir < 0 ? 0.11 : 0.05) * softBell;
-            target.tailBoost = 1 + 0.45 * softBell;
-            if (idleDir > 0) {
-              target.armL1 = -0.10 * softBell; target.armL2 = -0.11 * softBell; target.armL3 = 0.14 * softBell;
-            } else {
-              target.armR1 = -0.10 * softBell; target.armR2 = -0.11 * softBell; target.armR3 = 0.14 * softBell;
-            }
+            target.headZ = idleDir * 12.0 * softBell;
+            target.headX = -idleDir * 6.5 * softBell;
+            target.headY = 4.0 * softBell;
+            target.bodyZ = idleDir * 2.2 * softBell;
+            target.smileAdd = 0.22 * softBell;
           } else if (idleRoutine === "gentle_stretch") {
-            target.breathAdd = 0.40 * softBell;
-            target.bodyY = 4.2 * softBell;
-            target.headY = 6.0 * softBell;
-            target.earR = 0.08 * softBell;
-            target.earL = 0.08 * softBell;
-            target.armR1 = -0.13 * softBell; target.armR2 = -0.10 * softBell; target.armR3 = 0.12 * softBell;
-            target.armL1 = -0.13 * softBell; target.armL2 = -0.10 * softBell; target.armL3 = 0.12 * softBell;
+            target.breathAdd = 0.35 * softBell;
+            target.bodyY = 3.8 * softBell;
+            target.headY = 5.5 * softBell;
           } else if (idleRoutine === "playful_sway") {
             var rock = Math.sin(p * Math.PI * 3) * env;
-            target.bodyZ = rock * 4.6;
-            target.headZ = -rock * 8.5;
-            target.headX = rock * 6.0;
-            target.tailBoost = 1 + 0.65 * env;
-            target.smileAdd = 0.20 * env;
-            target.earR = 0.06 * env + rock * 0.05;
-            target.earL = 0.06 * env - rock * 0.05;
-            target.armR1 = (-0.07 - rock * 0.06) * env; target.armR2 = (-0.07 - rock * 0.06) * env; target.armR3 = 0.08 * rock;
-            target.armL1 = (-0.07 + rock * 0.06) * env; target.armL2 = (-0.07 + rock * 0.06) * env; target.armL3 = -0.08 * rock;
-          } else if (idleRoutine === "hand_fidget") {
-            var wave = Math.sin(p * Math.PI * 3) * 0.13;
-            target.headX = idleDir * 6.5 * softBell;
-            target.headY = -3.2 * softBell;
-            target.headZ = -idleDir * 5.0 * softBell;
-            target.smileAdd = 0.22 * softBell;
-            if (idleDir > 0) {
-              target.armL1 = -0.13 * softBell;
-              target.armL2 = (-0.14 + wave) * softBell;
-              target.armL3 = (0.10 + wave * 1.2) * softBell;
-            } else {
-              target.armR1 = -0.13 * softBell;
-              target.armR2 = (-0.14 + wave) * softBell;
-              target.armR3 = (0.10 + wave * 1.2) * softBell;
-            }
+            target.bodyZ = rock * 4.2;
+            target.headZ = -rock * 7.8;
+            target.headX = rock * 5.5;
+            target.smileAdd = 0.18 * env;
           } else if (idleRoutine === "peek_smile") {
             var nod = Math.sin(p * Math.PI * 2) * env;
-            target.headY = nod * 5.5;
-            target.headZ = idleDir * 6.0 * softBell;
-            target.smileAdd = 0.44 * softBell;
-            target.eyeSmileAdd = 0.48 * softBell;
-            target.earR = 0.10 * softBell;
-            target.earL = 0.10 * softBell;
-            target.tailBoost = 1 + 0.55 * softBell;
-            target.armR1 = -0.07 * softBell; target.armR2 = -0.06 * softBell;
-            target.armL1 = -0.07 * softBell; target.armL2 = -0.06 * softBell;
+            target.headY = nod * 5.0;
+            target.headZ = idleDir * 5.5 * softBell;
+            target.smileAdd = 0.40 * softBell;
+            target.eyeSmileAdd = 0.42 * softBell;
           } else if (idleRoutine === "listening_nod") {
             var listen = Math.sin(p * Math.PI * 2);
-            target.headY = -3.5 * softBell + listen * 4.5 * softBell;
-            target.headZ = idleDir * 4.5 * softBell;
-            target.bodyY = 1.8 * softBell;
-            target.earL = 0.07 * softBell; target.earR = 0.07 * softBell;
-            target.smileAdd = 0.12 * softBell;
-          } else if (idleRoutine === "tail_wave") {
-            var swish = Math.sin(p * Math.PI * 2.5);
-            target.tailBoost = 1.65;
-            target.bodyZ = swish * 2.2 * env;
-            target.headZ = -swish * 3.2 * env;
-            target.earL = swish * 0.035; target.earR = -swish * 0.035;
+            target.headY = -3.0 * softBell + listen * 4.2 * softBell;
+            target.headZ = idleDir * 4.0 * softBell;
+            target.bodyY = 1.6 * softBell;
+            target.smileAdd = 0.10 * softBell;
           } else if (idleRoutine === "reading_glance") {
-            target.headY = -5.5 * softBell;
+            target.headY = -5.0 * softBell;
             target.headX = idleDir * 3.5 * softBell;
             target.bodyY = -1.2 * softBell;
-            target.armR1 = -0.045 * softBell; target.armL1 = -0.045 * softBell;
           }
         }
       }
@@ -811,10 +354,9 @@
     var now = performance.now();
     var dt = lastTick ? Math.min((now - lastTick) / 1000, 0.1) : 0;
     lastTick = now;
-    armDt = dt;
     updateIdleChoreography(now, dt);
 
-    // ---- 无 .exp3.json 时的程序化表情过渡（大肥鱼差分表情）----
+    // 无 .exp3.json 时的通用程序化标准参数表情过渡
     if (!hasFileExpression(im, currentExpression || "F01")) {
       var target = EMOTION_PROFILES[currentExpression] || EMOTION_PROFILES.F01;
       var ek = Math.min(dt * 8.0, 1) || 1;
@@ -837,7 +379,6 @@
       }
     }
 
-    // 正向情绪或平静待机时叠加轻微神态变化，避免开心动作时嘴角显得僵硬
     var isPositiveMood = !currentExpression || currentExpression === "F01" || currentExpression === "F05" || currentExpression === "F07";
     if (isPositiveMood && (idlePose.smileAdd > 0.005 || idlePose.eyeSmileAdd > 0.005)) {
       core.addParameterValueById("ParamMouthForm", idlePose.smileAdd, 1);
@@ -845,15 +386,12 @@
       core.addParameterValueById("ParamEyeRSmile", idlePose.eyeSmileAdd, 1);
     }
 
-    // 自然微扫视（跟表情注视叠乘融合）
+    // 自然微扫视
     if (now > nextEyeShift) {
       nextEyeShift = now + 1500 + Math.random() * 2400;
       if (idleRoutine === "curious_tilt") {
-        eyeTargetX = -idleDir * 0.28;
+        eyeTargetX = -idleDir * 0.26;
         eyeTargetY = 0.14;
-      } else if (idleRoutine === "hand_fidget") {
-        eyeTargetX = idleDir * 0.26;
-        eyeTargetY = -0.18;
       } else {
         eyeTargetX = (Math.random() * 2 - 1) * 0.22;
         eyeTargetY = (Math.random() * 2 - 1) * 0.14;
@@ -865,7 +403,7 @@
     core.addParameterValueById("ParamEyeBallX", eyeCurX * (speaking ? 0.45 : 1), 1);
     core.addParameterValueById("ParamEyeBallY", eyeCurY * (speaking ? 0.45 : 1), 1);
 
-    // 停说时冻结最后一个音节，用独立的权重渐退到当前表情的嘴型。
+    // 说话口型
     if (speaking) speakPhase += dt * 9;
     var speechTarget = speaking ? 1 : 0;
     speechMix += (speechTarget - speechMix) * (1 - Math.exp(-dt * (speaking ? 24 : 14)));
@@ -878,7 +416,7 @@
       speechMix = 0;
     }
 
-    // ---- 兜底自动眨眼（当模型没有 EyeBlink 控制器时）----
+    // 兜底自动眨眼（当模型没有 EyeBlink 控制器时）
     if (!im.eyeBlink) {
       blinkElapsed += dt * 1000;
       if (blinkElapsed >= nextBlinkWait) {
@@ -895,12 +433,11 @@
       }
     }
 
-    // ---- 情境肢体动作：使用模型实际支持的身体角度、呼吸、头发和尾巴参数 ----
+    // 通用标准 Cubism 4 头身与呼吸参数
     var actionAge = Math.max(0, now - actionStarted) / 1000;
     var actionEnv = actionAge > 5.0 ? 0 : Math.exp(-actionAge * 0.30) * Math.max(0, Math.min(1, (5.0 - actionAge) / 0.8));
     var gesture = Math.sin(actionAge * 3.8) * actionEnv;
     var actionX = 0, actionY = 0, actionZ = 0, bodyX = 0, bodyY = 0, bodyZ = 0;
-    // 头部参数范围 ±30，身体 ±10，预留点击注视和待机动作的空间。
     if (currentAction === "thinking") {
       actionX = -7; actionY = -4; actionZ = -10 + Math.sin(now * 0.0018) * 2.5;
       bodyY = -1.8; bodyZ = -2.2;
@@ -934,7 +471,6 @@
       bodyY = -0.8;
     }
 
-    // 情绪常驻头身姿态（愤怒/疑惑/惊讶/害羞），让问答结果一眼有神态差
     if (currentExpression === "F03") {
       actionX += 7; actionY += 3; actionZ += -6; bodyZ += -2;
     } else if (currentExpression === "F06") {
@@ -947,13 +483,11 @@
       actionX += -9; actionY += -3; actionZ += 7; bodyZ += 1.5;
     }
 
-    // ---- 待机微动：偶尔偏一下头，别一直僵着 ----
     if (now > nextHeadShift) {
       nextHeadShift = now + 2200 + Math.random() * 3200;
       headTargetX = (Math.random() * 2 - 1) * 0.45;
       headTargetY = (Math.random() * 2 - 1) * 0.3;
     }
-    // 缓动跟随，避免瞬间跳变
     var k = Math.min(dt * 1.8, 1);
     headCurX += (headTargetX - headCurX) * k;
     headCurY += (headTargetY - headCurY) * k;
@@ -965,67 +499,28 @@
     applyGesture(core, "ParamBodyAngleX", bodyX + idlePose.bodyX, headCurX * 1.4, blend);
     applyGesture(core, "ParamBodyAngleY", bodyY + idlePose.bodyY, 0, blend);
     applyGesture(core, "ParamBodyAngleZ", bodyZ + idlePose.bodyZ, headCurX * 4.2, blend);
-    bodyZCur = core.getParameterValueById("ParamBodyAngleZ");
-    var swayTargetSkirt = -bodyZCur * 0.0032 + Math.sin(now * 0.0024) * (currentAction === "celebrating" ? 0.032 : 0.013);
-    skirtSway += (swayTargetSkirt - skirtSway) * (dt > 0 ? (1 - Math.exp(-dt * 6)) : 1);
     core.setParameterValueById("ParamBreath", 0.5 + Math.sin(now * 0.0017) * 0.18 + Math.abs(gesture) * 0.12 + idlePose.breathAdd, 0.5);
-    // 从最终转角取速度，让点击注视和动作都带动发梢，停转后惯性自然衰减。
-    var angle = core.getParameterValueById("ParamAngleX");
-    var velocity = lastHeadAngle !== null && dt > 0 ? (angle - lastHeadAngle) / dt : 0;
-    lastHeadAngle = angle;
-    var lagTarget = Math.max(-1, Math.min(1, -velocity / 65));
-    hairLag += (lagTarget - hairLag) * (1 - Math.exp(-dt * 8));
-    var hairPhase = now * 0.0020;
-    var energy = currentAction === "celebrating" ? 1.35 : idlePose.tailBoost > 1.1 ? 1.15 : 1;
-    // 前发（含呆毛）和后发在模型里的满程分别约 10px 和 28px。
-    core.setParameterValueById("ParamHairFront", Math.sin(hairPhase) * 0.34 * energy + hairLag * 0.52, 1);
-    core.setParameterValueById("ParamHairBack", Math.sin(hairPhase - 0.48) * 0.18 * energy + hairLag * 0.30, 1);
-    core.setParameterValueById("ParamHairSide", Math.sin(now * 0.0018) * 0.15 * energy, 0.40);
-    var tailEnergy = (currentAction === "celebrating" ? 0.95 : currentAction === "thinking" ? 0.30 : 0.65) * idlePose.tailBoost;
-    var tailSpeed = currentAction === "celebrating" ? 0.0048 : idlePose.tailBoost > 1.2 ? 0.0038 : 0.0028;
-    core.setParameterValueById("ParamTailWag", Math.sin(now * tailSpeed) * tailEnergy + Math.sin(now * 0.0061) * 0.22, 0.72);
   }
 
   function clamp01(v) {
     return Math.max(0, Math.min(1, v));
   }
 
-  function findDrawableBounds(im, candidateIds) {
-    try {
-      if (!im || !im.getDrawableIDs || !im.getDrawableBounds) return null;
-      var ids = im.getDrawableIDs();
-      if (!ids) return null;
-      for (var c = 0; c < candidateIds.length; c++) {
-        var idx = ids.indexOf(candidateIds[c]);
-        if (idx >= 0) {
-          var b = im.getDrawableBounds(idx);
-          if (b && b.width > 0 && b.height > 0) return b;
-        }
-      }
-    } catch (e) {}
-    return null;
-  }
-
-  /** 读取头/身体 HitArea 或面部 Drawable 的位置，用于半身裁切与头顶思考气泡锚点。 */
-  function readHeadMetrics(im, baseW, baseH) {
-    var fallback = {
-      x: baseW * 0.36,
-      y: baseH * 0.08,
-      width: baseW * 0.28,
-      height: baseH * 0.18
-    };
+  /** 读取模型 HitArea["Head"] 或按通用比例估算头部范围，用于半身裁切与头顶气泡锚点。 */
+  function readHeadMetrics(im, art) {
     try {
       var headHit = im && im.hitAreas && im.hitAreas["Head"];
       if (headHit && headHit.index != null && im.getDrawableBounds) {
         var hb = im.getDrawableBounds(headHit.index);
         if (hb && hb.width > 0 && hb.height > 0) return hb;
       }
-      var face = findDrawableBounds(im, ["Face", "Head"]);
-      if (face) return face;
-      return fallback;
-    } catch (e) {
-      return fallback;
-    }
+    } catch (e) {}
+    return {
+      x: art.minX + art.width * 0.28,
+      y: art.minY + art.height * 0.04,
+      width: art.width * 0.44,
+      height: art.height * 0.22
+    };
   }
 
   /** 遍历所有可见 drawable 计算模型真实绘制包围盒（去除画布四周透明留白）。 */
@@ -1074,7 +569,7 @@
     if (!model || !(w > 0) || !(h > 0)) return;
     var im = model.internalModel;
     var art = readArtBounds(im, baseW, baseH);
-    var hb = readHeadMetrics(im, baseW, baseH);
+    var hb = readHeadMetrics(im, art);
     var headCenterX = (hb && hb.width > 0) ? (hb.x + hb.width * 0.5) : (art.minX + art.width * 0.5);
     var centerX = clamp01((model.x + headCenterX * scale) / w);
     var topY = clamp01((model.y + art.minY * scale) / h);
@@ -1088,34 +583,21 @@
 
   function computeUpperBodyMetrics(im, baseW, baseH) {
     var art = readArtBounds(im, baseW, baseH);
-    var hb = readHeadMetrics(im, baseW, baseH);
+    var hb = readHeadMetrics(im, art);
     var headCenterX = (hb && hb.width > 0) ? (hb.x + hb.width * 0.5) : (art.minX + art.width * 0.5);
     var crownY = art.minY;
-    var waistY = art.minY + art.height * 0.44;
-    var topwear = findDrawableBounds(im, ["Topwear"]);
-    if (topwear) {
-      waistY = Math.max(waistY, Math.min(art.minY + art.height * 0.58, topwear.y + topwear.height));
-    }
-    var upperH = Math.max(art.height * 0.35, waistY - crownY);
-    // 聊天半身取景延伸到大腿中段（Bottomwear / Legwear），让裙摆与大腿一并露出来
-    var thighY = art.minY + art.height * 0.85;
-    var bottomwear = findDrawableBounds(im, ["Bottomwear"]);
-    if (bottomwear) {
-      thighY = Math.max(thighY, Math.min(art.minY + art.height * 0.90, bottomwear.y + bottomwear.height + art.height * 0.04));
-    }
-    var stageBodyH = Math.max(upperH, thighY - crownY);
+    var upperH = art.height * 0.46;
+    var stageBodyH = art.height * 0.85;
     return {
       art: art,
       hb: hb,
       headCenterX: headCenterX,
       crownY: crownY,
-      waistY: waistY,
       upperH: upperH,
       stageBodyH: stageBodyH
     };
   }
 
-  // 根据 framingMode 排版：half_body 铺满全舞台显示完整立绘，下半身柔和透在底部毛玻璃对话区后方
   function fitModel() {
     if (!model || !app) return;
     var w = app.renderer.width / app.renderer.resolution;
@@ -1136,14 +618,12 @@
       var fullH = Math.max(art.height, m.stageBodyH, 1);
 
       var scaleByHeight = (h * 0.90) / fullH;
-      // 按头部居中后的较宽一侧限幅，留出伸出的袖口、尾尖与摆动空间。
       var halfSpan = Math.max(headCenterX - art.minX, art.maxX - headCenterX, 1);
       var scaleByWidth = (w * 0.50) / halfSpan;
       scale = Math.min(scaleByHeight, scaleByWidth);
 
       model.scale.set(scale);
       model.x = w * 0.5 - headCenterX * scale;
-      // 尽量展示完整皮套，发冠在舞台顶部 ~8% 处，裙摆与下肢自然重叠并虚化进底部毛玻璃对话区
       model.y = h * 0.08 - crownY * scale;
     } else {
       scale = Math.min((w * 1.06) / baseW, (h * 1.02) / baseH);
@@ -1187,11 +667,9 @@
     app = null; model = null;
   };
 
-  /** 切换表情。name 是模型里的表情名（如 F05）。 */
   window.__live2dExpression = function (name) {
     try {
       if (!model || !name) return;
-      // 同名表情不重播，否则每句话都会让脸抖一下
       if (name === currentExpression) return;
       currentExpression = name;
       var im = model.internalModel;
@@ -1205,12 +683,10 @@
     }
   };
 
-  /** 开始/停止说话口型。 */
   window.__live2dSpeaking = function (on) {
     speaking = !!on;
   };
 
-  /** 切换对话情境；重置短促动作的缓入阶段。 */
   window.__live2dAction = function (action) {
     var allowed = ["idle", "thinking", "speaking", "greeting", "celebrating", "comforting", "explaining", "working"];
     if (allowed.indexOf(action) < 0 || action === currentAction) return;
@@ -1218,7 +694,6 @@
     actionStarted = performance.now();
   };
 
-  /** 切换半身 / 全身取景模式。 */
   window.__live2dFraming = function (mode) {
     var next = mode === "full" ? "full" : "half_body";
     if (framingMode === next) return;
@@ -1227,17 +702,14 @@
   };
 
   window.__live2dTap = function (x, y) {
-    // 轻触：让模型看向点击位置
     try { if (model && model.focus) model.focus(x, y); } catch (e) {}
   };
 
-  /** 热切换内置皮套模型路径（无需重建 WebView）。 */
   window.__live2dSetModel = function (nextUrl) {
     if (!nextUrl || nextUrl === MODEL_URL) return;
     loadModel(nextUrl);
   };
 
-  /** 预览抓拍模式：加载指定内置皮套并导出一张半身透明 PNG base64。 */
   window.__live2dCapture = function (skinId, modelUrl) {
     if (!app || destroyed || !modelUrl) return;
     var live2d = window.PIXI && window.PIXI.live2d;
@@ -1258,7 +730,6 @@
           return;
         }
         model = m;
-        ensureArmHook(m.internalModel);
         app.renderer.resize(240, 240);
         app.stage.addChild(model);
         fitPreviewModel();
