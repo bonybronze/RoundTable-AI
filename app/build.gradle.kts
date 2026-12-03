@@ -11,25 +11,6 @@ val localProps = Properties().apply {
         file.bufferedReader(Charsets.UTF_8).use(::load)
     }
 }
-val externalLive2dCoreFile: File? = (
-    localProps.getProperty("LIVE2D_CORE_JS")?.takeIf { it.isNotBlank() }
-        ?: System.getenv("LIVE2D_CORE_JS")?.takeIf { it.isNotBlank() }
-    )?.let { rootProject.file(it) }?.takeIf { it.isFile }
-val bundledLive2dCoreFile = file("src/main/assets/live2d/core/live2dcubismcore.min.js")
-val generatedLive2dAssetsDir = layout.buildDirectory.dir("generated/live2dCore/assets")
-
-if (!bundledLive2dCoreFile.isFile && externalLive2dCoreFile != null) {
-    val syncLive2dCore by tasks.registering(Copy::class) {
-        from(externalLive2dCoreFile)
-        into(generatedLive2dAssetsDir.map { it.dir("live2d/core") })
-        rename { "live2dcubismcore.min.js" }
-    }
-    android.sourceSets.named("main") {
-        assets.srcDir(generatedLive2dAssetsDir)
-    }
-    tasks.matching { it.name == "preBuild" || (it.name.startsWith("merge") && it.name.endsWith("Assets")) }
-        .configureEach { dependsOn(syncLive2dCore) }
-}
 
 android {
     namespace = "com.yetote.aifriend"
@@ -87,6 +68,9 @@ dependencies {
     implementation(project(":feature:home"))
     implementation(project(":core:common"))
     implementation(project(":core:repository"))
+    implementation(project(":core:avatar"))
+    implementation(project(":core:live2d"))
+    implementation(project(":core:vrm"))
     implementation(platform(libs.androidx.compose.bom))
     implementation(libs.androidx.activity.compose)
     implementation(libs.androidx.compose.material3)

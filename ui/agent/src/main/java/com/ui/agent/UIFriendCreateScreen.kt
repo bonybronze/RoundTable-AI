@@ -61,8 +61,8 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.core.ai.model.Live2DSkin
-import com.core.ai.model.Live2DSkinCatalog
+import com.core.avatar.AvatarCatalog
+import com.core.avatar.AvatarSkin
 import com.core.persona.Persona
 import com.core.persona.PersonaCategory
 import com.ui.agent.data.UIModelGroup
@@ -128,7 +128,7 @@ fun UIFriendCreateScreen(
     initialVoiceId: String? = null,
     initialTtsConfigId: String? = null,
     initialLive2dSkinId: String? = null,
-    live2dSkins: List<Live2DSkin> = emptyList(),
+    live2dSkins: List<AvatarSkin> = emptyList(),
     defaultLive2dSkinId: String? = null,
     editing: Boolean = false,
     modelLabel: String? = null,
@@ -540,7 +540,7 @@ fun UIFriendCreateScreen(
                                 color = UIFriendBarTitleColor
                             )
                             Spacer(Modifier.height(2.dp))
-                            val skinLabel = Live2DSkinCatalog.displayLabel(
+                            val skinLabel = AvatarCatalog.displayLabel(
                                 skins = live2dSkins,
                                 friendSkinId = live2dSkinId,
                                 defaultSkinId = defaultLive2dSkinId

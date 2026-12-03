@@ -47,5 +47,7 @@ bc_*.db
 
 # Live2D Cubism Core 属专有闭源再分发组件（不得托管至公开源码仓库）；
 # 构建 APK 时可放回该目录，或在 local.properties 配置 LIVE2D_CORE_JS 本地路径
+core/live2d/src/main/assets/live2d/core/*.js
+core/live2d/src/main/assets/live2d/core/*.wasm
 app/src/main/assets/live2d/core/*.js
 app/src/main/assets/live2d/core/*.wasm

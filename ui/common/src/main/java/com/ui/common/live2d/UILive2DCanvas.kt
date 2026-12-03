@@ -24,9 +24,9 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.viewinterop.AndroidView
+import com.core.avatar.AvatarCatalog
 import org.json.JSONObject
 import java.io.ByteArrayInputStream
-import java.io.File
 import java.io.InputStream
 
 const val LIVE2D_ASSET_HOST = "appassets.androidplatform.net"
@@ -303,57 +303,20 @@ private fun blockedWebResponse(): WebResourceResponse = WebResourceResponse(
     ByteArrayInputStream(ByteArray(0))
 )
 
-/** 从 `assets/live2d`、`assets/vrm` 或受限本地目录 `filesDir/vrm_models/` 读取渲染资源。 */
+/** 将请求路径交由 `:core:avatar` 注册的对应引擎模块读取离线渲染资源。 */
 fun readLive2DAsset(
     context: Context,
     path: String?
 ): WebResourceResponse? {
-    val rawPath = path.orEmpty()
-    if (rawPath.startsWith("/vrm/")) {
-        val relative = rawPath.removePrefix("/vrm/").trimStart('/')
-        if (relative.isEmpty() || relative.contains("..")) return null
-        if (relative.startsWith("local/")) {
-            val sub = relative.removePrefix("local/")
-            if (sub.isEmpty() || !sub.endsWith(".vrm", ignoreCase = true)) return null
-            return runCatching {
-                val root = File(context.applicationContext.filesDir, "vrm_models").canonicalFile
-                val target = File(root, sub).canonicalFile
-                if (!target.path.startsWith(root.path + File.separator) || !target.isFile) return null
-                okAssetResponse(mimeOf(sub), target.inputStream())
-            }.getOrNull()
-        }
-        return runCatching {
-            okAssetResponse(mimeOf(relative), context.assets.open("vrm/$relative"))
-        }.getOrNull()
-    }
-
-    val relative = rawPath.removePrefix("/live2d/").trimStart('/')
-    if (relative.isEmpty() || relative.contains("..")) return null
-
-    return runCatching {
-        okAssetResponse(mimeOf(relative), context.assets.open("live2d/$relative"))
-    }.getOrNull()
-}
-
-private fun okAssetResponse(mime: String, stream: InputStream): WebResourceResponse {
-    val encoding = if (mime.startsWith("text/") || mime.endsWith("javascript") || mime.endsWith("json")) "UTF-8" else null
+    val asset = AvatarCatalog.openAsset(context, path) ?: return null
     return WebResourceResponse(
-        mime,
-        encoding,
+        asset.mimeType,
+        asset.encoding,
         200,
         "OK",
         mapOf("Access-Control-Allow-Origin" to "*"),
-        stream
+        asset.stream
     )
-}
-
-private fun mimeOf(path: String): String = when {
-    path.endsWith(".html") -> "text/html"
-    path.endsWith(".js") || path.endsWith(".mjs") -> "application/javascript"
-    path.endsWith(".json") -> "application/json"
-    path.endsWith(".png") -> "image/png"
-    path.endsWith(".moc3") || path.endsWith(".vrm") || path.endsWith(".glb") -> "application/octet-stream"
-    else -> "application/octet-stream"
 }
 
 /** 轻量情绪/动作推断，供跨模块演出场景（如狼人杀台面）在无 core:common 依赖时驱动 Live2D 表情。 */

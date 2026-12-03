@@ -19,8 +19,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.viewmodel.compose.viewModel
-import com.core.ai.model.Live2DSkin
-import com.core.ai.model.Live2DSkinCatalog
+import com.core.avatar.AvatarCatalog
+import com.core.avatar.AvatarSkin
 import com.feature.werewolf.contract.WerewolfScreen
 import com.feature.werewolf.export.WerewolfExport
 import com.feature.werewolf.engine.SeatTiming
@@ -298,16 +298,16 @@ fun WerewolfRoute(
     }
     // 座位 → 好友头像。牌桌上认人主要靠头像，名字在 60dp 里会被截断。
     val avatars = remember(friends) { friends.associate { it.id to it.avatarPath } }
-    val catalogVersion by Live2DSkinCatalog.version.collectAsState()
-    val live2dSkins by produceState(initialValue = emptyList<Live2DSkin>(), context, catalogVersion) {
-        value = withContext(Dispatchers.IO) { Live2DSkinCatalog.all(context) }
+    val catalogVersion by AvatarCatalog.version.collectAsState()
+    val live2dSkins by produceState(initialValue = emptyList<AvatarSkin>(), context, catalogVersion) {
+        value = withContext(Dispatchers.IO) { AvatarCatalog.all(context) }
     }
-    // 仅当 AI 好友主动绑定了内置皮套（live2dSkinId 非空）时才展示皮套舞台；未绑皮套仍走气泡展示。
+    // 仅当 AI 好友主动绑定了形象皮套（live2dSkinId 非空）时才展示皮套舞台；未绑皮套仍走气泡展示。
     val skinPaths = remember(friends, live2dSkins) {
         friends.associate { friend ->
             val explicitId = friend.live2dSkinId?.takeIf { it.isNotBlank() }
             val path = explicitId?.let { id ->
-                Live2DSkinCatalog.resolve(live2dSkins, id)?.modelPath
+                AvatarCatalog.resolve(live2dSkins, id)?.modelPath
             }
             friend.id to path
         }

@@ -88,9 +88,9 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.core.ai.model.ChatMessage
-import com.core.ai.model.Live2DSkin
-import com.core.ai.model.Live2DSkinCatalog
 import com.core.ai.model.TokenUsage
+import com.core.avatar.AvatarCatalog
+import com.core.avatar.AvatarSkin
 import com.core.common.emotion.Emotion
 import com.core.common.emotion.EmotionDetector
 import com.ui.agent.live2d.Live2DActionDetector
@@ -178,7 +178,7 @@ fun UIFriendChatPage(
     live2dEnabled: Boolean = true,
     onToggleLive2d: (Boolean) -> Unit = {},
     live2dSkinId: String? = null,
-    live2dSkins: List<Live2DSkin> = emptyList(),
+    live2dSkins: List<AvatarSkin> = emptyList(),
     defaultLive2dSkinId: String? = null,
     onSelectLive2dSkin: (String?) -> Unit = {},
     onSetDefaultLive2dSkin: ((String) -> Unit)? = null
@@ -227,7 +227,7 @@ fun UIFriendChatPage(
     var showThoughtDialog by remember { mutableStateOf(false) }
     var pickingSkin by remember { mutableStateOf(false) }
     val resolvedSkin = remember(live2dSkins, live2dSkinId, defaultLive2dSkinId) {
-        Live2DSkinCatalog.resolve(live2dSkins, live2dSkinId, defaultLive2dSkinId)
+        AvatarCatalog.resolve(live2dSkins, live2dSkinId, defaultLive2dSkinId)
     }
     val live2dActive = live2dEnabled && resolvedSkin != null
     var recallDismissed by remember { mutableStateOf(false) }

@@ -86,9 +86,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
-import com.core.ai.model.AvatarEngine
-import com.core.ai.model.Live2DSkin
-import com.core.ai.model.Live2DSkinCatalog
+import com.core.avatar.AvatarCatalog
+import com.core.avatar.AvatarEngine
+import com.core.avatar.AvatarSkin
 import com.ui.agent.live2d.Live2DPreviewStore
 import com.ui.common.live2d.VRM_PLAYER_URL
 import com.ui.common.live2d.interceptLive2DAsset
@@ -117,7 +117,7 @@ import org.json.JSONObject
  */
 @Composable
 fun UILive2DSkinPickerSheet(
-    skins: List<Live2DSkin>,
+    skins: List<AvatarSkin>,
     currentSkinId: String?,
     defaultSkinId: String? = null,
     onDismiss: () -> Unit,
@@ -126,6 +126,7 @@ fun UILive2DSkinPickerSheet(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val importSupported = remember { AvatarCatalog.canImport() }
     var query by rememberSaveable { mutableStateOf("") }
     var selectedCategory by rememberSaveable { mutableStateOf<String?>(null) }
     var importing by remember { mutableStateOf(false) }
@@ -137,7 +138,7 @@ fun UILive2DSkinPickerSheet(
         importing = true
         importError = null
         scope.launch {
-            val result = Live2DSkinCatalog.importLocalVrm(context, uri)
+            val result = AvatarCatalog.importLocalUri(context, uri)
             importing = false
             result.onSuccess { imported ->
                 onPick(imported.id)
@@ -160,13 +161,13 @@ fun UILive2DSkinPickerSheet(
             .sortedBy { it.engine }
     }
 
-    val categories = remember(skins) { Live2DSkinCatalog.categoriesOf(skins) }
+    val categories = remember(skins) { AvatarCatalog.categoriesOf(skins) }
     val effectiveCategory = if (query.isBlank()) selectedCategory else null
     val filtered = remember(skins, query, effectiveCategory) {
-        Live2DSkinCatalog.search(skins, query, effectiveCategory)
+        AvatarCatalog.search(skins, query, effectiveCategory)
     }
     val defaultSkin = remember(skins, defaultSkinId) {
-        Live2DSkinCatalog.resolve(skins, null, defaultSkinId)
+        AvatarCatalog.resolve(skins, null, defaultSkinId)
     }
     val showFollowDefault = query.isBlank() && effectiveCategory == null
 
@@ -187,57 +188,59 @@ fun UILive2DSkinPickerSheet(
                 fontSize = 12.sp,
                 color = UIFriendBarItemMetaColor
             )
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
+            if (importSupported) {
                 Row(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(50))
-                        .background(UIAtelierSand)
-                        .border(0.8.dp, UIGlassStroke, RoundedCornerShape(50))
-                        .clickable(enabled = !importing) { showCommunityDialog = true }
-                        .padding(horizontal = 10.dp, vertical = 5.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Icon(
-                        imageVector = Icons.Outlined.CloudDownload,
-                        contentDescription = null,
-                        tint = UIFriendBarTitleColor,
-                        modifier = Modifier.size(14.dp)
-                    )
-                    Spacer(Modifier.width(4.dp))
-                    Text(
-                        text = "社区下载",
-                        fontSize = 11.5.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = UIFriendBarTitleColor
-                    )
-                }
-                Row(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(50))
-                        .background(UIFriendBarTagBgBlue)
-                        .border(0.8.dp, UIFriendBarTagTextBlue.copy(alpha = 0.35f), RoundedCornerShape(50))
-                        .clickable(enabled = !importing) {
-                            vrmPicker.launch(arrayOf("*/*"))
-                        }
-                        .padding(horizontal = 10.dp, vertical = 5.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Icon(
-                        imageVector = Icons.Filled.Add,
-                        contentDescription = null,
-                        tint = UIFriendBarTagTextBlue,
-                        modifier = Modifier.size(14.dp)
-                    )
-                    Spacer(Modifier.width(4.dp))
-                    Text(
-                        text = if (importing) "导入中…" else "导入 .vrm/.zip",
-                        fontSize = 11.5.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = UIFriendBarTagTextBlue
-                    )
+                    Row(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(50))
+                            .background(UIAtelierSand)
+                            .border(0.8.dp, UIGlassStroke, RoundedCornerShape(50))
+                            .clickable(enabled = !importing) { showCommunityDialog = true }
+                            .padding(horizontal = 10.dp, vertical = 5.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.CloudDownload,
+                            contentDescription = null,
+                            tint = UIFriendBarTitleColor,
+                            modifier = Modifier.size(14.dp)
+                        )
+                        Spacer(Modifier.width(4.dp))
+                        Text(
+                            text = "社区下载",
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = UIFriendBarTitleColor
+                        )
+                    }
+                    Row(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(50))
+                            .background(UIFriendBarTagBgBlue)
+                            .border(0.8.dp, UIFriendBarTagTextBlue.copy(alpha = 0.35f), RoundedCornerShape(50))
+                            .clickable(enabled = !importing) {
+                                vrmPicker.launch(arrayOf("*/*"))
+                            }
+                            .padding(horizontal = 10.dp, vertical = 5.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Add,
+                            contentDescription = null,
+                            tint = UIFriendBarTagTextBlue,
+                            modifier = Modifier.size(14.dp)
+                        )
+                        Spacer(Modifier.width(4.dp))
+                        Text(
+                            text = if (importing) "导入中…" else "导入 .vrm/.zip",
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = UIFriendBarTagTextBlue
+                        )
+                    }
                 }
             }
         }
@@ -365,9 +368,12 @@ fun UILive2DSkinPickerSheet(
                     onDeleteLocal = if (skin.isLocal) {
                         {
                             scope.launch {
-                                val deleted = Live2DSkinCatalog.deleteLocalSkin(context, skin.id)
-                                if (deleted && skin.id == currentSkinId) {
-                                    onPick(null)
+                                val deleted = AvatarCatalog.deleteLocalSkin(context, skin.id)
+                                if (deleted) {
+                                    Live2DPreviewStore.evict(context, skin.id)
+                                    if (skin.id == currentSkinId) {
+                                        onPick(null)
+                                    }
                                 }
                             }
                         }
@@ -384,7 +390,11 @@ fun UILive2DSkinPickerSheet(
                     ) {
                         Text(
                             text = if (skins.isEmpty()) {
-                                "暂无可用形象，点击右上角「社区下载」或「导入 .vrm」加载本地 3D 模型"
+                                if (importSupported) {
+                                    "暂无可用形象，点击右上角「社区下载」或「导入 .vrm/.zip」加载本地 3D 模型"
+                                } else {
+                                    "暂无可用形象"
+                                }
                             } else {
                                 "未找到匹配的形象皮套"
                             },
@@ -460,7 +470,7 @@ private val COMMUNITY_SITE_LINKS = listOf(
 @Composable
 private fun CommunityVrmDownloadDialog(
     onDismiss: () -> Unit,
-    onImported: (Live2DSkin) -> Unit
+    onImported: (AvatarSkin) -> Unit
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -477,7 +487,7 @@ private fun CommunityVrmDownloadDialog(
         totalBytes = -1L
         errorMsg = null
         scope.launch {
-            val result = Live2DSkinCatalog.importRemoteVrm(
+            val result = AvatarCatalog.importRemoteUrl(
                 context = context,
                 rawUrl = url,
                 displayNameOverride = nameOverride,
@@ -777,7 +787,7 @@ private fun FollowDefaultSkinRow(
 
 @Composable
 private fun BuiltInSkinGridCard(
-    skin: Live2DSkin,
+    skin: AvatarSkin,
     cachedFilePath: String?,
     selected: Boolean,
     isGlobalDefault: Boolean,
@@ -987,8 +997,8 @@ private fun rememberSkinPreviewBitmap(
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
 private fun Live2DPreviewGenerator(
-    allSkins: List<Live2DSkin>,
-    pendingSkins: List<Live2DSkin>,
+    allSkins: List<AvatarSkin>,
+    pendingSkins: List<AvatarSkin>,
     onSkinFinished: (String) -> Unit
 ) {
     val context = LocalContext.current

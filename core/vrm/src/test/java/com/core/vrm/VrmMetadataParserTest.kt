@@ -1,4 +1,4 @@
-package com.core.ai.model
+package com.core.vrm
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -30,12 +30,10 @@ class VrmMetadataParserTest {
     @Test
     fun `rejects non-glTF or plain glTF without VRM extension`() {
         val badMagic = "NOTGLTF123456789012345".toByteArray()
-        val r1 = runCatching { VrmMetadataParser.parse(ByteArrayInputStream(badMagic)) }
-        assertTrue(r1.isFailure)
+        assertTrue(runCatching { VrmMetadataParser.parse(ByteArrayInputStream(badMagic)) }.isFailure)
 
         val plainGlb = buildGlb("""{"asset":{"version":"2.0"}}""")
-        val r2 = runCatching { VrmMetadataParser.parse(ByteArrayInputStream(plainGlb)) }
-        assertTrue(r2.isFailure)
+        assertTrue(runCatching { VrmMetadataParser.parse(ByteArrayInputStream(plainGlb)) }.isFailure)
     }
 
     private fun buildGlb(json: String): ByteArray {
