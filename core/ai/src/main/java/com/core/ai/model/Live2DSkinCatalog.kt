@@ -21,6 +21,8 @@ import java.io.InputStream
 import java.net.HttpURLConnection
 import java.net.URI
 import java.net.URL
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.zip.ZipInputStream
 
 /** 虚拟形象渲染引擎类型。 */
 enum class AvatarEngine {
@@ -83,8 +85,10 @@ object Live2DSkinCatalog {
     private const val LOCAL_PATH_PREFIX = "local/"
     private const val LOCAL_VRM_FILENAME = "avatar.vrm"
     private const val MAX_LOCAL_VRM_BYTES = 200L * 1024L * 1024L
+    private const val MAX_VRM_PER_ZIP = 6
     private val SKIP_DIRS = setOf("core", "lib")
     private val PREVIEW_CANDIDATES = listOf("preview.png", "preview.webp", "preview.jpg", "icon.png")
+    private val localImportSeq = AtomicInteger(0)
 
     private val json = Json { ignoreUnknownKeys = true }
 
@@ -148,14 +152,14 @@ object Live2DSkinCatalog {
                         throw IllegalArgumentException("所选文件为空")
                     }
 
-                    finalizeImportedVrm(
+                    finalizeImportedPayload(
                         appCtx = appCtx,
                         root = root,
                         tmpFile = tmpFile,
                         rawFileName = rawFileName,
                         fallbackSourceLabel = "本地导入",
                         nameOverride = null
-                    )
+                    ).first()
                 } finally {
                     if (tmpFile.exists()) tmpFile.delete()
                 }
@@ -222,14 +226,14 @@ object Live2DSkinCatalog {
                         break
                     }
 
-                    finalizeImportedVrm(
+                    finalizeImportedPayload(
                         appCtx = appCtx,
                         root = root,
                         tmpFile = tmpFile,
                         rawFileName = fileFromUrl,
                         fallbackSourceLabel = "社区下载",
                         nameOverride = displayNameOverride
-                    )
+                    ).first()
                 } finally {
                     conn?.disconnect()
                     if (tmpFile.exists()) tmpFile.delete()
@@ -275,28 +279,153 @@ object Live2DSkinCatalog {
         total
     }
 
-    private fun finalizeImportedVrm(
+    internal fun finalizeImportedPayload(
         appCtx: Context,
         root: File,
         tmpFile: File,
         rawFileName: String,
         fallbackSourceLabel: String,
         nameOverride: String?
+    ): List<Live2DSkin> {
+        val skins = if (isZipFile(tmpFile) || rawFileName.endsWith(".zip", ignoreCase = true)) {
+            extractVrmsFromZip(
+                zipFile = tmpFile,
+                root = root,
+                fallbackSourceLabel = fallbackSourceLabel,
+                nameOverride = nameOverride
+            )
+        } else {
+            listOf(
+                saveValidatedVrmFile(
+                    root = root,
+                    vrmTempFile = tmpFile,
+                    rawFileName = rawFileName,
+                    fallbackSourceLabel = fallbackSourceLabel,
+                    nameOverride = nameOverride
+                )
+            )
+        }
+        clearCache()
+        all(appCtx)
+        return skins
+    }
+
+    internal fun extractVrmsFromZip(
+        zipFile: File,
+        root: File,
+        fallbackSourceLabel: String,
+        nameOverride: String? = null
+    ): List<Live2DSkin> {
+        if (!root.exists()) root.mkdirs()
+        val imported = ArrayList<Live2DSkin>()
+        val extractedTitles = HashSet<String>()
+        var totalExtractedBytes = 0L
+
+        ZipInputStream(zipFile.inputStream().buffered()).use { zis ->
+            var entry = zis.nextEntry
+            while (entry != null) {
+                val rawEntryName = entry.name.replace('\\', '/')
+                val isSafeVrm = !entry.isDirectory &&
+                    !rawEntryName.contains("..") &&
+                    !rawEntryName.startsWith("__MACOSX/") &&
+                    !rawEntryName.contains("/__MACOSX/") &&
+                    rawEntryName.lowercase().endsWith(".vrm")
+
+                if (isSafeVrm && imported.size < MAX_VRM_PER_ZIP) {
+                    val entryFileName = rawEntryName.substringAfterLast('/').ifBlank { "model.vrm" }
+                    val extractedTmp = File(root, "zip_entry_${System.currentTimeMillis()}_${localImportSeq.incrementAndGet()}.tmp")
+                    try {
+                        val buf = ByteArray(32 * 1024)
+                        var entryBytes = 0L
+                        FileOutputStream(extractedTmp).use { out ->
+                            while (true) {
+                                val n = zis.read(buf)
+                                if (n < 0) break
+                                entryBytes += n
+                                totalExtractedBytes += n
+                                if (totalExtractedBytes > MAX_LOCAL_VRM_BYTES) {
+                                    throw IllegalArgumentException("压缩包解压体积超过 200 MB 上限")
+                                }
+                                out.write(buf, 0, n)
+                            }
+                        }
+                        if (entryBytes >= 20L) {
+                            val parsed = runCatching { VrmMetadataParser.parse(extractedTmp) }.getOrNull()
+                            if (parsed != null) {
+                                val entryStem = entryFileName.substringBeforeLast('.').trim()
+                                val baseTitle = nameOverride?.trim()?.takeIf { it.isNotEmpty() }
+                                    ?: parsed.title
+                                    ?: entryStem
+                                val finalTitle = if (extractedTitles.add(baseTitle)) {
+                                    baseTitle
+                                } else {
+                                    "$baseTitle ($entryStem)"
+                                }
+                                imported += saveValidatedVrmFile(
+                                    root = root,
+                                    vrmTempFile = extractedTmp,
+                                    rawFileName = entryFileName,
+                                    fallbackSourceLabel = fallbackSourceLabel,
+                                    nameOverride = finalTitle,
+                                    preParsedMeta = parsed
+                                )
+                            }
+                        }
+                    } finally {
+                        if (extractedTmp.exists()) extractedTmp.delete()
+                    }
+                }
+                zis.closeEntry()
+                entry = zis.nextEntry
+            }
+        }
+
+        if (imported.isEmpty()) {
+            throw IllegalArgumentException(
+                "压缩包内未找到 .vrm 模型（部分 BOOTH 作品仅包含 .vroid / UnityPackage 工程或贴图，请在商品说明确认是否含 VRM 文件）"
+            )
+        }
+        return imported
+    }
+
+    private fun isZipFile(file: File): Boolean {
+        if (!file.isFile || file.length() < 4L) return false
+        val header = ByteArray(4)
+        file.inputStream().use { input ->
+            if (input.read(header) < 4) return false
+        }
+        return header[0] == 0x50.toByte() && header[1] == 0x4B.toByte() &&
+            ((header[2] == 0x03.toByte() && header[3] == 0x04.toByte()) ||
+                (header[2] == 0x05.toByte() && header[3] == 0x06.toByte()))
+    }
+
+    private fun saveValidatedVrmFile(
+        root: File,
+        vrmTempFile: File,
+        rawFileName: String,
+        fallbackSourceLabel: String,
+        nameOverride: String?,
+        preParsedMeta: VrmMetadata? = null
     ): Live2DSkin {
-        val meta = VrmMetadataParser.parse(tmpFile)
+        val meta = preParsedMeta ?: VrmMetadataParser.parse(vrmTempFile)
         val baseStem = rawFileName.substringBeforeLast('.')
             .replace(Regex("[^a-zA-Z0-9_-]"), "_")
             .trim('_')
             .take(20)
             .ifEmpty { "model" }
-        val uniqueId = "vrm_${baseStem}_${java.lang.Long.toHexString(System.currentTimeMillis()).takeLast(6)}"
+        var uniqueId: String
+        do {
+            val suffix = localImportSeq.incrementAndGet()
+            uniqueId = "vrm_${baseStem}_${java.lang.Long.toHexString(System.currentTimeMillis()).takeLast(5)}_$suffix"
+        } while (File(root, uniqueId).exists())
+
         val modelDir = File(root, uniqueId)
         if (!modelDir.exists()) modelDir.mkdirs()
 
         val targetFile = File(modelDir, LOCAL_VRM_FILENAME)
-        if (!tmpFile.renameTo(targetFile)) {
-            tmpFile.copyTo(targetFile, overwrite = true)
-            tmpFile.delete()
+        if (!vrmTempFile.renameTo(targetFile)) {
+            vrmTempFile.copyTo(targetFile, overwrite = true)
+            vrmTempFile.delete()
         }
 
         val displayName = nameOverride?.trim()?.takeIf { it.isNotEmpty() }
@@ -325,8 +454,7 @@ object Live2DSkinCatalog {
             json.encodeToString(entry),
             Charsets.UTF_8
         )
-        clearCache()
-        return all(appCtx).firstOrNull { it.id == uniqueId } ?: Live2DSkin(
+        return Live2DSkin(
             id = entry.id,
             name = entry.name,
             modelPath = entry.modelPath,

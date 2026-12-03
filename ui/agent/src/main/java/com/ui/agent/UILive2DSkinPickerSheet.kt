@@ -233,7 +233,7 @@ fun UILive2DSkinPickerSheet(
                     )
                     Spacer(Modifier.width(4.dp))
                     Text(
-                        text = if (importing) "导入中…" else "导入 .vrm",
+                        text = if (importing) "导入中…" else "导入 .vrm/.zip",
                         fontSize = 11.5.sp,
                         fontWeight = FontWeight.SemiBold,
                         color = UIFriendBarTagTextBlue
@@ -452,7 +452,7 @@ private val COMMUNITY_SITE_LINKS = listOf(
     ),
     CommunitySiteLink(
         title = "BOOTH（免费 VRM 专区）",
-        subtitle = "大量免费/付费同人 3D 角色，下载 .vrm 后点「导入 .vrm」即可",
+        subtitle = "大多为 .zip 压缩包；下载后直接点「导入 .vrm/.zip」自动解压提取（请确认商品含 .vrm 文件）",
         url = "https://booth.pm/en/browse/3D%20Characters?max_price=0&tags%5B%5D=VRM"
     )
 )
@@ -590,7 +590,7 @@ private fun CommunityVrmDownloadDialog(
                 }
 
                 Text(
-                    text = "或粘贴社区 .vrm 直链（HTTPS）",
+                    text = "或粘贴社区 .vrm / .zip 直链（HTTPS）",
                     fontSize = 11.5.sp,
                     fontWeight = FontWeight.Bold,
                     color = UIFriendBarItemMetaColor
