@@ -126,4 +126,35 @@ class Live2DSkinCatalogTest {
         assertEquals("女仆猫娘", Live2DSkinCatalog.displayLabel(skins, "maid", null))
         assertEquals("未知皮套（已回落：DeepSeek 蓝鲸鱼娘）", Live2DSkinCatalog.displayLabel(skins, "deleted_id", null))
     }
+
+    @Test
+    fun `infers VRM engine from vrm extension and discovers local vrm directories`() {
+        val vrmSkin = Live2DSkin(
+            id = "vrm_test",
+            name = "Test VRM",
+            modelPath = "local/vrm_test/avatar.vrm",
+            isLocal = true
+        )
+        assertEquals(AvatarEngine.VRM, vrmSkin.engine)
+        assertEquals(AvatarEngine.LIVE2D, AvatarEngine.fromPath("model_claude/claude.model3.json"))
+
+        val root = java.nio.file.Files.createTempDirectory("vrm_catalog_test").toFile()
+        try {
+            val dir = java.io.File(root, "vrm_demo")
+            dir.mkdirs()
+            java.io.File(dir, "avatar.vrm").writeBytes(byteArrayOf(1, 2, 3))
+            java.io.File(dir, "skin.json").writeText(
+                """{"id":"vrm_demo","name":"示例 3D 角色","modelPath":"local/vrm_demo/avatar.vrm","category":"本地 VRM"}""",
+                Charsets.UTF_8
+            )
+            val loaded = Live2DSkinCatalog.loadLocalVrms(root)
+            assertEquals(1, loaded.size)
+            assertEquals(AvatarEngine.VRM, loaded[0].engine)
+            assertEquals(true, loaded[0].isLocal)
+            assertEquals("示例 3D 角色", loaded[0].name)
+            assertEquals("local/vrm_demo/avatar.vrm", loaded[0].modelPath)
+        } finally {
+            root.deleteRecursively()
+        }
+    }
 }

@@ -26,10 +26,25 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.viewinterop.AndroidView
 import org.json.JSONObject
 import java.io.ByteArrayInputStream
+import java.io.File
+import java.io.InputStream
 
 const val LIVE2D_ASSET_HOST = "appassets.androidplatform.net"
 const val LIVE2D_PLAYER_URL = "https://$LIVE2D_ASSET_HOST/live2d/player.html"
+const val VRM_PLAYER_URL = "https://$LIVE2D_ASSET_HOST/vrm/player.html"
 private const val TAG = "Live2D"
+
+fun isVrmModelPath(path: String?): Boolean =
+    path?.trim()?.endsWith(".vrm", ignoreCase = true) == true
+
+fun buildAvatarPlayerUrl(modelPath: String?, previewMode: Boolean = false): String {
+    val base = if (isVrmModelPath(modelPath)) VRM_PLAYER_URL else LIVE2D_PLAYER_URL
+    val params = buildList {
+        if (!modelPath.isNullOrBlank()) add("model=${Uri.encode(modelPath)}")
+        if (previewMode) add("mode=preview")
+    }
+    return if (params.isEmpty()) base else "$base?${params.joinToString("&")}"
+}
 
 /** Live2D 模型头部在舞台容器内的归一化锚点 `[0f..1f]`。 */
 data class Live2DHeadAnchor(
@@ -170,12 +185,7 @@ fun UILive2DCanvas(
                     }
                 }
 
-                val initialUrl = if (!modelPath.isNullOrBlank()) {
-                    "$LIVE2D_PLAYER_URL?model=${Uri.encode(modelPath)}"
-                } else {
-                    LIVE2D_PLAYER_URL
-                }
-                loadUrl(initialUrl)
+                loadUrl(buildAvatarPlayerUrl(modelPath))
             }.also { webView = it }
         },
         onRelease = { view ->
@@ -225,10 +235,19 @@ fun UILive2DCanvas(
 
     LaunchedEffect(modelPath, ready) {
         val next = modelPath?.takeIf { it.isNotBlank() } ?: return@LaunchedEffect
-        if (!ready || next == appliedModelPath) return@LaunchedEffect
+        if (next == appliedModelPath) return@LaunchedEffect
+        val view = webView ?: return@LaunchedEffect
+        val crossEngine = isVrmModelPath(next) != isVrmModelPath(appliedModelPath)
+        if (crossEngine) {
+            ready = false
+            appliedModelPath = next
+            view.loadUrl(buildAvatarPlayerUrl(next))
+            return@LaunchedEffect
+        }
+        if (!ready) return@LaunchedEffect
         appliedModelPath = next
         val quoted = JSONObject.quote(next)
-        webView?.evaluateJavascript(
+        view.evaluateJavascript(
             "window.__live2dSetModel && window.__live2dSetModel($quoted)",
             null
         )
@@ -284,26 +303,56 @@ private fun blockedWebResponse(): WebResourceResponse = WebResourceResponse(
     ByteArrayInputStream(ByteArray(0))
 )
 
-/** 从 assets/live2d 下按请求路径读取模型与脚本文件。 */
+/** 从 `assets/live2d`、`assets/vrm` 或受限本地目录 `filesDir/vrm_models/` 读取渲染资源。 */
 fun readLive2DAsset(
     context: Context,
     path: String?
 ): WebResourceResponse? {
-    val relative = path.orEmpty().removePrefix("/live2d/").trimStart('/')
+    val rawPath = path.orEmpty()
+    if (rawPath.startsWith("/vrm/")) {
+        val relative = rawPath.removePrefix("/vrm/").trimStart('/')
+        if (relative.isEmpty() || relative.contains("..")) return null
+        if (relative.startsWith("local/")) {
+            val sub = relative.removePrefix("local/")
+            if (sub.isEmpty() || !sub.endsWith(".vrm", ignoreCase = true)) return null
+            return runCatching {
+                val root = File(context.applicationContext.filesDir, "vrm_models").canonicalFile
+                val target = File(root, sub).canonicalFile
+                if (!target.path.startsWith(root.path + File.separator) || !target.isFile) return null
+                okAssetResponse(mimeOf(sub), target.inputStream())
+            }.getOrNull()
+        }
+        return runCatching {
+            okAssetResponse(mimeOf(relative), context.assets.open("vrm/$relative"))
+        }.getOrNull()
+    }
+
+    val relative = rawPath.removePrefix("/live2d/").trimStart('/')
     if (relative.isEmpty() || relative.contains("..")) return null
 
     return runCatching {
-        val stream = context.assets.open("live2d/$relative")
-        WebResourceResponse(mimeOf(relative), null, stream)
+        okAssetResponse(mimeOf(relative), context.assets.open("live2d/$relative"))
     }.getOrNull()
+}
+
+private fun okAssetResponse(mime: String, stream: InputStream): WebResourceResponse {
+    val encoding = if (mime.startsWith("text/") || mime.endsWith("javascript") || mime.endsWith("json")) "UTF-8" else null
+    return WebResourceResponse(
+        mime,
+        encoding,
+        200,
+        "OK",
+        mapOf("Access-Control-Allow-Origin" to "*"),
+        stream
+    )
 }
 
 private fun mimeOf(path: String): String = when {
     path.endsWith(".html") -> "text/html"
-    path.endsWith(".js") -> "application/javascript"
+    path.endsWith(".js") || path.endsWith(".mjs") -> "application/javascript"
     path.endsWith(".json") -> "application/json"
     path.endsWith(".png") -> "image/png"
-    path.endsWith(".moc3") -> "application/octet-stream"
+    path.endsWith(".moc3") || path.endsWith(".vrm") || path.endsWith(".glb") -> "application/octet-stream"
     else -> "application/octet-stream"
 }
 
