@@ -6,18 +6,18 @@ This document lists third-party components, libraries, and asset notices used by
 
 ## 1. Live2D Cubism SDK Core (Not Redistributed in Git Source)
 
-- **File**: `app/src/main/assets/live2d/core/live2dcubismcore.min.js` (excluded from Git via `.gitignore`)
+- **File**: `core/live2d/src/main/assets/live2d/core/live2dcubismcore.min.js` (excluded from Git via `.gitignore`)
 - **Copyright**: Copyright © Live2D Inc. All rights reserved.
 - **License**: Live2D Proprietary Software License Agreement (https://www.live2d.com/en/sdk/license/)
 - **Notice**:
-  The Live2D Cubism Core library is proprietary software of Live2D Inc. Per the Live2D Proprietary Software License Agreement, Redistributable Code may be distributed only as compiled/integrated parts of an Application and is **not** hosted in this public source repository. Contributors building from source should follow [app/src/main/assets/live2d/core/README.md](app/src/main/assets/live2d/core/README.md) to supply their own licensed copy locally.
+  The Live2D Cubism Core library is proprietary software of Live2D Inc. Per the Live2D Proprietary Software License Agreement, Redistributable Code may be distributed only as compiled/integrated parts of an Application and is **not** hosted in this public source repository. Contributors building from source should follow [core/live2d/src/main/assets/live2d/core/README.md](core/live2d/src/main/assets/live2d/core/README.md) to supply their own licensed copy locally.
 - **Trademark Notice**: "Live2D" and "Cubism" are trademarks of Live2D Inc. This project complies with Live2D's General / Individual Creator terms (see https://www.live2d.com/en/download/cubism-sdk/).
 
 ---
 
 ## 2. PixiJS (`v6.5.10`)
 
-- **File**: `app/src/main/assets/live2d/lib/pixi.min.js`
+- **File**: `core/live2d/src/main/assets/live2d/lib/pixi.min.js`
 - **Copyright**: Copyright (c) 2013-2023 Mathew Groves, Chad Engler
 - **License**: MIT License
 
@@ -45,7 +45,7 @@ SOFTWARE.
 
 ## 3. pixi-live2d-display (`v0.4.0`, Cubism 4 bundle)
 
-- **File**: `app/src/main/assets/live2d/lib/cubism4.min.js`
+- **File**: `core/live2d/src/main/assets/live2d/lib/cubism4.min.js`
 - **Copyright**: Copyright (c) 2020 guansss
 - **Repository**: https://github.com/guansss/pixi-live2d-display
 - **License**: MIT License
@@ -72,7 +72,7 @@ SOFTWARE.
 
 ---
 
-## 4. Built-in Live2D Models (`app/src/main/assets/live2d/model_*`)
+## 4. Built-in Live2D Models (`core/live2d/src/main/assets/live2d/model_*`)
 
 - **Directories**: `model_claude/`, `model_deepseek_fish/`, `model_gemini2/`, `model_gemini_star/`
 - **Format**: Live2D Cubism MOC3 (version 5)
@@ -83,7 +83,7 @@ SOFTWARE.
 
 ## 5. Three.js (`v0.170.0`)
 
-- **Files**: `app/src/main/assets/vrm/lib/three.module.min.js`, `GLTFLoader.js`, `BufferGeometryUtils.js`
+- **Files**: `core/vrm/src/main/assets/vrm/lib/three.module.min.js`, `GLTFLoader.js`, `BufferGeometryUtils.js`
 - **Copyright**: Copyright © 2010-2024 three.js authors
 - **Repository**: https://github.com/mrdoob/three.js
 - **License**: MIT License
@@ -112,7 +112,7 @@ SOFTWARE.
 
 ## 6. `@pixiv/three-vrm` (`v3.6.1`)
 
-- **File**: `app/src/main/assets/vrm/lib/three-vrm.module.min.js`
+- **File**: `core/vrm/src/main/assets/vrm/lib/three-vrm.module.min.js`
 - **Copyright**: Copyright (c) 2019-2024 pixiv Inc.
 - **Repository**: https://github.com/pixiv/three-vrm
 - **License**: MIT License

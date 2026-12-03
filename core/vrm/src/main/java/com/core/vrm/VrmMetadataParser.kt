@@ -1,7 +1,8 @@
-package com.core.ai.model
+package com.core.vrm
 
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -65,10 +66,10 @@ object VrmMetadataParser {
         val vrm1 = extensions["VRMC_vrm"] as? JsonObject
         if (vrm1 != null) {
             val meta = vrm1["meta"] as? JsonObject
-            val name = meta?.get("name")?.jsonPrimitive?.contentOrNull?.trim()?.takeIf { it.isNotEmpty() }
+            val name = meta?.get("name")?.jsonPrimitive?.stringOrNull()?.trim()?.takeIf { it.isNotEmpty() }
             val authors = runCatching {
                 meta?.get("authors")?.jsonArray
-                    ?.mapNotNull { it.jsonPrimitive.contentOrNull?.trim()?.takeIf { s -> s.isNotEmpty() } }
+                    ?.mapNotNull { it.jsonPrimitive.stringOrNull()?.trim()?.takeIf { s -> s.isNotEmpty() } }
                     ?.joinToString(" / ")
                     ?.takeIf { it.isNotEmpty() }
             }.getOrNull()
@@ -78,8 +79,8 @@ object VrmMetadataParser {
         val vrm0 = extensions["VRM"] as? JsonObject
         if (vrm0 != null) {
             val meta = vrm0["meta"] as? JsonObject
-            val title = meta?.get("title")?.jsonPrimitive?.contentOrNull?.trim()?.takeIf { it.isNotEmpty() }
-            val author = meta?.get("author")?.jsonPrimitive?.contentOrNull?.trim()?.takeIf { it.isNotEmpty() }
+            val title = meta?.get("title")?.jsonPrimitive?.stringOrNull()?.trim()?.takeIf { it.isNotEmpty() }
+            val author = meta?.get("author")?.jsonPrimitive?.stringOrNull()?.trim()?.takeIf { it.isNotEmpty() }
             return VrmMetadata(specVersion = "0.x", title = title, author = author)
         }
 
@@ -98,5 +99,4 @@ object VrmMetadataParser {
     }
 }
 
-private val kotlinx.serialization.json.JsonPrimitive.contentOrNull: String?
-    get() = if (isString) content else null
+private fun JsonPrimitive.stringOrNull(): String? = if (isString) content else null

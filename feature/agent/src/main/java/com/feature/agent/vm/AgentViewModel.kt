@@ -7,8 +7,8 @@ import com.core.ai.factory.AIFactory
 import com.core.ai.model.ChatMessage
 import com.core.ai.model.Friend
 import com.core.ai.model.GatewayModel
-import com.core.ai.model.Live2DSkinCatalog
 import com.core.ai.model.ModelCost
+import com.core.avatar.AvatarCatalog
 import com.core.ai.model.ModelCosts
 import com.core.ai.model.ModelPrice
 import com.core.ai.model.ModelPriceRefresher
@@ -104,7 +104,7 @@ class AgentViewModel(application: Application) : BaseViewModel(application) {
             val live2dEnabled = runCatching { uiPreferences.isLive2dEnabled() }.getOrDefault(true)
             val defaultSkinId = runCatching { uiPreferences.defaultLive2dSkinId() }.getOrNull()
             val live2dSkins = withContext(Dispatchers.IO) {
-                runCatching { Live2DSkinCatalog.all(application) }.getOrDefault(emptyList())
+                runCatching { AvatarCatalog.all(application) }.getOrDefault(emptyList())
             }
             _uiState.update {
                 it.copy(
@@ -114,9 +114,9 @@ class AgentViewModel(application: Application) : BaseViewModel(application) {
                 )
             }
             viewModelScope.launch {
-                Live2DSkinCatalog.version.drop(1).collect {
+                AvatarCatalog.version.drop(1).collect {
                     val refreshed = withContext(Dispatchers.IO) {
-                        runCatching { Live2DSkinCatalog.all(application) }.getOrDefault(emptyList())
+                        runCatching { AvatarCatalog.all(application) }.getOrDefault(emptyList())
                     }
                     _uiState.update { it.copy(live2dSkins = refreshed) }
                 }

@@ -12,6 +12,7 @@ android {
 
 dependencies {
     implementation(project(":core:ai"))
+    implementation(project(":core:avatar"))
     implementation(project(":core:common"))
     // 报错文案要带上「是哪个模型」：404 的原文只有 getReadableMessage 知道，
     // 拼提示的 withModelHint 也放在 network 里，不在这里另写一份

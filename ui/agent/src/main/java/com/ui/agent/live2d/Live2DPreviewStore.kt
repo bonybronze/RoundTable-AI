@@ -5,7 +5,7 @@ import android.content.pm.PackageManager
 import android.graphics.BitmapFactory
 import android.os.Build
 import android.util.Base64
-import com.core.ai.model.Live2DSkin
+import com.core.avatar.AvatarSkin
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -29,7 +29,7 @@ object Live2DPreviewStore {
 
     fun observe(): StateFlow<Map<String, String>> = _paths.asStateFlow()
 
-    suspend fun warmUp(context: Context, skins: List<Live2DSkin>) {
+    suspend fun warmUp(context: Context, skins: List<AvatarSkin>) {
         val appCtx = context.applicationContext
         val stamp = buildStamp(appCtx)
         withContext(Dispatchers.IO) {
@@ -51,7 +51,7 @@ object Live2DPreviewStore {
 
     suspend fun saveSnapshot(
         context: Context,
-        skin: Live2DSkin,
+        skin: AvatarSkin,
         dataUrl: String
     ): String? {
         val encoded = dataUrl.substringAfter("base64,", "").trim()
@@ -87,10 +87,25 @@ object Live2DPreviewStore {
         }
     }
 
+    /** 清理指定皮套在缓存目录中的预览缩略图（本地模型删除时顺手回收）。 */
+    suspend fun evict(context: Context, skinId: String) {
+        val appCtx = context.applicationContext
+        withContext(Dispatchers.IO) {
+            val dir = File(appCtx.cacheDir, DIR_NAME)
+            val safePrefix = "${sanitize(skinId)}_"
+            if (dir.isDirectory) {
+                dir.listFiles()?.forEach { old ->
+                    if (old.name.startsWith(safePrefix)) old.delete()
+                }
+            }
+            _paths.update { it - skinId }
+        }
+    }
+
     internal fun sanitize(id: String): String =
         id.replace(Regex("[^a-zA-Z0-9_-]"), "_").ifBlank { "skin" }
 
-    private fun fileFor(dir: File, skin: Live2DSkin, stamp: String): File {
+    private fun fileFor(dir: File, skin: AvatarSkin, stamp: String): File {
         val key = Integer.toHexString(("${skin.modelPath}|$stamp").hashCode())
         return File(dir, "${sanitize(skin.id)}_$key.png")
     }

@@ -3,8 +3,8 @@ package com.feature.agent.contract
 import com.core.ai.model.ChatMessage
 import com.core.ai.model.Friend
 import com.core.ai.model.GatewayModel
-import com.core.ai.model.Live2DSkin
 import com.core.ai.model.ModelPrice
+import com.core.avatar.AvatarSkin
 import com.core.repository.settings.AIProviderCatalog
 import com.feature.agent.model.Provider
 import com.ui.agent.data.UIBalanceState
@@ -71,8 +71,8 @@ data class AgentUiState(
     val loaded: Boolean = false,
     /** 是否启用 Live2D 虚拟形象分屏模式。 */
     val live2dEnabled: Boolean = true,
-    /** 应用内置 Live2D 皮套目录（自动从 assets/live2d 发现，不支持用户上传）。 */
-    val live2dSkins: List<Live2DSkin> = emptyList(),
+    /** 可用角色形象目录（来自 :core:live2d 与 :core:vrm 扩展模块）。 */
+    val live2dSkins: List<AvatarSkin> = emptyList(),
     /** 全局默认内置皮套 id；null 表示跟随目录中的默认项。 */
     val defaultLive2dSkinId: String? = null,
     /**

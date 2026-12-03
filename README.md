@@ -192,16 +192,16 @@ flowchart LR
 - **直接导入或社区下载 `.vrm`（无需 Fork / 重编译）**：在 1:1 聊天顶栏或创建/编辑智能体页打开「选择角色形象」，可直接点 **「社区下载」**（一键拉取开源示例 / 粘贴社区 `.vrm` 或 `.zip` HTTPS 直链 / 跳转 VRoid Hub 与 BOOTH）或点 **「导入 .vrm/.zip」** 从手机导入 `.vrm` 或 BOOTH 常见的 `.zip` 模型压缩包（自动解压识别其中的 `.vrm`、解析名称与作者并保存至应用私有目录，由 Three.js + `@pixiv/three-vrm` MIT 开源引擎离线驱动，**即使未配置 Live2D Cubism Core 也可直接使用**）。
 
 > [!IMPORTANT]
-> **Live2D Cubism Core 许可说明**：受 Live2D 官方专有软件许可协议约束，源码仓库**不包含** `live2dcubismcore.min.js`。直接拉取仓库编译时应用仍可正常构建与运行：Live2D 皮套会自动隐藏，而 VRM 3D 渲染与本地 `.vrm` 导入功能开箱即用；如需同时启用 Live2D 渲染，请按 [app/src/main/assets/live2d/core/README.md](app/src/main/assets/live2d/core/README.md) 从官网下载 Cubism SDK for Web 后接入本机路径。
+> **Live2D Cubism Core 许可说明**：受 Live2D 官方专有软件许可协议约束，源码仓库**不包含** `live2dcubismcore.min.js`。直接拉取仓库编译时应用仍可正常构建与运行：Live2D 皮套会自动隐藏，而 VRM 3D 渲染与本地 `.vrm` 导入功能开箱即用；如需同时启用 Live2D 渲染，请按 [core/live2d/src/main/assets/live2d/core/README.md](core/live2d/src/main/assets/live2d/core/README.md) 从官网下载 Cubism SDK for Web 后接入本机路径。
 
 <details>
 <summary><b>🧩 Fork 开发者指南：内置自定义 Live2D 模型 & VRM 表情映射说明</b></summary>
 
 1. **导出要求**：使用 **Live2D Cubism 3 / 4 / 5** 导出的模型包（含 `.model3.json`、`.moc3` 与贴图文件夹；不支持老版 Cubism 2 `.moc`）。
 2. **目录命名限制**：文件夹名与 `.model3.json` 文件名仅可使用字母、数字、`_`、`-` 和 `/`（需满足 `player.html` 的白名单正则 `^[A-Za-z0-9_\-\/]+\.model3\.json$`，避免中文、空格或 `..`）。
-3. **放入资产目录**：将模型文件夹复制到 `app/src/main/assets/live2d/` 下（深度 1–3 层，避开 `core/` 与 `lib/`），例如：
+3. **放入资产目录**：将模型文件夹复制到 `core/live2d/src/main/assets/live2d/` 下（深度 1–3 层，避开 `core/` 与 `lib/`），例如：
    ```text
-   app/src/main/assets/live2d/model_mychar/
+   core/live2d/src/main/assets/live2d/model_mychar/
    ├── mychar.model3.json
    ├── mychar.moc3
    ├── mychar.2048/
@@ -209,7 +209,7 @@ flowchart LR
    ├── preview.png          # 可选：缺失时选皮套面板会自动抓拍半身透明预览图
    └── skin.json            # 可选：自定义展示名称、分类、副标题与标签
    ```
-   可选 `skin.json`（或统一登记在 [app/src/main/assets/live2d/skins.json](app/src/main/assets/live2d/skins.json)）格式示例：
+   可选 `skin.json`（或统一登记在 [core/live2d/src/main/assets/live2d/skins.json](core/live2d/src/main/assets/live2d/skins.json)）格式示例：
    ```json
    {
      "id": "mychar",
@@ -222,7 +222,7 @@ flowchart LR
    }
    ```
 4. **表情与参数驱动（`F01`–`F12`）**：
-   - 若模型自带 `.exp3.json` 表情文件并命名为 `F01`–`F12`，引擎会直接触发对应表情文件；若无 `.exp3.json`，[player.html](app/src/main/assets/live2d/player.html) 会自动通过标准 Cubism 参数（`ParamAngleX/Y/Z`、`ParamBodyAngleX/Y/Z`、`ParamBreath`、`ParamMouthOpenY`、`ParamMouthForm`、`ParamEyeLOpen/ROpen`、`ParamEyeLSmile/RSmile`、`ParamBrowLY/RY/LAngle/RAngle`、`ParamEyeBallX/Y`）进行程序化差分驱动。
+   - 若模型自带 `.exp3.json` 表情文件并命名为 `F01`–`F12`，引擎会直接触发对应表情文件；若无 `.exp3.json`，[player.html](core/live2d/src/main/assets/live2d/player.html) 会自动通过标准 Cubism 参数（`ParamAngleX/Y/Z`、`ParamBodyAngleX/Y/Z`、`ParamBreath`、`ParamMouthOpenY`、`ParamMouthForm`、`ParamEyeLOpen/ROpen`、`ParamEyeLSmile/RSmile`、`ParamBrowLY/RY/LAngle/RAngle`、`ParamEyeBallX/Y`）进行程序化差分驱动。
 
    | 表情码 | 对应语义情绪 | 表情码 | 对应语义情绪 |
    | :---: | :--- | :---: | :--- |
@@ -346,6 +346,16 @@ flowchart TB
     FR --> CCOM
     FW --> CCOM
     FU --> CCOM
+
+    FA --> CAVA["core:avatar · 形象目录与引擎 SPI"]
+    FW --> CAVA
+    UA --> CAVA
+    UC --> CAVA
+    APP --> CAVA
+    APP --> CL2D["core:live2d · Live2D 引擎与资产"]
+    APP --> CVRM["core:vrm · VRM 3D 引擎与导入"]
+    CL2D -. ServiceLoader .-> CAVA
+    CVRM -. ServiceLoader .-> CAVA
 ```
 
 | 分层 | 模块 | 核心职责 |
@@ -359,13 +369,14 @@ flowchart TB
 | **表现层** | `ui:common` | Atelier 昼夜 & Starry 星光双主题体系、`UIAvatar`、Markdown 气泡、通用弹窗 |
 | | `ui:home` / `agent` / `room` / `werewolf` / `undercover` | 对应模块 Jetpack Compose 页面、手势裁剪、双列牌桌、思考气泡与时间线回放 |
 | **基础层** | `core:ai` / `tts` / `persona` / `repository` / `network` / `common` | 统一 `IAI` 接口、TTS 引擎、纯 Kotlin 人格库、Room 数据库、脱敏 Ktor 客户端 |
+| | `core:avatar` / `core:live2d` / `core:vrm` | 引擎无关形象目录与 `ServiceLoader` SPI、Live2D Web 运行时与内置模型、VRM 3D 解析与本地/ZIP 导入 |
 
 ---
 
 ## 🚀 构建与测试
 
 - **工具链**：Gradle toolchain 目标为 **JDK 21**（配置见 `gradle/gradle-daemon-jvm.properties`），`minSdk = 24`，`targetSdk = 36`，Android SDK 路径由本地 `local.properties` 提供。
-- **Live2D 运行时（可选）**：如需打包启用 Live2D 的 APK，需先按 [app/src/main/assets/live2d/core/README.md](app/src/main/assets/live2d/core/README.md) 放置 `live2dcubismcore.min.js`，或在 `local.properties` 中设置 `LIVE2D_CORE_JS=...`。不配置亦可正常编译并通过全部测试，且 **VRM 3D 本地模型导入不依赖 Cubism Core，可直接运行**。
+- **Live2D 运行时（可选）**：如需打包启用 Live2D 的 APK，需先按 [core/live2d/src/main/assets/live2d/core/README.md](core/live2d/src/main/assets/live2d/core/README.md) 放置 `live2dcubismcore.min.js`，或在 `local.properties` 中设置 `LIVE2D_CORE_JS=...`。不配置亦可正常编译并通过全部测试，且 **VRM 3D 本地模型导入不依赖 Cubism Core，可直接运行**。
 - **签名打包**：在已 `.gitignore` 忽略的 `local.properties` 中填入 `RELEASE_STORE_FILE`、`RELEASE_KEY_ALIAS`、`RELEASE_STORE_PASSWORD`、`RELEASE_KEY_PASSWORD`，即可执行 `./gradlew :app:assembleRelease` 生成已签名 Release APK。
 
 ```bash
@@ -373,7 +384,7 @@ flowchart TB
 ./gradlew :app:assembleDebug
 ./gradlew :app:assembleRelease
 
-# 运行全量单元测试（共 165 个测试套件、1310 条用例）
+# 运行全量单元测试（共 168 个测试套件、1314 条用例）
 ./gradlew testDebugUnitTest
 ```
 

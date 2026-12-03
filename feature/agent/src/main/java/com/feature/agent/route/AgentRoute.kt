@@ -11,7 +11,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.core.persona.PersonaCatalog
-import com.core.ai.model.Live2DSkinCatalog
+import com.core.avatar.AvatarCatalog
 import com.core.ai.model.ModelPrices
 import com.core.ai.model.VoiceCatalog
 import com.core.repository.settings.AIProviderCatalog
@@ -199,7 +199,7 @@ fun AgentRoute(
                     onRefreshBalance = { viewModel.loadBalance(friend.brand, friend.model) },
                     onEdit = { screen = AgentScreen.Edit(friend.id) },
                     voiceLabel = VoiceCatalog.labelOf(friend.ttsConfigId, friend.voiceId),
-                    live2dSkinLabel = Live2DSkinCatalog.displayLabel(
+                    live2dSkinLabel = AvatarCatalog.displayLabel(
                         skins = state.live2dSkins,
                         friendSkinId = friend.live2dSkinId,
                         defaultSkinId = state.defaultLive2dSkinId
