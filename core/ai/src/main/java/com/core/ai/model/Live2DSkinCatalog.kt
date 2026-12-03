@@ -84,7 +84,8 @@ object Live2DSkinCatalog {
     private const val LOCAL_VRM_DIR = "vrm_models"
     private const val LOCAL_PATH_PREFIX = "local/"
     private const val LOCAL_VRM_FILENAME = "avatar.vrm"
-    private const val MAX_LOCAL_VRM_BYTES = 200L * 1024L * 1024L
+    private const val MAX_LOCAL_VRM_MB = 500
+    private const val MAX_LOCAL_VRM_BYTES = MAX_LOCAL_VRM_MB.toLong() * 1024L * 1024L
     private const val MAX_VRM_PER_ZIP = 6
     private val SKIP_DIRS = setOf("core", "lib")
     private val PREVIEW_CANDIDATES = listOf("preview.png", "preview.webp", "preview.jpg", "icon.png")
@@ -215,7 +216,7 @@ object Live2DSkinCatalog {
                         }
                         val totalBytes = nextConn.contentLengthLong.coerceAtLeast(-1L)
                         if (totalBytes > MAX_LOCAL_VRM_BYTES) {
-                            throw IllegalArgumentException("模型文件超过 200 MB 上限")
+                            throw IllegalArgumentException("模型文件超过 $MAX_LOCAL_VRM_MB MB 上限")
                         }
                         val copied = nextConn.inputStream.use { input ->
                             copyStreamToFile(input, tmpFile, totalBytes, onProgress)
@@ -267,7 +268,7 @@ object Live2DSkinCatalog {
             if (n < 0) break
             total += n
             if (total > MAX_LOCAL_VRM_BYTES) {
-                throw IllegalArgumentException("模型文件超过 200 MB 上限")
+                throw IllegalArgumentException("模型文件超过 $MAX_LOCAL_VRM_MB MB 上限")
             }
             output.write(buf, 0, n)
             if (total - lastReported >= 65_536L || (totalBytes > 0L && total >= totalBytes)) {
@@ -344,7 +345,7 @@ object Live2DSkinCatalog {
                                 entryBytes += n
                                 totalExtractedBytes += n
                                 if (totalExtractedBytes > MAX_LOCAL_VRM_BYTES) {
-                                    throw IllegalArgumentException("压缩包解压体积超过 200 MB 上限")
+                                    throw IllegalArgumentException("压缩包解压体积超过 $MAX_LOCAL_VRM_MB MB 上限")
                                 }
                                 out.write(buf, 0, n)
                             }
