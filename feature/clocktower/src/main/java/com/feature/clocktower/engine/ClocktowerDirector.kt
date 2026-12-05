@@ -947,11 +947,13 @@ class ClocktowerDirector(
             } else {
                 streamJob()
             }
-            pacing.record(seat, clock() - started, TurnKind.SPEECH, timedOut = false, hidden = false)
+            val isHidden = isWhisper || table.game.phase.isNight
+            pacing.record(seat, clock() - started, TurnKind.SPEECH, timedOut = false, hidden = isHidden)
         } catch (t: Throwable) {
             if (t is CancellationException) throw t
             if (t.isTimeoutLike()) {
-                pacing.recordTimeout(seat, clock() - started, TurnKind.SPEECH, hidden = false)
+                val isHidden = isWhisper || table.game.phase.isNight
+                pacing.recordTimeout(seat, clock() - started, TurnKind.SPEECH, hidden = isHidden)
             } else if (content.isEmpty()) {
                 throw t
             }

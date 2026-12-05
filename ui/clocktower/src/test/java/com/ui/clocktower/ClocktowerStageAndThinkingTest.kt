@@ -6,7 +6,9 @@ import com.ui.clocktower.data.UIClocktowerLiveBubble
 import com.ui.clocktower.data.UIClocktowerSeat
 import com.ui.clocktower.data.UIClocktowerTableState
 import com.ui.clocktower.data.UIClocktowerWaiting
+import com.ui.clocktower.data.formatClocktowerSpent
 import com.ui.common.table.UITableThinkingTail
+import com.ui.common.table.UITableTokens
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -156,5 +158,42 @@ class ClocktowerStageAndThinkingTest {
         val lines = UITableThinkingTail.lines(text)
         assertTrue(lines.isNotEmpty())
         assertTrue(text.endsWith(lines.last()))
+    }
+
+    @Test
+    fun `单座思考气泡可见性可单独覆盖全局开关`() {
+        val offGlobal = baseState().copy(
+            showThinking = false,
+            effectiveShowThinking = false,
+            bubbleVisible = mapOf(2 to true, 3 to false),
+        )
+        assertFalse(offGlobal.isBubbleVisibleForSeat(1))
+        assertTrue(offGlobal.isBubbleVisibleForSeat(2))
+        assertFalse(offGlobal.isBubbleVisibleForSeat(3))
+
+        val onGlobal = baseState().copy(
+            showThinking = true,
+            effectiveShowThinking = true,
+            bubbleVisible = mapOf(2 to false),
+        )
+        assertTrue(onGlobal.isBubbleVisibleForSeat(1))
+        assertFalse(onGlobal.isBubbleVisibleForSeat(2))
+    }
+
+    @Test
+    fun `耗时格式化与关键公开事件解析正确`() {
+        assertEquals("—", formatClocktowerSpent(0L))
+        assertEquals("不到 1s", formatClocktowerSpent(200L))
+        assertEquals("12s", formatClocktowerSpent(12_100L))
+        assertEquals("2 分 05 秒", formatClocktowerSpent(125_000L))
+
+        val peaceful = UIClocktowerBubble("1", 2, null, null, kind = UIClocktowerBubbleKind.STORYTELLER, text = "第2天黎明：平安夜，无人死亡。")
+        assertEquals(UITableTokens.HealGreen, parseClocktowerKeyEvent(peaceful)?.second)
+
+        val death = UIClocktowerBubble("2", 2, null, null, kind = UIClocktowerBubbleKind.STORYTELLER, text = "3号玩家倒下了。")
+        assertEquals(UITableTokens.FateRed, parseClocktowerKeyEvent(death)?.second)
+
+        val speech = UIClocktowerBubble("3", 2, 1, "1号", kind = UIClocktowerBubbleKind.SPEECH, text = "3号玩家倒下了，我要盘一下。")
+        assertNull(parseClocktowerKeyEvent(speech))
     }
 }

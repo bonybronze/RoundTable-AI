@@ -1,6 +1,8 @@
 package com.feature.clocktower.route
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -9,11 +11,14 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.core.ai.probe.ApiCheckState
 import com.core.avatar.AvatarCatalog
 import com.core.avatar.AvatarSkin
+import com.core.table.SeatTiming
+import com.core.table.TableTurnLimit
 import com.core.table.TableVisibility
 import com.feature.clocktower.engine.ClocktowerHumanRequest
 import com.feature.clocktower.engine.ClocktowerMessage
@@ -25,8 +30,10 @@ import com.feature.clocktower.game.ClocktowerSetupRules
 import com.feature.clocktower.game.ClocktowerTeam
 import com.feature.clocktower.vm.ClocktowerViewModel
 import com.ui.clocktower.UIClocktowerHistoryScreen
+import com.ui.clocktower.UIClocktowerPaceSheet
 import com.ui.clocktower.UIClocktowerReviewScreen
 import com.ui.clocktower.UIClocktowerSetupScreen
+import com.ui.clocktower.UIClocktowerSwapSeatDialog
 import com.ui.clocktower.UIClocktowerTableScreen
 import com.ui.clocktower.data.UIClocktowerApiState
 import com.ui.clocktower.data.UIClocktowerBubble
@@ -35,15 +42,20 @@ import com.ui.clocktower.data.UIClocktowerFriend
 import com.ui.clocktower.data.UIClocktowerHumanAction
 import com.ui.clocktower.data.UIClocktowerLiveBubble
 import com.ui.clocktower.data.UIClocktowerOption
+import com.ui.clocktower.data.UIClocktowerPace
 import com.ui.clocktower.data.UIClocktowerRecord
 import com.ui.clocktower.data.UIClocktowerRetryPrompt
 import com.ui.clocktower.data.UIClocktowerReviewState
 import com.ui.clocktower.data.UIClocktowerSeat
+import com.ui.clocktower.data.UIClocktowerSeatPace
+import com.ui.clocktower.data.UIClocktowerSwapCandidate
 import com.ui.clocktower.data.UIClocktowerTableState
 import com.ui.clocktower.data.UIClocktowerTeam
 import com.ui.clocktower.data.UIClocktowerTimeOfDay
+import com.ui.clocktower.data.UIClocktowerTurnLimit
 import com.ui.clocktower.data.UIClocktowerWaiting
 import com.ui.clocktower.data.UIClocktowerWhisperPair
+import com.ui.clocktower.data.formatClocktowerSpent
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.text.SimpleDateFormat
@@ -74,8 +86,13 @@ fun ClocktowerRoute(
     val speakingSeat by viewModel.speakingSeat.collectAsState()
     val speechBusy by viewModel.speechBusy.collectAsState()
     val showThinking by viewModel.showThinking.collectAsState()
-    val hiddenThinkingSeats by viewModel.hiddenThinkingSeats.collectAsState()
+    val bubbleVisible by viewModel.bubbleVisible.collectAsState()
+    val seatThinking by viewModel.seatThinking.collectAsState()
     val pacingLimit by viewModel.pacingLimit.collectAsState()
+    val pacingThinkingOff by viewModel.pacingThinkingOff.collectAsState()
+    val pacingPublicThinkingOff by viewModel.pacingPublicThinkingOff.collectAsState()
+    val pacingTimings by viewModel.pacingTimings.collectAsState()
+    val dayDraft by viewModel.dayDraft.collectAsState()
     val context = LocalContext.current
     val catalogVersion by AvatarCatalog.version.collectAsState()
     val live2dSkins by produceState(initialValue = emptyList<AvatarSkin>(), context, catalogVersion) {
@@ -93,6 +110,8 @@ fun ClocktowerRoute(
 
     var nav by remember { mutableStateOf(ClocktowerNav.History) }
     var pendingEnter by remember { mutableStateOf(false) }
+    var showPaceSheet by remember { mutableStateOf(false) }
+    var swappingSeat by remember { mutableStateOf<Int?>(null) }
 
     LaunchedEffect(Unit) { viewModel.refresh() }
     LaunchedEffect(launchSetupSignal) {
@@ -109,17 +128,21 @@ fun ClocktowerRoute(
     }
 
     val handleBack: () -> Unit = {
-        when (nav) {
-            ClocktowerNav.Review -> {
+        when {
+            swappingSeat != null -> swappingSeat = null
+            showPaceSheet -> showPaceSheet = false
+            nav == ClocktowerNav.Review -> {
                 viewModel.closeRecord()
                 nav = if (state.table != null) ClocktowerNav.Table else ClocktowerNav.History
             }
-            ClocktowerNav.Table -> {
+            nav == ClocktowerNav.Table -> {
+                showPaceSheet = false
+                swappingSeat = null
                 viewModel.leaveTable()
                 nav = ClocktowerNav.History
             }
-            ClocktowerNav.Setup -> nav = ClocktowerNav.History
-            ClocktowerNav.History -> onExit()
+            nav == ClocktowerNav.Setup -> nav = ClocktowerNav.History
+            else -> onExit()
         }
     }
     BackHandler(onBack = handleBack)
@@ -195,11 +218,14 @@ fun ClocktowerRoute(
             },
             probing = probing,
             starting = starting,
+            speechOn = autoSpeak,
+            speechReady = speechReady,
             error = setupError,
             onBack = { nav = ClocktowerNav.History },
             onProbeAll = { viewModel.probeAll(true) },
             onCancelStart = viewModel::cancelStart,
             onDismissError = viewModel::clearSetupError,
+            onSpeechChange = viewModel::setAutoSpeak,
             onStart = { selectedIds, humanPlays, limitKey, forcedRoleKey, customPrompt ->
                 pendingEnter = true
                 viewModel.startNewGame(selectedIds, humanPlays, limitKey, forcedRoleKey, customPrompt)
@@ -226,7 +252,7 @@ fun ClocktowerRoute(
                 autoSpeak = autoSpeak,
                 speechReady = speechReady,
                 showThinking = showThinking,
-                hiddenThinkingSeats = hiddenThinkingSeats,
+                bubbleVisible = bubbleVisible,
                 speakingSeat = speakingSeat,
                 speechBusy = speechBusy,
                 decisionSeconds = pacingLimit.decisionSeconds,
@@ -235,23 +261,90 @@ fun ClocktowerRoute(
                 modelByFriendId = modelByFriendId,
                 skinPaths = skinPaths,
             )
-            UIClocktowerTableScreen(
-                state = uiTable,
-                onBack = handleBack,
-                onToggleAutoSpeak = viewModel::toggleAutoSpeak,
-                onToggleShowThinking = viewModel::toggleShowThinking,
-                onHideThinkingBubble = viewModel::hideThinkingBubble,
-                onNudgeThinking = viewModel::nudgeThinking,
-                onOpenReview = {
-                    val gid = state.gameId
-                    if (gid != null) viewModel.openRecord(gid)
-                },
-                onRetryDecision = viewModel::resolveRetry,
-                onSubmitTarget = viewModel::submitHumanTarget,
-                onSubmitPair = viewModel::submitHumanPair,
-                onSubmitVote = viewModel::submitHumanVote,
-                onSubmitText = viewModel::submitHumanText,
-            )
+            Box(modifier = Modifier.fillMaxSize()) {
+                UIClocktowerTableScreen(
+                    state = uiTable,
+                    onBack = handleBack,
+                    onToggleAutoSpeak = viewModel::toggleAutoSpeak,
+                    onToggleShowThinking = viewModel::toggleShowThinking,
+                    onHideThinkingBubble = { seat -> viewModel.setBubbleVisible(seat, false) },
+                    onNudgeThinking = viewModel::nudgeThinking,
+                    onOpenReview = {
+                        val gid = state.gameId
+                        if (gid != null) viewModel.openRecord(gid)
+                    },
+                    onRetryDecision = viewModel::resolveRetry,
+                    onOpenSettings = { showPaceSheet = true },
+                    onSwapRetrySeat = { seat -> swappingSeat = seat },
+                    dayDraft = dayDraft,
+                    onDayDraftChange = viewModel::updateDraft,
+                    onSubmitTarget = viewModel::submitHumanTarget,
+                    onSubmitPair = viewModel::submitHumanPair,
+                    onSubmitVote = viewModel::submitHumanVote,
+                    onSubmitText = viewModel::submitHumanText,
+                )
+                if (showPaceSheet) {
+                    val pace = buildClocktowerPace(
+                        table = table,
+                        finished = state.finished,
+                        running = state.running,
+                        limit = pacingLimit,
+                        thinkingOff = pacingThinkingOff,
+                        publicThinkingOff = pacingPublicThinkingOff,
+                        timings = pacingTimings,
+                        seatThinking = seatThinking,
+                        bubbleVisible = bubbleVisible,
+                        showThinking = showThinking,
+                        modelByFriendId = modelByFriendId,
+                        userAvatarPath = userAvatarPath,
+                    )
+                    val observerOrEnded = uiTable.spectating || state.finished
+                    UIClocktowerPaceSheet(
+                        pace = pace,
+                        onLimitChange = { uiLim ->
+                            viewModel.setTurnLimit(uiLim.name)
+                        },
+                        onToggleThinking = viewModel::setSeatThinking,
+                        speechOn = autoSpeak,
+                        speechReady = speechReady,
+                        onSpeechChange = viewModel::setAutoSpeak,
+                        bubbleOn = uiTable.effectiveShowThinking,
+                        bubbleToggleEnabled = !observerOrEnded,
+                        onBubbleChange = viewModel::setShowThinking,
+                        onSeatBubbleChange = viewModel::setBubbleVisible,
+                        onRequestSwapSeat = if (!state.finished) {
+                            { seat ->
+                                showPaceSheet = false
+                                swappingSeat = seat
+                            }
+                        } else null,
+                        onDismiss = { showPaceSheet = false },
+                    )
+                }
+                swappingSeat?.let { targetSeat ->
+                    val oldPlayer = table.game.findPlayer(targetSeat)
+                    val usedIds = table.game.players.filter { !it.isHuman }.map { it.friendId }.toSet()
+                    val candidates = friends.filter { it.id !in usedIds }.map { f ->
+                        UIClocktowerSwapCandidate(
+                            id = f.id,
+                            name = f.name,
+                            model = "${f.brand} · ${f.model}",
+                            reachable = apiChecks[f.id]?.state == ApiCheckState.OK,
+                        )
+                    }
+                    UIClocktowerSwapSeatDialog(
+                        seat = targetSeat,
+                        oldName = oldPlayer?.name ?: "${targetSeat}号",
+                        oldModel = oldPlayer?.let { modelByFriendId[it.friendId] }.orEmpty(),
+                        candidates = candidates,
+                        onConfirm = { newFriendId ->
+                            viewModel.swapSeatInGame(targetSeat, newFriendId)
+                            swappingSeat = null
+                        },
+                        onDismiss = { swappingSeat = null },
+                    )
+                }
+            }
         }
 
         ClocktowerNav.Review -> {
@@ -282,7 +375,7 @@ private fun mapTableState(
     autoSpeak: Boolean,
     speechReady: Boolean,
     showThinking: Boolean,
-    hiddenThinkingSeats: Set<Int>,
+    bubbleVisible: Map<Int, Boolean>,
     speakingSeat: Int?,
     speechBusy: Boolean,
     decisionSeconds: Int,
@@ -462,7 +555,7 @@ private fun mapTableState(
 
     val liveBubble = visibleLive?.let { l ->
         val p = game.findPlayer(l.seat)
-        val allowReasoning = effectiveShowThinking && l.seat !in hiddenThinkingSeats
+        val allowReasoning = bubbleVisible[l.seat] ?: effectiveShowThinking
         val maskWhisperText = game.phase == ClocktowerPhase.DAY_WHISPER &&
             activePairSeats != null &&
             !canSeeActiveWhisper
@@ -556,7 +649,7 @@ private fun mapTableState(
         speechReady = speechReady,
         showThinking = showThinking,
         effectiveShowThinking = effectiveShowThinking,
-        hiddenThinkingSeats = hiddenThinkingSeats,
+        bubbleVisible = bubbleVisible,
         speakingSeat = visibleSpeakingSeat,
         speechBusy = speechBusy,
         decisionSeconds = decisionSeconds,
@@ -642,6 +735,65 @@ private fun ClocktowerTeam.toUiTeam(): UIClocktowerTeam = when (this) {
     ClocktowerTeam.OUTSIDER -> UIClocktowerTeam.OUTSIDER
     ClocktowerTeam.MINION -> UIClocktowerTeam.MINION
     ClocktowerTeam.DEMON -> UIClocktowerTeam.DEMON
+}
+
+private fun buildClocktowerPace(
+    table: ClocktowerTable,
+    finished: Boolean,
+    running: Boolean,
+    limit: TableTurnLimit,
+    thinkingOff: Set<Int>,
+    publicThinkingOff: Set<Int>,
+    timings: Map<Int, SeatTiming>,
+    seatThinking: Map<Int, Boolean>,
+    bubbleVisible: Map<Int, Boolean>,
+    showThinking: Boolean,
+    modelByFriendId: Map<String, String>,
+    userAvatarPath: String?,
+): UIClocktowerPace {
+    val game = table.game
+    val humanSeat = game.players.firstOrNull { it.isHuman }?.seat
+    val observerOrEnded = humanSeat == null || finished
+    val maskHiddenTimings = !observerOrEnded && !showThinking
+    val offSet = if (maskHiddenTimings) publicThinkingOff else thinkingOff
+    val defaultBubble = observerOrEnded || showThinking
+    var totalTimeouts = 0
+    val seatPaces = game.players.sortedBy { it.seat }.map { p ->
+        val t = timings[p.seat]
+        val lastMs = if (maskHiddenTimings) (t?.dayLastMs ?: 0L) else (t?.lastMs ?: 0L)
+        val avgMs = if (maskHiddenTimings) (t?.dayAverageMs ?: 0L) else (t?.averageMs ?: 0L)
+        val turns = if (maskHiddenTimings) (t?.dayTurns ?: 0) else (t?.turns ?: 0)
+        val timeouts = if (maskHiddenTimings) (t?.dayTimeouts ?: 0) else (t?.timeouts ?: 0)
+        totalTimeouts += timeouts
+        val off = p.seat in offSet
+        UIClocktowerSeatPace(
+            seat = p.seat,
+            name = p.name,
+            avatarPath = if (p.isHuman) userAvatarPath else p.avatarPath,
+            thinkingOn = !p.isHuman && (seatThinking[p.seat] ?: true) && !off,
+            thinkingAvailable = !p.isHuman && !off,
+            lastLabel = lastMs.takeIf { it > 0L }?.let(::formatClocktowerSpent),
+            averageLabel = avgMs.takeIf { turns > 0 && it > 0L }?.let(::formatClocktowerSpent),
+            timeoutCount = timeouts,
+            eliminated = !p.alive,
+            bubbleVisible = bubbleVisible[p.seat] ?: defaultBubble,
+            isHuman = p.isHuman,
+            model = if (p.isHuman) "" else modelByFriendId[p.friendId].orEmpty(),
+        )
+    }
+    return UIClocktowerPace(
+        limit = limit.toUiLimit(),
+        seats = seatPaces,
+        running = running && !finished,
+        totalTimeouts = totalTimeouts,
+    )
+}
+
+private fun TableTurnLimit.toUiLimit(): UIClocktowerTurnLimit = when (this) {
+    TableTurnLimit.FAST -> UIClocktowerTurnLimit.FAST
+    TableTurnLimit.RELAXED -> UIClocktowerTurnLimit.RELAXED
+    TableTurnLimit.UNLIMITED -> UIClocktowerTurnLimit.UNLIMITED
+    else -> UIClocktowerTurnLimit.STANDARD
 }
 
 private fun formatTime(ts: Long): String {

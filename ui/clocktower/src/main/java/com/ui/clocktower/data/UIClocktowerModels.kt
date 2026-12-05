@@ -173,12 +173,95 @@ data class UIClocktowerTableState(
     val showThinking: Boolean,
     val effectiveShowThinking: Boolean = spectating || finished || showThinking,
     val hiddenThinkingSeats: Set<Int> = emptySet(),
+    val bubbleVisible: Map<Int, Boolean> = emptyMap(),
     val speakingSeat: Int? = null,
     val speechBusy: Boolean = false,
     val decisionSeconds: Int = 0,
     val speechSeconds: Int = 0,
     val totalTokensText: String,
+) {
+    fun isBubbleVisibleForSeat(seat: Int): Boolean =
+        bubbleVisible[seat] ?: (effectiveShowThinking && seat !in hiddenThinkingSeats)
+}
+
+enum class UIClocktowerTurnLimit(val label: String, val hint: String) {
+    FAST("快速", "决策 30 秒 / 发言 60 秒"),
+    STANDARD("标准", "决策 60 秒 / 发言 90 秒"),
+    RELAXED("宽松", "决策 120 秒 / 发言 150 秒"),
+    UNLIMITED("不限", "仅受网络超时约束"),
+    ;
+
+    val consequence: String
+        get() = if (this == UNLIMITED) {
+            "不设上限：单个慢模型可能让整局停顿较久"
+        } else {
+            "超时按兜底继续；同一座位连续两次超时会自动关闭本局深度思考"
+        }
+}
+
+enum class UIClocktowerPlayerMark(
+    val short: String,
+    val label: String,
+    val hostile: Boolean = false,
+) {
+    GOOD("好", "善良"),
+    TOWNSFOLK("民", "镇民"),
+    OUTSIDER("外", "外来者"),
+    FORTUNE_TELLER("占", "占卜师"),
+    EMPATH("共", "共情者"),
+    UNDERTAKER("葬", "送葬者"),
+    MONK("僧", "僧侣"),
+    SLAYER("猎", "猎手"),
+    SAINT("圣", "圣徒"),
+    DRUNK("醉", "酒鬼"),
+    SUSPECT("疑", "存疑", hostile = true),
+    MINION("爪", "爪牙", hostile = true),
+    POISONER("毒", "投毒者", hostile = true),
+    IMP("魔", "小恶魔", hostile = true),
+}
+
+data class UIClocktowerSeatPace(
+    val seat: Int,
+    val name: String,
+    val avatarPath: String? = null,
+    val thinkingOn: Boolean,
+    val thinkingAvailable: Boolean,
+    val lastLabel: String? = null,
+    val averageLabel: String? = null,
+    val timeoutCount: Int = 0,
+    val eliminated: Boolean = false,
+    val bubbleVisible: Boolean = true,
+    val isHuman: Boolean = false,
+    val model: String = "",
 )
+
+data class UIClocktowerPace(
+    val limit: UIClocktowerTurnLimit,
+    val seats: List<UIClocktowerSeatPace> = emptyList(),
+    val running: Boolean = false,
+    val totalTimeouts: Int = 0,
+)
+
+data class UIClocktowerSwapCandidate(
+    val id: String,
+    val name: String,
+    val model: String,
+    val reachable: Boolean = false,
+)
+
+fun formatClocktowerSpent(ms: Long): String {
+    if (ms <= 0L) return "—"
+    val seconds = (ms + 500L) / 1000L
+    return when {
+        seconds < 1L -> "不到 1s"
+        seconds < 60L -> "${seconds}s"
+        else -> {
+            val minutes = seconds / 60L
+            val rest = seconds % 60L
+            if (rest == 0L) "$minutes 分" else "$minutes 分 ${rest.toString().padStart(2, '0')} 秒"
+        }
+    }
+}
 
 data class UIClocktowerReviewState(
     val id: String,

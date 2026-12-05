@@ -23,6 +23,7 @@ import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
@@ -57,6 +58,8 @@ internal fun ClocktowerTurnPanel(
     textColor: Color,
     dimColor: Color,
     surface: Color,
+    draftText: String = "",
+    onDraftChange: (String) -> Unit = {},
     onSubmitTarget: (Int?) -> Unit,
     onSubmitPair: (Int, Int) -> Unit,
     onSubmitVote: (Boolean) -> Unit,
@@ -309,7 +312,12 @@ internal fun ClocktowerTurnPanel(
             }
 
             is UIClocktowerHumanAction.Speak -> {
-                var input by rememberSaveable(action.title) { mutableStateOf("") }
+                var input by rememberSaveable(action.title) { mutableStateOf(draftText) }
+                LaunchedEffect(action, draftText) {
+                    if (input.isEmpty() && draftText.isNotEmpty()) {
+                        input = draftText
+                    }
+                }
                 Text(
                     text = action.title,
                     fontSize = 13.5.sp,
@@ -338,7 +346,10 @@ internal fun ClocktowerTurnPanel(
                         }
                         BasicTextField(
                             value = input,
-                            onValueChange = { input = it },
+                            onValueChange = {
+                                input = it
+                                onDraftChange(it)
+                            },
                             textStyle = TextStyle(fontSize = 13.5.sp, color = textColor),
                             cursorBrush = SolidColor(accent),
                             modifier = Modifier.fillMaxWidth(),
@@ -353,6 +364,7 @@ internal fun ClocktowerTurnPanel(
                             .clickable {
                                 val sent = input.trim().ifEmpty { "我先听大家盘一下信息。" }
                                 input = ""
+                                onDraftChange("")
                                 onSubmitText(sent)
                             },
                         contentAlignment = Alignment.Center,
@@ -366,6 +378,66 @@ internal fun ClocktowerTurnPanel(
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+internal fun ClocktowerDraftDock(
+    draft: String,
+    night: Boolean,
+    textColor: Color,
+    dimColor: Color,
+    surface: Color,
+    hint: String = "先记两句发言思路，轮到你会自动填上...",
+    onDraftChange: (String) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val dockShape = RoundedCornerShape(topStart = UIRadiusCard, topEnd = UIRadiusCard)
+    val ctrlFill = if (night) UITableTokens.NightControlFill else UITableTokens.DayControlFill
+    val ctrlBorder = if (night) UITableTokens.NightControlBorder else UITableTokens.DayControlBorder
+    val accent = if (night) UITableTokens.SelfBlueNight else UITableTokens.SelfBlue
+
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .shadow(10.dp, dockShape, ambientColor = UIShadowSoft, spotColor = UIShadowSoft)
+            .clip(dockShape)
+            .background(surface)
+            .pageInsetsBottom()
+            .padding(horizontal = 14.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Text(
+            text = "草稿",
+            fontSize = 11.sp,
+            fontWeight = FontWeight.SemiBold,
+            color = dimColor,
+        )
+        Box(
+            modifier = Modifier
+                .weight(1f)
+                .clip(RoundedCornerShape(50))
+                .background(ctrlFill)
+                .border(0.75.dp, ctrlBorder, RoundedCornerShape(50))
+                .padding(horizontal = 14.dp, vertical = 9.dp),
+        ) {
+            if (draft.isEmpty()) {
+                Text(
+                    text = hint,
+                    fontSize = 12.5.sp,
+                    color = dimColor.copy(alpha = 0.68f),
+                )
+            }
+            BasicTextField(
+                value = draft,
+                onValueChange = onDraftChange,
+                textStyle = TextStyle(fontSize = 13.sp, color = textColor),
+                cursorBrush = SolidColor(accent),
+                maxLines = 2,
+                modifier = Modifier.fillMaxWidth(),
+            )
         }
     }
 }

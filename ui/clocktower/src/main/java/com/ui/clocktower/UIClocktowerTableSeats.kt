@@ -55,6 +55,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.ui.clocktower.data.UIClocktowerPlayerMark
 import com.ui.clocktower.data.UIClocktowerSeat
 import com.ui.clocktower.data.UIClocktowerTableState
 import com.ui.clocktower.data.UIClocktowerTeam
@@ -70,6 +71,7 @@ internal fun ClocktowerSeatColumns(
     dimColor: Color,
     surface: Color,
     anchors: MutableMap<Int, Offset>,
+    manualMarks: Map<Int, UIClocktowerPlayerMark> = emptyMap(),
     onSeatClick: (UIClocktowerSeat) -> Unit,
     selectedCenterMode: ClocktowerCenterMode,
     onCenterModeChange: (ClocktowerCenterMode) -> Unit,
@@ -78,6 +80,7 @@ internal fun ClocktowerSeatColumns(
     modifier: Modifier = Modifier,
 ) {
     val ordered = remember(state.seats) { state.seats.sortedBy { it.seat } }
+    val activeMarks = if (!state.spectating && !state.finished) manualMarks else emptyMap()
     val split = (ordered.size + 1) / 2
     val left = remember(ordered) { ordered.take(split) }
     val right = remember(ordered) { ordered.drop(split) }
@@ -226,6 +229,7 @@ internal fun ClocktowerSeatColumns(
                 anchors = anchors,
                 focusedSeat = spotlightSeatNum,
                 scrollTargetSeat = state.live?.seat ?: spotlightSeatNum,
+                manualMarks = activeMarks,
                 onSeatClick = onSeatClick,
             )
 
@@ -271,6 +275,7 @@ internal fun ClocktowerSeatColumns(
                 dimColor = dimColor,
                 anchors = anchors,
                 focusedSeat = spotlightSeatNum,
+                manualMarks = activeMarks,
                 onSeatClick = onSeatClick,
                 modifier = Modifier
                     .width(UITableTokens.ColumnWidth)
@@ -314,6 +319,7 @@ internal fun ClocktowerSeatColumns(
                 dimColor = dimColor,
                 anchors = anchors,
                 focusedSeat = spotlightSeatNum,
+                manualMarks = activeMarks,
                 onSeatClick = onSeatClick,
                 modifier = Modifier
                     .width(UITableTokens.ColumnWidth)
@@ -332,6 +338,7 @@ private fun ClocktowerSeatStrip(
     anchors: MutableMap<Int, Offset>,
     focusedSeat: Int?,
     scrollTargetSeat: Int?,
+    manualMarks: Map<Int, UIClocktowerPlayerMark> = emptyMap(),
     onSeatClick: (UIClocktowerSeat) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -363,6 +370,7 @@ private fun ClocktowerSeatStrip(
                     focused = focusedSeat == seat.seat,
                     dimmedByCamera = focusedSeat != null && focusedSeat != seat.seat && seat.alive,
                     tileWidth = 56.dp,
+                    manualMark = manualMarks[seat.seat],
                     onAnchor = { offset -> anchors[seat.seat] = offset },
                     onClick = { onSeatClick(seat) },
                 )
@@ -387,6 +395,7 @@ private fun ClocktowerSeatStrip(
                     focused = focusedSeat == seat.seat,
                     dimmedByCamera = focusedSeat != null && focusedSeat != seat.seat && seat.alive,
                     tileWidth = 58.dp,
+                    manualMark = manualMarks[seat.seat],
                     onAnchor = { offset -> anchors[seat.seat] = offset },
                     onClick = { onSeatClick(seat) },
                 )
@@ -403,6 +412,7 @@ private fun ClocktowerSeatColumn(
     dimColor: Color,
     anchors: MutableMap<Int, Offset>,
     focusedSeat: Int?,
+    manualMarks: Map<Int, UIClocktowerPlayerMark> = emptyMap(),
     onSeatClick: (UIClocktowerSeat) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -440,6 +450,7 @@ private fun ClocktowerSeatColumn(
                         dimColor = dimColor,
                         focused = focusedSeat == seat.seat,
                         dimmedByCamera = focusedSeat != null && focusedSeat != seat.seat && seat.alive,
+                        manualMark = manualMarks[seat.seat],
                         onAnchor = { offset -> anchors[seat.seat] = offset },
                         onClick = { onSeatClick(seat) },
                     )
@@ -458,6 +469,7 @@ private fun ClocktowerSeatTile(
     focused: Boolean = false,
     dimmedByCamera: Boolean = false,
     tileWidth: Dp = UITableTokens.ColumnWidth,
+    manualMark: UIClocktowerPlayerMark? = null,
     onAnchor: (Offset) -> Unit,
     onClick: () -> Unit,
 ) {
@@ -651,6 +663,44 @@ private fun ClocktowerSeatTile(
                         fontSize = 8.sp,
                         fontWeight = FontWeight.Bold,
                         color = if (night) Color(0xFF0A2E26) else Color.White,
+                    )
+                }
+                manualMark != null -> Box(
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .size(16.dp)
+                        .background(
+                            if (manualMark.hostile) UITableTokens.VoteRed else if (night) UITableTokens.SelfBlueNight else UITableTokens.SelfBlue,
+                            CircleShape,
+                        )
+                        .border(1.2.dp, badgeRim, CircleShape),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = manualMark.short,
+                        fontSize = 8.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = if (!manualMark.hostile && night) Color(0xFF0A1424) else Color.White,
+                    )
+                }
+            }
+            if (manualMark != null && (seat.isKnownEvilMate || seat.poisoned || (!seat.alive && seat.ghostVoteAvailable))) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .size(16.dp)
+                        .background(
+                            if (manualMark.hostile) UITableTokens.VoteRed else if (night) UITableTokens.SelfBlueNight else UITableTokens.SelfBlue,
+                            CircleShape,
+                        )
+                        .border(1.2.dp, badgeRim, CircleShape),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = manualMark.short,
+                        fontSize = 8.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = if (!manualMark.hostile && night) Color(0xFF0A1424) else Color.White,
                     )
                 }
             }

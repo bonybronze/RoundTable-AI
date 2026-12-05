@@ -33,9 +33,11 @@ import com.feature.clocktower.store.ClocktowerGameSummary
 import com.feature.clocktower.store.ClocktowerStore
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
 data class ClocktowerRecordView(
@@ -66,8 +68,14 @@ class ClocktowerViewModel(application: Application) : AndroidViewModel(applicati
     private val _showThinking = MutableStateFlow(false)
     val showThinking: StateFlow<Boolean> = _showThinking.asStateFlow()
 
-    private val _hiddenThinkingSeats = MutableStateFlow<Set<Int>>(emptySet())
-    val hiddenThinkingSeats: StateFlow<Set<Int>> = _hiddenThinkingSeats.asStateFlow()
+    private val _bubbleVisible = MutableStateFlow<Map<Int, Boolean>>(emptyMap())
+    val bubbleVisible: StateFlow<Map<Int, Boolean>> = _bubbleVisible.asStateFlow()
+
+    private val _seatThinking = MutableStateFlow<Map<Int, Boolean>>(emptyMap())
+    val seatThinking: StateFlow<Map<Int, Boolean>> = _seatThinking.asStateFlow()
+
+    private val _dayDraft = MutableStateFlow("")
+    val dayDraft: StateFlow<String> = _dayDraft.asStateFlow()
 
     private val _friends = MutableStateFlow<List<Friend>>(emptyList())
     val friends: StateFlow<List<Friend>> = _friends.asStateFlow()
@@ -106,6 +114,9 @@ class ClocktowerViewModel(application: Application) : AndroidViewModel(applicati
     val state: StateFlow<ClocktowerUiState> = controller.state
     val retryPrompt: StateFlow<TableRetryPrompt?> = controller.retryCoordinator.prompt
     val pacingLimit = controller.pacing.limit
+    val pacingThinkingOff = controller.pacing.thinkingOff
+    val pacingPublicThinkingOff = controller.pacing.publicThinkingOff
+    val pacingTimings = controller.pacing.timings
 
     init {
         viewModelScope.launch {
@@ -203,7 +214,11 @@ class ClocktowerViewModel(application: Application) : AndroidViewModel(applicati
             }
             speechPlayer.stop(clearQueue = true)
             speechPlayer.reset(0)
-            _hiddenThinkingSeats.value = emptySet()
+            _bubbleVisible.value = emptyMap()
+            _dayDraft.value = ""
+            _seatThinking.value = roster.mapIndexed { idx, p ->
+                (idx + 1) to (!p.isHuman && (friendById[p.friendId]?.thinkingEnabled == true))
+            }.toMap()
             configureSeatVoices(pickedFriends, humanPlays)
             try {
                 controller.startNew(
@@ -246,8 +261,12 @@ class ClocktowerViewModel(application: Application) : AndroidViewModel(applicati
             }
             speechPlayer.stop(clearQueue = true)
             speechPlayer.reset(snap.table.transcript.size)
-            _hiddenThinkingSeats.value = emptySet()
-            configureSeatVoices(aiPlayers, snap.table.game.players.any { it.isHuman })
+            _bubbleVisible.value = emptyMap()
+            _dayDraft.value = ""
+            _seatThinking.value = snap.table.game.players.associate { p ->
+                p.seat to (!p.isHuman && (friendById[p.friendId]?.thinkingEnabled == true))
+            }
+            configureSeatVoicesByPlayers(snap.table.game.players)
             try {
                 controller.resume(id)
             } catch (ce: CancellationException) {
@@ -297,16 +316,88 @@ class ClocktowerViewModel(application: Application) : AndroidViewModel(applicati
     }
 
     fun toggleAutoSpeak() {
+        setAutoSpeak(!speechPlayer.autoSpeak.value)
+    }
+
+    fun setAutoSpeak(enabled: Boolean) {
         val size = state.value.table?.transcript?.size ?: 0
-        speechPlayer.setAutoSpeak(!speechPlayer.autoSpeak.value, size)
+        speechPlayer.setAutoSpeak(enabled, size)
     }
 
     fun toggleShowThinking() {
         _showThinking.value = !_showThinking.value
     }
 
-    fun hideThinkingBubble(seat: Int) {
-        _hiddenThinkingSeats.value = _hiddenThinkingSeats.value + seat
+    fun setShowThinking(enabled: Boolean) {
+        _showThinking.value = enabled
+    }
+
+    fun hideThinkingBubble(seat: Int) = setBubbleVisible(seat, false)
+
+    fun setBubbleVisible(seat: Int, visible: Boolean) {
+        _bubbleVisible.update { it + (seat to visible) }
+    }
+
+    fun setTurnLimit(limitName: String) {
+        viewModelScope.launch {
+            controller.updateLimitAndSave(limitName)
+        }
+    }
+
+    fun setSeatThinking(seat: Int, on: Boolean) {
+        viewModelScope.launch {
+            controller.setSeatThinking(seat, on)
+        }
+    }
+
+    fun updateDraft(text: String) {
+        _dayDraft.value = text
+    }
+
+    fun swapSeatInGame(seat: Int, newFriendId: String) {
+        val previous = playJob
+        playJob = viewModelScope.launch {
+            previous?.cancelAndJoin()
+            controller.retryCoordinator.cancelAll()
+            speechPlayer.stop(clearQueue = true)
+            val currentTable = controller.state.value.table ?: return@launch
+            if (currentTable.game.isFinished) return@launch
+            val oldPlayer = currentTable.game.players.firstOrNull { it.seat == seat } ?: return@launch
+            if (oldPlayer.isHuman) return@launch
+
+            val targetFriend = friendById[newFriendId] ?: run {
+                _historyError.value = "换人的好友资料找不到了，请重试"
+                return@launch
+            }
+            if (currentTable.game.players.any { it.friendId == newFriendId }) {
+                _historyError.value = "${targetFriend.name} 已经在这局里了，请换一位不在场上的好友"
+                return@launch
+            }
+
+            val updatedPlayers = currentTable.game.players.map { p ->
+                if (p.seat == seat) {
+                    p.copy(
+                        friendId = targetFriend.id,
+                        name = targetFriend.name,
+                        avatarPath = targetFriend.avatarPath,
+                    )
+                } else {
+                    p
+                }
+            }
+            val newTable = currentTable.copy(game = currentTable.game.copy(players = updatedPlayers))
+            controller.pacing.resetSeat(seat)
+            _seatThinking.update { it + (seat to targetFriend.thinkingEnabled) }
+            configureSeatVoicesByPlayers(updatedPlayers)
+            speechPlayer.reset(newTable.transcript.size)
+            try {
+                controller.swapSeatAndResume(newTable)
+            } catch (ce: CancellationException) {
+                throw ce
+            } finally {
+                refreshSummaries()
+            }
+        }
     }
 
     fun nudgeThinking() = controller.nudgeThinking()
@@ -344,6 +435,16 @@ class ClocktowerViewModel(application: Application) : AndroidViewModel(applicati
         val offset = if (humanPlays) 2 else 1
         val voiceMap = friends.mapIndexed { idx, f -> (idx + offset) to f.voiceId }.toMap()
         val cfgMap = friends.mapIndexed { idx, f -> (idx + offset) to f.ttsConfigId }.toMap()
+        speechPlayer.configureVoices(voiceMap, cfgMap)
+    }
+
+    private fun configureSeatVoicesByPlayers(players: List<ClocktowerPlayer>) {
+        val voiceMap = players.mapNotNull { p ->
+            if (p.isHuman) null else friendById[p.friendId]?.let { p.seat to it.voiceId }
+        }.toMap()
+        val cfgMap = players.mapNotNull { p ->
+            if (p.isHuman) null else friendById[p.friendId]?.let { p.seat to it.ttsConfigId }
+        }.toMap()
         speechPlayer.configureVoices(voiceMap, cfgMap)
     }
 

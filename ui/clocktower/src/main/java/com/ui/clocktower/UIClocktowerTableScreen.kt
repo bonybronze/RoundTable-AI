@@ -20,12 +20,14 @@ import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.ui.clocktower.data.UIClocktowerPlayerMark
 import com.ui.clocktower.data.UIClocktowerSeat
 import com.ui.clocktower.data.UIClocktowerTableState
 import com.ui.clocktower.data.UIClocktowerTeam
@@ -57,6 +59,10 @@ fun UIClocktowerTableScreen(
     onNudgeThinking: () -> Unit,
     onOpenReview: () -> Unit,
     onRetryDecision: (Boolean) -> Unit,
+    onOpenSettings: (() -> Unit)? = null,
+    onSwapRetrySeat: ((Int) -> Unit)? = null,
+    dayDraft: String = "",
+    onDayDraftChange: ((String) -> Unit)? = null,
     onSubmitTarget: (Int?) -> Unit,
     onSubmitPair: (Int, Int) -> Unit,
     onSubmitVote: (Boolean) -> Unit,
@@ -116,6 +122,7 @@ fun UIClocktowerTableScreen(
 
     var showGrimoire by remember { mutableStateOf(false) }
     var inspectingSeat by remember { mutableStateOf<UIClocktowerSeat?>(null) }
+    val manualMarks = remember(rosterKey) { mutableStateMapOf<Int, UIClocktowerPlayerMark>() }
 
     Box(modifier = Modifier.fillMaxSize()) {
         UITableBackdrop(dayness = dayness, duskness = duskness, darkTheme = appDark)
@@ -140,6 +147,7 @@ fun UIClocktowerTableScreen(
                 onOpenGrimoire = if (canOpenGrimoire) ({ showGrimoire = true }) else null,
                 onToggleThinking = if (!state.spectating && !state.finished) onToggleShowThinking else null,
                 onToggleSpeak = onToggleAutoSpeak,
+                onOpenSettings = onOpenSettings,
                 onBack = onBack,
             )
 
@@ -173,6 +181,7 @@ fun UIClocktowerTableScreen(
                     retry = retry,
                     night = night,
                     onRetry = onRetryDecision,
+                    onSwapSeat = onSwapRetrySeat?.let { cb -> { cb(retry.seat) } },
                 )
             }
 
@@ -187,6 +196,7 @@ fun UIClocktowerTableScreen(
                 dimColor = dimColor,
                 surface = glassSurface,
                 anchors = seatAnchors,
+                manualMarks = manualMarks,
                 onSeatClick = { inspectingSeat = it },
                 selectedCenterMode = effectiveCenterMode,
                 onCenterModeChange = { mode ->
@@ -211,18 +221,34 @@ fun UIClocktowerTableScreen(
                     onOpenReview = onOpenReview,
                 )
             } else {
-                state.humanAction?.let { action ->
-                    ClocktowerTurnPanel(
-                        action = action,
-                        night = night,
-                        textColor = textColor,
-                        dimColor = dimColor,
-                        surface = glassSurface,
-                        onSubmitTarget = onSubmitTarget,
-                        onSubmitPair = onSubmitPair,
-                        onSubmitVote = onSubmitVote,
-                        onSubmitText = onSubmitText,
-                    )
+                val selfAlive = state.seats.firstOrNull { it.seat == state.selfSeat }?.alive == true
+                when {
+                    state.humanAction != null -> {
+                        val action = state.humanAction
+                        ClocktowerTurnPanel(
+                            action = action,
+                            night = night,
+                            textColor = textColor,
+                            dimColor = dimColor,
+                            surface = glassSurface,
+                            draftText = dayDraft,
+                            onDraftChange = onDayDraftChange ?: {},
+                            onSubmitTarget = onSubmitTarget,
+                            onSubmitPair = onSubmitPair,
+                            onSubmitVote = onSubmitVote,
+                            onSubmitText = onSubmitText,
+                        )
+                    }
+                    !state.spectating && selfAlive && state.running && onDayDraftChange != null -> {
+                        ClocktowerDraftDock(
+                            draft = dayDraft,
+                            night = night,
+                            textColor = textColor,
+                            dimColor = dimColor,
+                            surface = glassSurface,
+                            onDraftChange = onDayDraftChange,
+                        )
+                    }
                 }
             }
         }
@@ -235,8 +261,7 @@ fun UIClocktowerTableScreen(
         val anchor = live?.let { seatAnchors[it.seat] }
         if (live != null &&
             anchor != null &&
-            state.effectiveShowThinking &&
-            live.seat !in state.hiddenThinkingSeats &&
+            state.isBubbleVisibleForSeat(live.seat) &&
             live.reasoning.isNotBlank()
         ) {
             val tokenUsage = if (live.inputTokens > 0 || live.outputTokens > 0) {
@@ -261,6 +286,15 @@ fun UIClocktowerTableScreen(
                 usage = tokenUsage,
             )
         }
+
+        ClocktowerKeyEventBanner(
+            bubbles = state.bubbles,
+            night = night,
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .pageInsetsTop()
+                .padding(top = 56.dp),
+        )
 
         UITableTimeTransition(
             timeOfDay = tableTime,
@@ -325,44 +359,19 @@ fun UIClocktowerTableScreen(
     }
 
     inspectingSeat?.let { s ->
-        val roleText = when {
-            s.trueRoleLabel.isNotBlank() && s.trueRoleLabel != s.apparentRoleLabel ->
-                "${s.trueRoleLabel}（自认：${s.apparentRoleLabel}）"
-            s.trueRoleLabel.isNotBlank() -> s.trueRoleLabel
-            s.apparentRoleLabel.isNotBlank() -> s.apparentRoleLabel
-            else -> "身份未公开"
-        }
-        val subtitle = buildList {
-            add(if (s.alive) "存活中" else if (s.ghostVoteAvailable) "已死亡（幽灵票可用）" else "已死亡（幽灵票已用）")
-            if (s.isOnTheBlock) add("当前在处决台")
-            if (s.modelLabel.isNotBlank()) add(s.modelLabel)
-        }.joinToString(" · ")
-        UIIosDialog(
-            title = "${s.seat} 号 · ${s.name}",
-            subtitle = subtitle,
-            onDismiss = { inspectingSeat = null },
-            actions = {
-                UIDialogDismissButton(text = "知道了", onClick = { inspectingSeat = null })
+        val liveSeat = state.seats.firstOrNull { it.seat == s.seat } ?: s
+        ClocktowerSeatDossierDialog(
+            seat = liveSeat,
+            state = state,
+            night = night,
+            textColor = textColor,
+            dimColor = dimColor,
+            manualMark = manualMarks[liveSeat.seat],
+            onSetMark = { mark ->
+                if (mark == null) manualMarks.remove(liveSeat.seat)
+                else manualMarks[liveSeat.seat] = mark
             },
-        ) {
-            Text(
-                text = "身份状态：$roleText",
-                fontSize = 13.5.sp,
-                color = UIFriendBarTitleColor,
-            )
-            val tags = buildList {
-                if (s.poisoned) add("中毒状态")
-                if (s.isRedHerring) add("占卜师天敌干扰项")
-                if (s.isKnownEvilMate) add("邪恶阵营同伴")
-            }
-            if (tags.isNotEmpty()) {
-                Text(
-                    text = tags.joinToString(" · "),
-                    fontSize = 12.sp,
-                    color = UIFriendBarRed,
-                    modifier = Modifier.padding(top = 4.dp),
-                )
-            }
-        }
+            onDismiss = { inspectingSeat = null },
+        )
     }
 }

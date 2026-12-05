@@ -25,6 +25,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.VolumeOff
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
+import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
@@ -72,6 +73,7 @@ internal fun ClocktowerTopBar(
     onOpenGrimoire: (() -> Unit)?,
     onToggleThinking: (() -> Unit)?,
     onToggleSpeak: () -> Unit,
+    onOpenSettings: (() -> Unit)? = null,
     onBack: () -> Unit,
 ) {
     Row(
@@ -163,6 +165,16 @@ internal fun ClocktowerTopBar(
                 },
                 modifier = Modifier.size(20.dp),
             )
+        }
+        if (onOpenSettings != null) {
+            IconButton(onClick = onOpenSettings, modifier = Modifier.size(36.dp)) {
+                Icon(
+                    imageVector = Icons.Filled.Tune,
+                    contentDescription = "对局设置",
+                    tint = dimColor,
+                    modifier = Modifier.size(20.dp),
+                )
+            }
         }
     }
 }
@@ -395,6 +407,7 @@ internal fun ClocktowerRetryStrip(
     retry: UIClocktowerRetryPrompt,
     night: Boolean,
     onRetry: (Boolean) -> Unit,
+    onSwapSeat: (() -> Unit)? = null,
 ) {
     val bg = if (night) Color(0x99352018) else Color(0xE6FFF2EC)
     val stroke = UITableTokens.VoteRed.copy(alpha = if (night) 0.55f else 0.35f)
@@ -425,6 +438,19 @@ internal fun ClocktowerRetryStrip(
             fontSize = UITableTokens.FsMeta,
             color = textColor.copy(alpha = 0.78f),
         )
+        if (onSwapSeat != null) {
+            Text(
+                text = "换人",
+                modifier = Modifier
+                    .clip(RoundedCornerShape(50))
+                    .border(0.7.dp, textColor.copy(alpha = 0.4f), RoundedCornerShape(50))
+                    .clickable(onClick = onSwapSeat)
+                    .padding(horizontal = 9.dp, vertical = 4.dp),
+                fontSize = UITableTokens.FsMeta,
+                fontWeight = FontWeight.Medium,
+                color = textColor,
+            )
+        }
         Text(
             text = "重发",
             modifier = Modifier

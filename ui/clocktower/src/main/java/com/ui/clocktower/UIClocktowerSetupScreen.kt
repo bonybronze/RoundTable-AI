@@ -25,6 +25,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -84,11 +86,14 @@ fun UIClocktowerSetupScreen(
     distributionSummaryForCount: (Int) -> String,
     probing: Boolean,
     starting: Boolean,
+    speechOn: Boolean = true,
+    speechReady: Boolean = true,
     error: String?,
     onBack: () -> Unit,
     onProbeAll: () -> Unit,
     onCancelStart: () -> Unit,
     onDismissError: () -> Unit,
+    onSpeechChange: (Boolean) -> Unit = {},
     onStart: (
         selectedFriendIds: List<String>,
         humanPlays: Boolean,
@@ -404,6 +409,41 @@ fun UIClocktowerSetupScreen(
                             textStyle = TextStyle(fontSize = 13.5.sp, lineHeight = 20.sp, color = UIFriendBarTitleColor),
                             cursorBrush = SolidColor(UIFriendBarTagTextBlue),
                             modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
+
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .uiCard(shape = RoundedCornerShape(UIRadiusCard))
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "朗读发言",
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = UIFriendBarTitleColor,
+                            )
+                            Text(
+                                text = if (speechReady) {
+                                    "公开发言与说书人公告按不同角色声线自动朗读"
+                                } else {
+                                    "语音引擎未就绪，打开将重试初始化"
+                                },
+                                fontSize = 11.5.sp,
+                                color = UIFriendBarItemSubtitleColor,
+                            )
+                        }
+                        Spacer(Modifier.width(10.dp))
+                        Switch(
+                            checked = speechOn,
+                            onCheckedChange = onSpeechChange,
+                            colors = SwitchDefaults.colors(
+                                checkedThumbColor = Color.White,
+                                checkedTrackColor = UIFriendBarTagTextBlue,
+                            ),
                         )
                     }
                 }

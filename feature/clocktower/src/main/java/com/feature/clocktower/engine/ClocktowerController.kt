@@ -101,6 +101,41 @@ class ClocktowerController(
         _state.update { it.copy(limitName = limitName) }
     }
 
+    suspend fun updateLimitAndSave(limitName: String) {
+        setLimit(limitName)
+        val cur = _state.value
+        val id = cur.gameId ?: return
+        val t = cur.table ?: return
+        store.save(id, t, createdAt, cur.customPrompt, limitName, pacing.allThinkingOff)
+    }
+
+    suspend fun setSeatThinking(seat: Int, on: Boolean) {
+        pacing.setThinking(seat, on)
+        val cur = _state.value
+        val id = cur.gameId ?: return
+        val t = cur.table ?: return
+        store.save(id, t, createdAt, cur.customPrompt, cur.limitName, pacing.allThinkingOff)
+    }
+
+    suspend fun swapSeatAndResume(newTable: ClocktowerTable) {
+        val cur = _state.value
+        val id = cur.gameId ?: return
+        if (newTable.game.isFinished) return
+        store.save(id, newTable, createdAt, cur.customPrompt, cur.limitName, pacing.allThinkingOff)
+        _state.update {
+            it.copy(
+                table = newTable,
+                progress = null,
+                live = null,
+                humanRequest = null,
+                running = true,
+                finished = false,
+                error = null,
+            )
+        }
+        runLoop(id, newTable, cur.customPrompt, cur.limitName)
+    }
+
     fun nudgeThinking() = pacing.nudge()
 
     private suspend fun runLoop(
