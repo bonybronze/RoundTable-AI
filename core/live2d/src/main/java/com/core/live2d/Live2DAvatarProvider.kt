@@ -35,7 +35,9 @@ class Live2DAvatarProvider : AvatarEngineProvider {
     override fun openAsset(context: Context, urlPath: String): AvatarAssetStream? {
         if (!urlPath.startsWith(URL_PREFIX)) return null
         val relative = urlPath.removePrefix(URL_PREFIX).trimStart('/')
-        if (relative.isEmpty() || relative.contains("..")) return null
+        if (relative.isEmpty() || relative.contains('\\')) return null
+        val segments = relative.split('/')
+        if (segments.any { it.isEmpty() || it == "." || it == ".." }) return null
         val mime = AvatarCatalog.mimeOf(relative)
         val encoding = if (mime.startsWith("text/") || mime.endsWith("javascript") || mime.endsWith("json")) {
             "UTF-8"

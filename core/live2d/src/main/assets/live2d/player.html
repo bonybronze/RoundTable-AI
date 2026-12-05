@@ -56,12 +56,32 @@
   "use strict";
 
   var DEFAULT_MODEL_URL = "model_deepseek_fish/deepseek_fish.model3.json";
+
+  function isSafeModelPath(raw) {
+    if (!raw || typeof raw !== "string") return false;
+    var p = raw.trim();
+    if (!p || p.charAt(0) === "/" || p.indexOf("\\") >= 0) return false;
+    if (p.indexOf("://") >= 0 || p.indexOf("?") >= 0 || p.indexOf("#") >= 0) return false;
+    if (/[\u0000-\u001F\u007F]/.test(p)) return false;
+    var segs = p.split("/");
+    for (var i = 0; i < segs.length; i++) {
+      if (!segs[i] || segs[i] === "." || segs[i] === "..") return false;
+    }
+    return /\.model3\.json$/i.test(p);
+  }
+
+  function encodeModelUrl(raw) {
+    return raw.trim().split("/").map(function (seg) {
+      return encodeURIComponent(seg);
+    }).join("/");
+  }
+
   var queryModel = "";
   var isPreviewMode = false;
   try {
     var qs = new URLSearchParams(window.location.search);
     var rawModel = (qs.get("model") || "").trim();
-    if (/^[A-Za-z0-9_\-\/]+\.model3\.json$/i.test(rawModel) && rawModel.indexOf("..") < 0 && rawModel.charAt(0) !== "/") {
+    if (isSafeModelPath(rawModel)) {
       queryModel = rawModel;
     }
     isPreviewMode = qs.get("mode") === "preview";
@@ -142,14 +162,15 @@
   }
 
   function loadModel(url) {
-    if (!app || destroyed || !url) return Promise.resolve();
+    if (!app || destroyed || !isSafeModelPath(url)) return Promise.resolve();
+    var cleanUrl = url.trim();
     var live2d = window.PIXI && window.PIXI.live2d;
     if (!live2d || !live2d.Live2DModel) {
       fail("pixi-live2d-display 未加载");
       return Promise.resolve();
     }
     var token = ++loadToken;
-    MODEL_URL = url;
+    MODEL_URL = cleanUrl;
     if (model) {
       try { app.stage.removeChild(model); } catch (e) {}
       try { model.destroy({ children: true }); } catch (e) {}
@@ -164,7 +185,7 @@
     speechMix = 0;
     speakPhase = 0;
 
-    return live2d.Live2DModel.from(url, { autoInteract: false })
+    return live2d.Live2DModel.from(encodeModelUrl(cleanUrl), { autoInteract: false })
       .then(function (m) {
         if (destroyed || token !== loadToken) {
           try { m.destroy(); } catch (e) {}
@@ -706,12 +727,15 @@
   };
 
   window.__live2dSetModel = function (nextUrl) {
-    if (!nextUrl || nextUrl === MODEL_URL) return;
+    if (!isSafeModelPath(nextUrl) || nextUrl.trim() === MODEL_URL) return;
     loadModel(nextUrl);
   };
 
   window.__live2dCapture = function (skinId, modelUrl) {
-    if (!app || destroyed || !modelUrl) return;
+    if (!app || destroyed || !isSafeModelPath(modelUrl)) {
+      if (window.__live2dSnapshotError) window.__live2dSnapshotError(skinId, "无效模型路径");
+      return;
+    }
     var live2d = window.PIXI && window.PIXI.live2d;
     if (!live2d || !live2d.Live2DModel) {
       if (window.__live2dSnapshotError) window.__live2dSnapshotError(skinId, "pixi-live2d-display 未加载");
@@ -723,7 +747,7 @@
       try { model.destroy({ children: true }); } catch (e) {}
       model = null;
     }
-    live2d.Live2DModel.from(modelUrl, { autoInteract: false, autoUpdate: false })
+    live2d.Live2DModel.from(encodeModelUrl(modelUrl), { autoInteract: false, autoUpdate: false })
       .then(function (m) {
         if (destroyed || token !== loadToken) {
           try { m.destroy(); } catch (e) {}
