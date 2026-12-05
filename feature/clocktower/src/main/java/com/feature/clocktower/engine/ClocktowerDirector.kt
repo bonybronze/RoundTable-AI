@@ -1016,8 +1016,8 @@ class ClocktowerDirector(
                     phase = ClocktowerPhase.DAY_VOTE,
                     step = 0,
                     total = aliveSeats.size,
-                    seat = nominator,
-                    note = "提名 ${nominee}号陈词",
+                        seat = nominator,
+                        note = "提名${nominee}号陈词",
                 ),
             )
             val prosecution = askFreeText(
@@ -1047,7 +1047,7 @@ class ClocktowerDirector(
                         step = 0,
                         total = aliveSeats.size,
                         seat = nominee,
-                        note = "回应${nominator}号提名·上台辩护",
+                        note = "被${nominator}号提名辩护",
                     ),
                 )
                 val defense = askFreeText(
@@ -1084,7 +1084,7 @@ class ClocktowerDirector(
                 onProgress(
                     ClocktowerProgress(
                         day, ClocktowerPhase.DAY_VOTE, vIdx + 1, eligibleVoters.size,
-                        seat = voter, note = "处决提名${nominee}号 · 目前 ${yesVoters.size}/$reqVotes 票",
+                        seat = voter, note = "投${nominee}号 ${yesVoters.size}/${reqVotes}票",
                     ),
                 )
                 val vote = askVote(

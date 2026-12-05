@@ -11,7 +11,7 @@ enum class ClocktowerPhase(val label: String) {
     DAY_WHISPER("白天私聊"),
     DAY_PUBLIC("广场公聊"),
     DAY_NOMINATION("提名"),
-    DAY_VOTE("顺时针投票"),
+    DAY_VOTE("投票"),
     DUSK_EXECUTION("黄昏处决"),
     OTHER_NIGHT("夜晚"),
     FINISHED("已结束"),
