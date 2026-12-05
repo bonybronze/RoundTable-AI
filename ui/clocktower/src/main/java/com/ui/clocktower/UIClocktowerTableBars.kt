@@ -46,6 +46,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.ui.clocktower.data.UIClocktowerRetryPrompt
 import com.ui.clocktower.data.UIClocktowerTableState
+import com.ui.common.UIAvatar
 import com.ui.common.pageInsetsBottom
 import com.ui.common.table.UITableTokens
 import com.ui.common.theme.UIActionBrush
@@ -259,7 +260,8 @@ internal fun ClocktowerNoteBars(
     val hasBlock = state.onTheBlockSeat != null
     val hasPills = state.selfNotePills.isNotEmpty()
     val hasBluffs = !state.demonBluffsText.isNullOrBlank() && state.spectating
-    if (!hasBlock && !hasPills && !hasBluffs) return
+    val hasWhispers = state.whisperPairsToday.isNotEmpty()
+    if (!hasBlock && !hasPills && !hasBluffs && !hasWhispers) return
 
     val labelAccent = if (state.selfIsEvil) {
         UITableTokens.FateRed
@@ -311,6 +313,14 @@ internal fun ClocktowerNoteBars(
             ClocktowerNotebookPill(
                 dotColor = UITableTokens.Gold,
                 label = state.demonBluffsText,
+                night = night,
+                textColor = textColor,
+            )
+        }
+        if (hasWhispers) {
+            ClocktowerNotebookPill(
+                dotColor = if (night) UITableTokens.SelfBlueNight else UITableTokens.SelfBlue,
+                label = "今日私聊 ${state.whisperPairsToday.joinToString(" · ") { (a, b) -> "${a}↔${b}" }}",
                 night = night,
                 textColor = textColor,
             )
@@ -537,6 +547,112 @@ internal fun ClocktowerTag(text: String, night: Boolean, color: Color) {
         fontWeight = FontWeight.Medium,
         color = color,
     )
+}
+
+@Composable
+internal fun ClocktowerWhisperBanner(
+    state: UIClocktowerTableState,
+    night: Boolean,
+    textColor: Color,
+    dimColor: Color,
+) {
+    val pair = state.activeWhisperPair
+    val isPairing = pair == null && state.phaseLabel == "白天私聊" && state.running && !state.finished
+    if (pair == null && !isPairing) return
+
+    val accent = if (night) UITableTokens.SelfBlueNight else UITableTokens.SelfBlue
+    val bg = if (night) Color(0xCC172133) else Color(0xECF0F5FF)
+    val border = accent.copy(alpha = if (night) 0.52f else 0.34f)
+    val shape = RoundedCornerShape(14.dp)
+
+    if (pair != null) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp)
+                .padding(bottom = 6.dp)
+                .clip(shape)
+                .background(bg)
+                .border(0.85.dp, border, shape)
+                .padding(horizontal = 11.dp, vertical = 7.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            UIAvatar(name = pair.nameA, avatarPath = pair.avatarA, size = 24.dp, shape = CircleShape)
+            Text(
+                text = "${pair.seatA}号 ${pair.nameA}",
+                fontSize = UITableTokens.FsName,
+                fontWeight = FontWeight.SemiBold,
+                color = textColor,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
+            Row(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(50))
+                    .background(accent.copy(alpha = if (night) 0.24f else 0.14f))
+                    .border(0.6.dp, accent.copy(alpha = 0.45f), RoundedCornerShape(50))
+                    .padding(horizontal = 8.dp, vertical = 3.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                ClocktowerThinkingDot(color = accent)
+                Text(
+                    text = if (pair.canSeeContent) "私聊中" else "角落密谈",
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = accent,
+                )
+            }
+            Text(
+                text = "${pair.seatB}号 ${pair.nameB}",
+                fontSize = UITableTokens.FsName,
+                fontWeight = FontWeight.SemiBold,
+                color = textColor,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
+            UIAvatar(name = pair.nameB, avatarPath = pair.avatarB, size = 24.dp, shape = CircleShape)
+        }
+    } else {
+        val waiting = state.waiting
+        val progressText = if (waiting != null && waiting.total > 0) {
+            "自由私聊配对中（${waiting.done}/${waiting.total}）"
+        } else {
+            "自由私聊阶段：玩家正在挑选悄悄话对象…"
+        }
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp)
+                .padding(bottom = 6.dp)
+                .clip(shape)
+                .background(bg)
+                .border(0.85.dp, border, shape)
+                .padding(horizontal = 11.dp, vertical = 7.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            ClocktowerThinkingDot(color = accent)
+            Text(
+                text = progressText,
+                fontSize = UITableTokens.FsMeta,
+                fontWeight = FontWeight.Medium,
+                color = textColor,
+                modifier = Modifier.weight(1f),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                text = "白天私聊",
+                fontSize = 10.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = accent,
+            )
+        }
+    }
 }
 
 @Composable

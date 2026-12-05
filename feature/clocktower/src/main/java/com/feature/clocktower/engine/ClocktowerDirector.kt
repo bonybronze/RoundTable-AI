@@ -410,13 +410,33 @@ class ClocktowerDirector(
             }
         }
 
+        table = table.copy(game = table.game.copy(whisperPairsToday = pairs))
+        if (pairs.isEmpty()) {
+            table = table.appendStoryteller("第 $day 天自由私聊：无人发起私聊，直接进入广场公聊。")
+            onTranscript(table)
+        } else {
+            val pairSummary = pairs.joinToString("、") { (x, y) -> "${x}号↔${y}号" }
+            table = table.appendStoryteller("第 $day 天自由私聊配对：$pairSummary 各自走到一旁低声交谈。")
+            onTranscript(table)
+        }
+
         for ((idx, pair) in pairs.withIndex()) {
             val (a, b) = pair
             val visibility = TableVisibility.Participants(setOf(a, b))
             val bName = table.game.player(b).name
             val aName = table.game.player(a).name
 
-            onProgress(ClocktowerProgress(day, ClocktowerPhase.DAY_WHISPER, idx + 1, pairs.size, seat = a, note = "私聊 $a↔$b"))
+            onProgress(
+                ClocktowerProgress(
+                    day = day,
+                    phase = ClocktowerPhase.DAY_WHISPER,
+                    step = idx + 1,
+                    total = pairs.size,
+                    seat = a,
+                    seats = listOf(a, b),
+                    note = "私聊 ${a}号↔${b}号",
+                ),
+            )
             val msgA = askFreeText(
                 table, a, isWhisper = true,
                 prompt = "你正在和 $b 号「$bName」进行私密悄悄话（旁人听不到，但对方可能转述）。请说一句试探或交换信息的话（35–80字）。",
@@ -431,7 +451,17 @@ class ClocktowerDirector(
             )
             onTranscript(table)
 
-            onProgress(ClocktowerProgress(day, ClocktowerPhase.DAY_WHISPER, idx + 1, pairs.size, seat = b, note = "私聊 $b↔$a"))
+            onProgress(
+                ClocktowerProgress(
+                    day = day,
+                    phase = ClocktowerPhase.DAY_WHISPER,
+                    step = idx + 1,
+                    total = pairs.size,
+                    seat = b,
+                    seats = listOf(a, b),
+                    note = "私聊 ${b}号↔${a}号",
+                ),
+            )
             val msgB = askFreeText(
                 table, b, isWhisper = true,
                 prompt = "$a 号「$aName」刚在私聊中对你说了上述内容（旁人听不到）。请简洁回应一句（35–80字）。",

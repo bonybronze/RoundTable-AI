@@ -187,23 +187,38 @@ fun UITableThinkingBubble(
         val screenWidthPx = with(density) { screenWidth.toPx() }
         val onLeft = anchor.x < screenWidthPx / 2f
 
-        val bubbleLeft = if (onLeft) {
+        val gap = with(density) { 24.dp.toPx() }
+        val minTop = with(density) { UITABLE_MIN_BUBBLE_TOP.toPx() }
+        val placeBelow = (anchor.y - bubbleHeightPx - gap) < minTop
+
+        val bubbleLeft = if (placeBelow) {
+            (anchor.x - bubbleWidthPx / 2f)
+        } else if (onLeft) {
             screenWidthPx * 0.09f
         } else {
             screenWidthPx * 0.91f - bubbleWidthPx
         }.coerceIn(8f, (screenWidthPx - bubbleWidthPx - 8f).coerceAtLeast(8f))
 
-        val gap = with(density) { 24.dp.toPx() }
-        val minTop = with(density) { UITABLE_MIN_BUBBLE_TOP.toPx() }
-        val bubbleTop = (anchor.y - bubbleHeightPx - gap).coerceAtLeast(minTop)
+        val bubbleTop = if (placeBelow) {
+            anchor.y + with(density) { 28.dp.toPx() }
+        } else {
+            (anchor.y - bubbleHeightPx - gap).coerceAtLeast(minTop)
+        }
 
         val tailHalf = with(density) { 6.dp.toPx() }
-        val tailBaseX = if (onLeft) {
-            bubbleLeft + with(density) { 14.dp.toPx() }
-        } else {
-            bubbleLeft + bubbleWidthPx - with(density) { 26.dp.toPx() }
+        val tailBaseX = when {
+            placeBelow -> anchor.x.coerceIn(
+                bubbleLeft + with(density) { 18.dp.toPx() },
+                (bubbleLeft + bubbleWidthPx - with(density) { 18.dp.toPx() }).coerceAtLeast(bubbleLeft + 18f),
+            )
+            onLeft -> bubbleLeft + with(density) { 14.dp.toPx() }
+            else -> bubbleLeft + bubbleWidthPx - with(density) { 26.dp.toPx() }
         }
-        val tailBaseY = bubbleTop + bubbleHeightPx - with(density) { 2.dp.toPx() }
+        val tailBaseY = if (placeBelow) {
+            bubbleTop + with(density) { 2.dp.toPx() }
+        } else {
+            bubbleTop + bubbleHeightPx - with(density) { 2.dp.toPx() }
+        }
         val tailAngle = Math.toDegrees(
             atan2(
                 (anchor.y - tailBaseY).toDouble(),
@@ -214,9 +229,14 @@ fun UITableThinkingBubble(
         Canvas(
             modifier = Modifier
                 .offset {
+                    val yOffset = if (placeBelow) {
+                        tailBaseY
+                    } else {
+                        tailBaseY - with(density) { 2.dp.toPx() }
+                    }
                     IntOffset(
                         (tailBaseX - tailHalf).toInt(),
-                        (tailBaseY - with(density) { 2.dp.toPx() }).toInt(),
+                        yOffset.toInt(),
                     )
                 }
                 .graphicsLayer {

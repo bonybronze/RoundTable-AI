@@ -225,6 +225,7 @@ internal fun ClocktowerSeatColumns(
                 dimColor = dimColor,
                 anchors = anchors,
                 focusedSeat = spotlightSeatNum,
+                scrollTargetSeat = state.live?.seat ?: spotlightSeatNum,
                 onSeatClick = onSeatClick,
             )
 
@@ -236,10 +237,8 @@ internal fun ClocktowerSeatColumns(
                 ClocktowerStagePane(
                     spotlight = spotlight,
                     seats = ordered,
-                    live = state.live,
+                    activeWhisperPair = state.activeWhisperPair,
                     waitingActionLabel = state.waiting?.actionLabel,
-                    allowThinkingBubble = state.effectiveShowThinking,
-                    hiddenThinkingSeats = state.hiddenThinkingSeats,
                     playback = stagePlayback,
                     hideBubbles = showRoundSpeeches,
                     night = night,
@@ -332,14 +331,15 @@ private fun ClocktowerSeatStrip(
     dimColor: Color,
     anchors: MutableMap<Int, Offset>,
     focusedSeat: Int?,
+    scrollTargetSeat: Int?,
     onSeatClick: (UIClocktowerSeat) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     if (seats.isEmpty()) return
     val listState = rememberLazyListState()
-    LaunchedEffect(focusedSeat, seats.size) {
-        if (seats.size > 6 && focusedSeat != null) {
-            val idx = seats.indexOfFirst { it.seat == focusedSeat }
+    LaunchedEffect(scrollTargetSeat, seats.size) {
+        if (seats.size > 6 && scrollTargetSeat != null) {
+            val idx = seats.indexOfFirst { it.seat == scrollTargetSeat }
             if (idx >= 0) {
                 listState.animateScrollToItem((idx - 2).coerceAtLeast(0))
             }
@@ -547,12 +547,13 @@ private fun ClocktowerSeatTile(
             val ring = when {
                 seat.isHuman -> if (night) UITableTokens.SelfBlueNight else UITableTokens.SelfBlue
                 seat.isSpeaking -> activeGlow
+                seat.whisperPartnerSeat != null -> if (night) UITableTokens.SelfBlueNight else UITableTokens.SelfBlue
                 seat.isOnTheBlock -> UITableTokens.VoteRed
                 seat.alive -> if (night) Color(0x38FFFFFF) else Color(0x22FFFFFF)
                 else -> Color.Transparent
             }
             val ringWidth = when {
-                seat.isHuman || seat.isSpeaking || seat.isOnTheBlock -> 2.dp
+                seat.isHuman || seat.isSpeaking || seat.whisperPartnerSeat != null || seat.isOnTheBlock -> 2.dp
                 else -> 1.dp
             }
             val badgeRim = if (night) UITableTokens.NightSurface else Color.White
@@ -569,6 +570,27 @@ private fun ClocktowerSeatTile(
                         else Modifier,
                     ),
             )
+
+            if (seat.whisperPartnerSeat != null) {
+                val whisperColor = if (night) UITableTokens.SelfBlueNight else UITableTokens.SelfBlue
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomStart)
+                        .offset(x = (-3).dp, y = 2.dp)
+                        .clip(RoundedCornerShape(50))
+                        .background(whisperColor)
+                        .border(1.2.dp, badgeRim, RoundedCornerShape(50))
+                        .padding(horizontal = 4.dp, vertical = 1.dp),
+                ) {
+                    Text(
+                        text = "↔${seat.whisperPartnerSeat}",
+                        fontSize = 7.5.sp,
+                        lineHeight = 9.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = if (night) Color(0xFF0A1424) else Color.White,
+                    )
+                }
+            }
 
             if (seat.isOnTheBlock) {
                 Box(

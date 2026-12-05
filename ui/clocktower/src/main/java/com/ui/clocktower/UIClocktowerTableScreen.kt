@@ -157,6 +157,13 @@ fun UIClocktowerTableScreen(
                 textColor = textColor,
             )
 
+            ClocktowerWhisperBanner(
+                state = state,
+                night = night,
+                textColor = textColor,
+                dimColor = dimColor,
+            )
+
             if (state.showThinking && !state.spectating && state.running && !state.finished) {
                 ClocktowerCheatStrip(night = night)
             }
@@ -226,15 +233,11 @@ fun UIClocktowerTableScreen(
             if (thinkingTimerKey != null) System.currentTimeMillis() else 0L
         }
         val anchor = live?.let { seatAnchors[it.seat] }
-        val handledBySkinBubbles = effectiveCenterMode == ClocktowerCenterMode.SKIN_STAGE &&
-            !showRoundSpeeches &&
-            state.seats.firstOrNull { it.seat == live?.seat }?.skinModelPath?.isNotBlank() == true
         if (live != null &&
             anchor != null &&
             state.effectiveShowThinking &&
             live.seat !in state.hiddenThinkingSeats &&
-            live.reasoning.isNotBlank() &&
-            !handledBySkinBubbles
+            live.reasoning.isNotBlank()
         ) {
             val tokenUsage = if (live.inputTokens > 0 || live.outputTokens > 0) {
                 UITableTokenUsage(

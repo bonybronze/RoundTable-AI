@@ -1,14 +1,9 @@
 package com.ui.clocktower
 
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.scaleIn
-import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -53,15 +48,14 @@ import com.ui.clocktower.data.UIClocktowerBubbleKind
 import com.ui.clocktower.data.UIClocktowerLiveBubble
 import com.ui.clocktower.data.UIClocktowerSeat
 import com.ui.clocktower.data.UIClocktowerTableState
+import com.ui.clocktower.data.UIClocktowerWhisperPair
 import com.ui.common.UIAvatar
 import com.ui.common.UIMarkdownText
 import com.ui.common.live2d.Live2DAction
 import com.ui.common.live2d.Live2DFraming
-import com.ui.common.live2d.Live2DHeadAnchor
 import com.ui.common.live2d.Live2DSpeechCue
-import com.ui.common.live2d.MangaSideBubbles
 import com.ui.common.live2d.UILive2DCanvas
-import com.ui.common.live2d.tailThoughtSnippet
+import com.ui.common.table.UITableTokens
 import com.ui.common.theme.UIFriendBarTitleColor
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
@@ -476,10 +470,8 @@ internal fun ClocktowerRoundSpeechOverlayCard(
 internal fun ClocktowerStagePane(
     spotlight: ClocktowerSpotlight?,
     seats: List<UIClocktowerSeat>,
-    live: UIClocktowerLiveBubble?,
+    activeWhisperPair: UIClocktowerWhisperPair?,
     waitingActionLabel: String?,
-    allowThinkingBubble: Boolean,
-    hiddenThinkingSeats: Set<Int>,
     playback: ClocktowerStagePlaybackState,
     hideBubbles: Boolean,
     night: Boolean,
@@ -604,19 +596,11 @@ internal fun ClocktowerStagePane(
 
         when {
             active != null && active.hasSkin -> {
-                val seatNum = active.seat.seat
-                val reasoning = if (allowThinkingBubble && seatNum !in hiddenThinkingSeats) {
-                    live?.takeIf { it.seat == seatNum }?.reasoning.orEmpty()
-                } else {
-                    ""
-                }
                 ClocktowerSkinnedSpeakerContent(
                     spotlight = active,
-                    streamingReasoning = reasoning,
+                    activeWhisperPair = activeWhisperPair,
                     playback = activePlayback,
                     hideBubbles = hideBubbles,
-                    stageWidthPx = constraints.maxWidth,
-                    stageHeightPx = constraints.maxHeight,
                     night = night,
                     textColor = textColor,
                     dimColor = dimColor,
@@ -626,6 +610,7 @@ internal fun ClocktowerStagePane(
             active != null -> {
                 ClocktowerAvatarSpeakerContent(
                     spotlight = active,
+                    activeWhisperPair = activeWhisperPair,
                     playback = activePlayback,
                     night = night,
                     textColor = textColor,
@@ -640,11 +625,9 @@ internal fun ClocktowerStagePane(
 @Composable
 private fun ClocktowerSkinnedSpeakerContent(
     spotlight: ClocktowerSpotlight,
-    streamingReasoning: String,
+    activeWhisperPair: UIClocktowerWhisperPair?,
     playback: ClocktowerStagePlaybackState,
     hideBubbles: Boolean,
-    stageWidthPx: Int,
-    stageHeightPx: Int,
     night: Boolean,
     textColor: Color,
     dimColor: Color,
@@ -666,26 +649,7 @@ private fun ClocktowerSkinnedSpeakerContent(
         }
     }
     val accent = if (night) Color(0xFFE5B869) else Color(0xFF0EA5E9)
-
-    var headAnchor by remember { mutableStateOf(Live2DHeadAnchor()) }
-    var lastThought by remember(spotlight.seat.seat) { mutableStateOf("") }
-    var recallDismissed by remember(spotlight.seat.seat) { mutableStateOf(false) }
-    var showThoughtDialog by remember(spotlight.seat.seat) { mutableStateOf(false) }
     var speechDialogSnapshot by remember { mutableStateOf<Pair<String, String>?>(null) }
-
-    LaunchedEffect(spotlight.seat.seat, streamingReasoning) {
-        if (streamingReasoning.isNotBlank()) {
-            lastThought = streamingReasoning
-            recallDismissed = false
-        }
-    }
-    val fullThought = when {
-        streamingReasoning.isNotBlank() -> streamingReasoning
-        lastThought.isNotBlank() -> lastThought
-        else -> ""
-    }
-    val showThoughtItem = !hideBubbles &&
-        (streamingReasoning.isNotBlank() || (lastThought.isNotBlank() && !recallDismissed))
     val replyContent = if (!hideBubbles) spotlight.text else ""
 
     Box(modifier = modifier) {
@@ -696,40 +660,11 @@ private fun ClocktowerSkinnedSpeakerContent(
             actionCode = actionCode,
             framing = Live2DFraming.HALF_BODY,
             modelPath = skinPath,
-            onHeadAnchor = { headAnchor = it },
         )
-
-        AnimatedVisibility(
-            visible = showThoughtItem,
-            modifier = Modifier.fillMaxSize(),
-            enter = fadeIn(tween(180)) + scaleIn(tween(200), initialScale = 0.88f),
-            exit = fadeOut(tween(150)) + scaleOut(tween(150), targetScale = 0.92f),
-        ) {
-            MangaSideBubbles(
-                stageWidthPx = stageWidthPx,
-                stageHeightPx = stageHeightPx,
-                headAnchor = headAnchor,
-                isActivelyThinking = spotlight.isThinking || spotlight.text.isBlank(),
-                showThoughtItem = showThoughtItem,
-                thoughtSnippet = tailThoughtSnippet(fullThought, maxChars = 48),
-                hasExpandableThought = fullThought.isNotBlank(),
-                replyContent = "",
-                isStreamingReply = false,
-                onExpandThought = {
-                    if (fullThought.isNotBlank()) showThoughtDialog = true
-                },
-                onDismissThoughtRecall = { recallDismissed = true },
-                sideMarginDp = 12.dp,
-                topMarginDp = 12.dp,
-                bottomLimitRatio = 0.44f,
-                minWidthDp = 76.dp,
-                maxWidthDp = 112.dp,
-                nightMode = night,
-            )
-        }
 
         ClocktowerStageDialogueDock(
             seat = spotlight.seat,
+            activeWhisperPair = activeWhisperPair,
             text = replyContent,
             isActivelySpeaking = spotlight.isActivelySpeaking,
             isStreaming = spotlight.isStreaming && spotlight.isActivelySpeaking,
@@ -749,36 +684,6 @@ private fun ClocktowerSkinnedSpeakerContent(
                 .align(Alignment.BottomCenter)
                 .fillMaxWidth()
                 .padding(horizontal = 12.dp, vertical = 8.dp),
-        )
-    }
-
-    if (showThoughtDialog && fullThought.isNotBlank()) {
-        AlertDialog(
-            onDismissRequest = { showThoughtDialog = false },
-            title = {
-                Text(
-                    text = "${spotlight.seat.seat}号 ${spotlight.seat.name} 的思考过程",
-                    fontSize = 15.5.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = if (night) Color(0xFFF3ECE2) else UIFriendBarTitleColor,
-                )
-            },
-            text = {
-                Text(
-                    text = fullThought,
-                    modifier = Modifier
-                        .heightIn(max = 320.dp)
-                        .verticalScroll(rememberScrollState()),
-                    fontSize = 13.sp,
-                    lineHeight = 19.sp,
-                    color = if (night) Color(0xFFE3D8C8) else UIFriendBarTitleColor,
-                )
-            },
-            confirmButton = {
-                TextButton(onClick = { showThoughtDialog = false }) {
-                    Text("关闭")
-                }
-            },
         )
     }
 
@@ -816,6 +721,7 @@ private fun ClocktowerSkinnedSpeakerContent(
 @Composable
 private fun ClocktowerAvatarSpeakerContent(
     spotlight: ClocktowerSpotlight,
+    activeWhisperPair: UIClocktowerWhisperPair?,
     playback: ClocktowerStagePlaybackState,
     night: Boolean,
     textColor: Color,
@@ -875,6 +781,7 @@ private fun ClocktowerAvatarSpeakerContent(
 
         ClocktowerStageDialogueDock(
             seat = spotlight.seat,
+            activeWhisperPair = activeWhisperPair,
             text = spotlight.text,
             isActivelySpeaking = spotlight.isActivelySpeaking,
             isStreaming = spotlight.isStreaming && spotlight.isActivelySpeaking,
@@ -930,6 +837,7 @@ private fun ClocktowerAvatarSpeakerContent(
 @Composable
 private fun ClocktowerStageDialogueDock(
     seat: UIClocktowerSeat,
+    activeWhisperPair: UIClocktowerWhisperPair?,
     text: String,
     isActivelySpeaking: Boolean,
     isStreaming: Boolean,
@@ -943,6 +851,13 @@ private fun ClocktowerStageDialogueDock(
     onExpandSpeech: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val whisperPartner = activeWhisperPair?.let { pair ->
+        when (seat.seat) {
+            pair.seatA -> pair.seatB
+            pair.seatB -> pair.seatA
+            else -> null
+        }
+    }
     val hasSpeech = text.isNotBlank()
     val shape = RoundedCornerShape(18.dp)
     val bg = when {
@@ -1013,20 +928,26 @@ private fun ClocktowerStageDialogueDock(
                 overflow = TextOverflow.Ellipsis,
             )
             val stateText = when {
+                whisperPartner != null && activeWhisperPair?.canSeeContent == false && !hasSpeech ->
+                    "与 ${whisperPartner} 号密谈中（旁人不可听）"
+                whisperPartner != null && isActivelySpeaking -> "私聊 ↔${whisperPartner}号"
                 isActivelySpeaking -> "发言中"
                 playback.isHolding && playback.isPaused -> "已暂停"
                 playback.isHolding -> "阅读停留"
+                whisperPartner != null -> "私聊 ↔${whisperPartner}号"
                 isThinking -> statusLabel ?: "思考中"
                 else -> statusLabel ?: "待机"
             }
+            val whisperTint = if (night) UITableTokens.SelfBlueNight else UITableTokens.SelfBlue
+            val badgeAccent = if (whisperPartner != null) whisperTint else accent
             Text(
                 text = stateText,
                 fontSize = 9.5.sp,
                 fontWeight = FontWeight.SemiBold,
-                color = if (isActivelySpeaking || isThinking || playback.isHolding) accent else dimColor,
+                color = if (whisperPartner != null || isActivelySpeaking || isThinking || playback.isHolding) badgeAccent else dimColor,
                 modifier = Modifier
                     .clip(RoundedCornerShape(50))
-                    .background(accent.copy(alpha = if (isActivelySpeaking || isThinking || playback.isHolding) 0.16f else 0.08f))
+                    .background(badgeAccent.copy(alpha = if (whisperPartner != null || isActivelySpeaking || isThinking || playback.isHolding) 0.16f else 0.08f))
                     .padding(horizontal = 6.dp, vertical = 1.5.dp),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,

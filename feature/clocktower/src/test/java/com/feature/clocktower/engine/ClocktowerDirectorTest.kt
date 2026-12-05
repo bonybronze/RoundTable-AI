@@ -138,7 +138,13 @@ class ClocktowerDirectorTest {
             finalTable.game.winner,
         )
 
-        // 验证私聊严格隔离：1号和2号产生的 WHISPER 消息仅 1、2 号可见，3 号的上下文绝不能包含它
+        // 验证私聊配对广播与严格隔离：公开历史播报 1↔2 配对，但 WHISPER 内容仅 1、2 号可见
+        assertTrue(
+            "应当有自由私聊配对说书人播报",
+            finalTable.transcript.any {
+                it.kind == ClocktowerMsgKind.STORYTELLER && it.text.contains("自由私聊配对") && it.text.contains("1号↔2号")
+            },
+        )
         val whispers = finalTable.transcript.filter { it.kind == ClocktowerMsgKind.WHISPER }
         assertTrue("应当发生了 1↔2 私聊", whispers.isNotEmpty())
         assertTrue(whispers.all { it.visibility == TableVisibility.Participants(setOf(1, 2)) })

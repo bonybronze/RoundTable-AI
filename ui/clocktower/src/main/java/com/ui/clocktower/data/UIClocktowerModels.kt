@@ -42,6 +42,7 @@ data class UIClocktowerSeat(
     val alive: Boolean,
     val isHuman: Boolean,
     val isSpeaking: Boolean = false,
+    val whisperPartnerSeat: Int? = null,
     val ghostVoteAvailable: Boolean = false,
     val poisoned: Boolean = false,
     val isRedHerring: Boolean = false,
@@ -126,6 +127,16 @@ sealed interface UIClocktowerHumanAction {
     ) : UIClocktowerHumanAction
 }
 
+data class UIClocktowerWhisperPair(
+    val seatA: Int,
+    val nameA: String,
+    val avatarA: String? = null,
+    val seatB: Int,
+    val nameB: String,
+    val avatarB: String? = null,
+    val canSeeContent: Boolean,
+)
+
 data class UIClocktowerTableState(
     val gameId: String?,
     val day: Int,
@@ -144,6 +155,8 @@ data class UIClocktowerTableState(
     val onTheBlockSeat: Int?,
     val onTheBlockVotes: Int,
     val requiredVotes: Int,
+    val activeWhisperPair: UIClocktowerWhisperPair? = null,
+    val whisperPairsToday: List<Pair<Int, Int>> = emptyList(),
     val seats: List<UIClocktowerSeat>,
     val bubbles: List<UIClocktowerBubble>,
     val live: UIClocktowerLiveBubble?,

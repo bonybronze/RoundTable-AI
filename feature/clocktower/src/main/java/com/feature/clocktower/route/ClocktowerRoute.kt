@@ -43,6 +43,7 @@ import com.ui.clocktower.data.UIClocktowerTableState
 import com.ui.clocktower.data.UIClocktowerTeam
 import com.ui.clocktower.data.UIClocktowerTimeOfDay
 import com.ui.clocktower.data.UIClocktowerWaiting
+import com.ui.clocktower.data.UIClocktowerWhisperPair
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.text.SimpleDateFormat
@@ -309,6 +310,32 @@ private fun mapTableState(
 
     val visibleLive = live?.takeIf { canRevealActor(it.seat) }
     val visibleSpeakingSeat = speakingSeat?.takeIf { canRevealActor(it) }
+    val activePairSeats = if (
+        game.phase == ClocktowerPhase.DAY_WHISPER &&
+        progress?.phase == ClocktowerPhase.DAY_WHISPER &&
+        progress.seats.size == 2
+    ) {
+        progress.seats[0] to progress.seats[1]
+    } else {
+        null
+    }
+    val canSeeActiveWhisper = activePairSeats == null ||
+        observerOrEnded ||
+        humanSeat == activePairSeats.first ||
+        humanSeat == activePairSeats.second
+    val activeWhisperPair = activePairSeats?.let { (a, b) ->
+        val pa = game.findPlayer(a)
+        val pb = game.findPlayer(b)
+        UIClocktowerWhisperPair(
+            seatA = a,
+            nameA = pa?.name ?: "${a}号",
+            avatarA = if (pa?.isHuman == true) userAvatarPath else pa?.avatarPath,
+            seatB = b,
+            nameB = pb?.name ?: "${b}号",
+            avatarB = if (pb?.isHuman == true) userAvatarPath else pb?.avatarPath,
+            canSeeContent = canSeeActiveWhisper,
+        )
+    }
 
     val uiSeats = game.players.sortedBy { it.seat }.map { p ->
         val canSeeRole = observerOrEnded ||
@@ -321,6 +348,11 @@ private fun mapTableState(
         val actorHighlighted = visibleSpeakingSeat == p.seat ||
             visibleLive?.seat == p.seat ||
             (progress?.seat == p.seat && canRevealActor(p.seat))
+        val whisperPartner = when (p.seat) {
+            activePairSeats?.first -> activePairSeats.second
+            activePairSeats?.second -> activePairSeats.first
+            else -> null
+        }
         UIClocktowerSeat(
             seat = p.seat,
             name = p.name,
@@ -330,6 +362,7 @@ private fun mapTableState(
             alive = p.alive,
             isHuman = p.isHuman,
             isSpeaking = actorHighlighted,
+            whisperPartnerSeat = whisperPartner,
             ghostVoteAvailable = !p.alive && !p.ghostVoteUsed,
             poisoned = observerOrEnded && p.poisoned,
             isRedHerring = observerOrEnded && p.seat == game.redHerringSeat,
@@ -430,11 +463,14 @@ private fun mapTableState(
     val liveBubble = visibleLive?.let { l ->
         val p = game.findPlayer(l.seat)
         val allowReasoning = effectiveShowThinking && l.seat !in hiddenThinkingSeats
+        val maskWhisperText = game.phase == ClocktowerPhase.DAY_WHISPER &&
+            activePairSeats != null &&
+            !canSeeActiveWhisper
         UIClocktowerLiveBubble(
             seat = l.seat,
             speakerName = p?.name ?: "${l.seat}号",
             speakerAvatar = if (p?.isHuman == true) userAvatarPath else p?.avatarPath,
-            content = l.text,
+            content = if (maskWhisperText) "" else l.text,
             reasoning = if (allowReasoning) l.reasoning else "",
             isDecision = l.isDecision,
             inputTokens = l.usage.input,
@@ -503,6 +539,8 @@ private fun mapTableState(
         onTheBlockSeat = game.onTheBlockSeat,
         onTheBlockVotes = game.onTheBlockVotes,
         requiredVotes = game.requiredVotesToExecute,
+        activeWhisperPair = activeWhisperPair,
+        whisperPairsToday = game.whisperPairsToday,
         seats = uiSeats,
         bubbles = uiBubbles,
         live = liveBubble,
