@@ -1062,6 +1062,7 @@ private fun WhisperReviewGroupCard(
                     seatByNum = seatByNum,
                     onInspectSeat = onInspectSeat,
                     titleOverrideColor = palette.accent,
+                    showScopeMeta = false,
                 )
                 if (b.reasoning.isNotBlank()) {
                     ClocktowerReviewThought(
@@ -1226,12 +1227,14 @@ private fun VoteReviewGroupCard(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun ReviewBubbleHeader(
     b: UIClocktowerBubble,
     seatByNum: Map<Int, UIClocktowerSeat>,
     onInspectSeat: (UIClocktowerSeat) -> Unit,
     titleOverrideColor: Color? = null,
+    showScopeMeta: Boolean = true,
 ) {
     val speakerSeat = b.seat?.let { seatByNum[it] }
     val roleBadgeText = speakerSeat?.let { s ->
@@ -1243,53 +1246,147 @@ private fun ReviewBubbleHeader(
     }?.takeIf { it.isNotBlank() }
     val roleBadgeColor = speakerSeat?.team?.accentColor(fallback = UIFriendBarItemMetaColor)
         ?: UIFriendBarItemMetaColor
+    val scopeColor = titleOverrideColor ?: when (b.kind) {
+        UIClocktowerBubbleKind.WHISPER -> UITableTokens.SelfBlue
+        UIClocktowerBubbleKind.SECRET -> UITableTokens.Teal
+        UIClocktowerBubbleKind.NOMINATION, UIClocktowerBubbleKind.VOTE -> UITableTokens.VoteRed
+        UIClocktowerBubbleKind.STORYTELLER -> UITableTokens.Gold
+        UIClocktowerBubbleKind.SPEECH -> UIFriendBarTagTextBlue
+    }
+
+    if (b.seat == null) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(7.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = "说书人",
+                fontSize = 10.sp,
+                fontWeight = FontWeight.Bold,
+                color = scopeColor,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(4.dp))
+                    .background(scopeColor.copy(alpha = 0.14f))
+                    .padding(horizontal = 6.dp, vertical = 1.dp),
+            )
+            if (showScopeMeta) {
+                Text(
+                    text = "第 ${b.day} 天 · ${b.scopeTag}",
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = scopeColor,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+            } else {
+                Spacer(Modifier.weight(1f))
+            }
+            if (b.tokenText.isNotBlank()) {
+                Text(text = b.tokenText, fontSize = 10.sp, color = UIFriendBarItemMetaColor)
+            }
+        }
+        return
+    }
+
+    val seatTag = "${b.seat}号"
+    val speakerDisplayName = speakerSeat?.name
+        ?: b.speakerName.orEmpty().removePrefix(seatTag).trim()
+    val seatAccent = if (speakerSeat != null) roleBadgeColor else scopeColor
+
     Row(
         modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(7.dp),
-        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.Top,
     ) {
         if (speakerSeat != null) {
             UIAvatar(
                 name = speakerSeat.name,
                 avatarPath = speakerSeat.avatarPath,
-                size = 22.dp,
+                size = 24.dp,
                 shape = CircleShape,
                 modifier = Modifier
+                    .padding(top = 1.dp)
                     .clip(CircleShape)
                     .clickable { onInspectSeat(speakerSeat) },
             )
         }
-        Text(
-            text = "第 ${b.day} 天 · ${b.scopeTag} · ${b.speakerName ?: "说书人"}",
-            fontSize = 11.5.sp,
-            fontWeight = FontWeight.SemiBold,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f, fill = false),
-            color = titleOverrideColor ?: when (b.kind) {
-                UIClocktowerBubbleKind.WHISPER -> UITableTokens.SelfBlue
-                UIClocktowerBubbleKind.SECRET -> UITableTokens.Teal
-                UIClocktowerBubbleKind.NOMINATION, UIClocktowerBubbleKind.VOTE -> UITableTokens.VoteRed
-                UIClocktowerBubbleKind.STORYTELLER -> UITableTokens.Gold
-                UIClocktowerBubbleKind.SPEECH -> UIFriendBarTagTextBlue
-            },
-        )
-        if (roleBadgeText != null) {
-            Text(
-                text = roleBadgeText,
-                fontSize = 10.sp,
-                fontWeight = FontWeight.SemiBold,
-                color = roleBadgeColor,
-                modifier = Modifier
-                    .clip(RoundedCornerShape(4.dp))
-                    .background(roleBadgeColor.copy(alpha = 0.12f))
-                    .padding(horizontal = 5.dp, vertical = 1.dp),
-                maxLines = 1,
-            )
-        }
-        Spacer(Modifier.weight(1f))
-        if (b.tokenText.isNotBlank()) {
-            Text(text = b.tokenText, fontSize = 10.sp, color = UIFriendBarItemMetaColor)
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(3.dp),
+        ) {
+            FlowRow(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                verticalArrangement = Arrangement.spacedBy(3.dp),
+                itemVerticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = seatTag,
+                    fontSize = 10.5.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = seatAccent,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(4.dp))
+                        .background(seatAccent.copy(alpha = 0.14f))
+                        .padding(horizontal = 6.dp, vertical = 1.dp),
+                    maxLines = 1,
+                )
+                if (speakerDisplayName.isNotEmpty()) {
+                    Text(
+                        text = speakerDisplayName,
+                        fontSize = 12.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = UIFriendBarTitleColor,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                if (roleBadgeText != null) {
+                    Text(
+                        text = roleBadgeText,
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = roleBadgeColor,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(4.dp))
+                            .background(roleBadgeColor.copy(alpha = 0.12f))
+                            .padding(horizontal = 5.dp, vertical = 1.dp),
+                        maxLines = 1,
+                    )
+                }
+            }
+            if (showScopeMeta || b.tokenText.isNotBlank()) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    if (showScopeMeta) {
+                        Text(
+                            text = "第 ${b.day} 天 · ${b.scopeTag}",
+                            fontSize = 10.5.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = scopeColor,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false),
+                        )
+                    } else {
+                        Spacer(Modifier.weight(1f))
+                    }
+                    if (b.tokenText.isNotBlank()) {
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            text = b.tokenText,
+                            fontSize = 10.sp,
+                            color = UIFriendBarItemMetaColor,
+                            maxLines = 1,
+                        )
+                    }
+                }
+            }
         }
     }
 }
