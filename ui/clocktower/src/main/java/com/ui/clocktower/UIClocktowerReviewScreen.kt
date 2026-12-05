@@ -35,6 +35,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.shadow
@@ -47,12 +48,14 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import com.ui.clocktower.data.ClocktowerReviewRoleScope
 import com.ui.clocktower.data.UIClocktowerBubble
 import com.ui.clocktower.data.UIClocktowerBubbleKind
 import com.ui.clocktower.data.UIClocktowerReviewState
 import com.ui.clocktower.data.UIClocktowerScriptRole
 import com.ui.clocktower.data.UIClocktowerSeat
 import com.ui.clocktower.data.UIClocktowerTeam
+import com.ui.clocktower.data.filterClocktowerReviewRoles
 import com.ui.common.UIAvatar
 import com.ui.common.UIMarkdownText
 import com.ui.common.pageInsetsBottom
@@ -146,8 +149,14 @@ fun UIClocktowerReviewScreen(
     var reviewTab by rememberSaveable { mutableIntStateOf(0) }
     var scopeFilter by rememberSaveable { mutableIntStateOf(0) }
     var filterSeat by rememberSaveable { mutableStateOf<Int?>(null) }
+    var roleScope by rememberSaveable { mutableStateOf(ClocktowerReviewRoleScope.ALL) }
     var inspectingSeat by remember { mutableStateOf<UIClocktowerSeat?>(null) }
     val seatByNum = remember(review.seats) { review.seats.associateBy { it.seat } }
+    val inPlayCount = remember(review.roleAbilities) { review.roleAbilities.count { it.isInPlay } }
+    val outOfPlayCount = remember(review.roleAbilities, inPlayCount) { review.roleAbilities.size - inPlayCount }
+    val displayedRoles = remember(review.roleAbilities, roleScope) {
+        filterClocktowerReviewRoles(review.roleAbilities, roleScope)
+    }
 
     val filteredBubbles = remember(review.bubbles, scopeFilter, filterSeat) {
         review.bubbles.filter { b ->
@@ -245,28 +254,58 @@ fun UIClocktowerReviewScreen(
                     }
                     if (review.roleAbilities.isNotEmpty()) {
                         item(key = "__roles_hdr__") {
-                            Row(
+                            Column(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .padding(top = 4.dp),
-                                verticalAlignment = Alignment.Bottom,
-                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
                             ) {
-                                Text(
-                                    text = "本局全部角色技能介绍",
-                                    fontSize = 15.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = UIFriendBarTitleColor,
-                                )
-                                Text(
-                                    text = "共 ${review.roleAbilities.size} 个角色",
-                                    fontSize = 11.sp,
-                                    color = UIFriendBarItemMetaColor,
-                                )
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.Bottom,
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                ) {
+                                    Text(
+                                        text = "魔典全部角色图鉴",
+                                        fontSize = 15.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = UIFriendBarTitleColor,
+                                    )
+                                    Text(
+                                        text = "共 ${review.roleAbilities.size} 个 · 在场 $inPlayCount / 局外 $outOfPlayCount",
+                                        fontSize = 11.sp,
+                                        color = UIFriendBarItemMetaColor,
+                                    )
+                                }
+                                Row(
+                                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                ) {
+                                    FilterPill(
+                                        label = "全部 (${review.roleAbilities.size})",
+                                        selected = roleScope == ClocktowerReviewRoleScope.ALL,
+                                        onClick = { roleScope = ClocktowerReviewRoleScope.ALL },
+                                    )
+                                    FilterPill(
+                                        label = "对局中 ($inPlayCount)",
+                                        selected = roleScope == ClocktowerReviewRoleScope.IN_PLAY,
+                                        onClick = { roleScope = ClocktowerReviewRoleScope.IN_PLAY },
+                                    )
+                                    FilterPill(
+                                        label = "对局外 ($outOfPlayCount)",
+                                        selected = roleScope == ClocktowerReviewRoleScope.OUT_OF_PLAY,
+                                        onClick = { roleScope = ClocktowerReviewRoleScope.OUT_OF_PLAY },
+                                    )
+                                }
                             }
                         }
                         item(key = "__roles_card__") {
-                            ClocktowerReviewRoleAbilitiesCard(roles = review.roleAbilities)
+                            ClocktowerReviewRoleAbilitiesCard(
+                                roles = displayedRoles,
+                                showSectionHeaders = roleScope == ClocktowerReviewRoleScope.ALL,
+                                inPlayCount = inPlayCount,
+                                outOfPlayCount = outOfPlayCount,
+                            )
                         }
                     }
                 } else {
@@ -545,7 +584,12 @@ private fun FilterPill(
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun ClocktowerReviewRoleAbilitiesCard(roles: List<UIClocktowerScriptRole>) {
+private fun ClocktowerReviewRoleAbilitiesCard(
+    roles: List<UIClocktowerScriptRole>,
+    showSectionHeaders: Boolean,
+    inPlayCount: Int,
+    outOfPlayCount: Int,
+) {
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -553,8 +597,32 @@ private fun ClocktowerReviewRoleAbilitiesCard(roles: List<UIClocktowerScriptRole
             .padding(horizontal = 14.dp, vertical = 10.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
+        if (roles.isEmpty()) {
+            Text(
+                text = "当前筛选下暂无角色",
+                fontSize = 12.sp,
+                color = UIFriendBarItemMetaColor,
+            )
+            return@Column
+        }
+        var inPlayBannerShown = false
+        var outOfPlayBannerShown = false
         roles.forEachIndexed { idx, role ->
-            if (idx > 0) {
+            if (showSectionHeaders && role.isInPlay && !inPlayBannerShown) {
+                inPlayBannerShown = true
+                ReviewRoleGroupLabel(text = "对局中角色 · $inPlayCount 个", inPlay = true)
+            } else if (showSectionHeaders && !role.isInPlay && !outOfPlayBannerShown) {
+                outOfPlayBannerShown = true
+                if (idx > 0) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(0.8.dp)
+                            .background(UISeparator),
+                    )
+                }
+                ReviewRoleGroupLabel(text = "对局外角色（未出场） · $outOfPlayCount 个", inPlay = false)
+            } else if (idx > 0) {
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -568,7 +636,37 @@ private fun ClocktowerReviewRoleAbilitiesCard(roles: List<UIClocktowerScriptRole
                 UIClocktowerTeam.OUTSIDER -> UITableTokens.Gold
                 UIClocktowerTeam.UNKNOWN -> UIFriendBarItemMetaColor
             }
-            Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            val (statusLabel, statusBg, statusFg) = when {
+                role.isInPlay -> Triple(
+                    "对局中 · ${role.inGameSeats.joinToString("、") { "${it}号" }}",
+                    UIFriendBarOnlineGreen.copy(alpha = 0.14f),
+                    UIFriendBarOnlineGreen,
+                )
+                role.isDemonBluff && role.isDrunkDisguise -> Triple(
+                    "对局外 · 恶魔伪装/酒鬼假身份",
+                    UITableTokens.Gold.copy(alpha = 0.16f),
+                    UITableTokens.Gold,
+                )
+                role.isDemonBluff -> Triple(
+                    "对局外 · 恶魔伪装",
+                    UITableTokens.Gold.copy(alpha = 0.16f),
+                    UITableTokens.Gold,
+                )
+                role.isDrunkDisguise -> Triple(
+                    "对局外 · 酒鬼假身份",
+                    UITableTokens.Gold.copy(alpha = 0.16f),
+                    UITableTokens.Gold,
+                )
+                else -> Triple(
+                    "对局外",
+                    UIFriendBarItemMetaColor.copy(alpha = 0.12f),
+                    UIFriendBarItemMetaColor,
+                )
+            }
+            Column(
+                modifier = Modifier.alpha(if (role.isInPlay) 1f else 0.78f),
+                verticalArrangement = Arrangement.spacedBy(3.dp),
+            ) {
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalArrangement = Arrangement.spacedBy(4.dp),
@@ -583,6 +681,16 @@ private fun ClocktowerReviewRoleAbilitiesCard(roles: List<UIClocktowerScriptRole
                         text = role.enName,
                         fontSize = 11.sp,
                         color = UIFriendBarItemMetaColor,
+                    )
+                    Text(
+                        text = statusLabel,
+                        fontSize = 9.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = statusFg,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(50))
+                            .background(statusBg)
+                            .padding(horizontal = 6.dp, vertical = 1.dp),
                     )
                     role.firstNightOrder?.let { order ->
                         Text(
@@ -618,6 +726,23 @@ private fun ClocktowerReviewRoleAbilitiesCard(roles: List<UIClocktowerScriptRole
             }
         }
     }
+}
+
+@Composable
+private fun ReviewRoleGroupLabel(text: String, inPlay: Boolean) {
+    Text(
+        text = text,
+        fontSize = 11.sp,
+        fontWeight = FontWeight.SemiBold,
+        color = if (inPlay) UIFriendBarOnlineGreen else UIFriendBarItemMetaColor,
+        modifier = Modifier
+            .clip(RoundedCornerShape(6.dp))
+            .background(
+                if (inPlay) UIFriendBarOnlineGreen.copy(alpha = 0.10f)
+                else UIFriendBarItemMetaColor.copy(alpha = 0.08f),
+            )
+            .padding(horizontal = 8.dp, vertical = 3.dp),
+    )
 }
 
 @Composable

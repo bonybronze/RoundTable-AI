@@ -146,7 +146,27 @@ data class UIClocktowerScriptRole(
     val abilitySummary: String,
     val firstNightOrder: Int? = null,
     val otherNightOrder: Int? = null,
-)
+    val inGameSeats: List<Int> = emptyList(),
+    val isDrunkDisguise: Boolean = false,
+    val isDemonBluff: Boolean = false,
+) {
+    val isInPlay: Boolean get() = inGameSeats.isNotEmpty()
+}
+
+enum class ClocktowerReviewRoleScope {
+    ALL,
+    IN_PLAY,
+    OUT_OF_PLAY,
+}
+
+fun filterClocktowerReviewRoles(
+    roles: List<UIClocktowerScriptRole>,
+    scope: ClocktowerReviewRoleScope,
+): List<UIClocktowerScriptRole> = when (scope) {
+    ClocktowerReviewRoleScope.ALL -> roles.sortedBy { if (it.isInPlay) 0 else 1 }
+    ClocktowerReviewRoleScope.IN_PLAY -> roles.filter { it.isInPlay }
+    ClocktowerReviewRoleScope.OUT_OF_PLAY -> roles.filter { !it.isInPlay }
+}
 
 data class UIClocktowerNominationEntry(
     val day: Int,

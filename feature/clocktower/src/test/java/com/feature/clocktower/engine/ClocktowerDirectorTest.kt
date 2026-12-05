@@ -12,6 +12,7 @@ import com.feature.clocktower.game.ClocktowerPlayer
 import com.feature.clocktower.game.ClocktowerRole
 import com.feature.clocktower.game.ClocktowerWinner
 import com.feature.clocktower.prompt.ClocktowerPrompt
+import com.feature.clocktower.route.buildClocktowerReviewScriptRoles
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.runBlocking
@@ -381,5 +382,71 @@ class ClocktowerDirectorTest {
             it.phase == ClocktowerPhase.DAY_VOTE && it.kind == ClocktowerMsgKind.SPEECH
         }
         assertTrue("提名后应当包含提名陈词与被提名者辩护", voteSpeeches.any { it.seat == 2 } && voteSpeeches.any { it.seat == 5 })
+    }
+
+    @Test
+    fun `复盘魔典包含版型全部22个角色并准确区分对局中与对局外身份`() {
+        val players = listOf(
+            ClocktowerPlayer(
+                seat = 1,
+                friendId = "f1",
+                name = "P1",
+                trueRole = ClocktowerRole.DRUNK,
+                effectiveRole = ClocktowerRole.DRUNK,
+                apparentRole = ClocktowerRole.WASHERWOMAN,
+            ),
+            ClocktowerPlayer(
+                seat = 2,
+                friendId = "f2",
+                name = "P2",
+                trueRole = ClocktowerRole.EMPATH,
+                effectiveRole = ClocktowerRole.EMPATH,
+                apparentRole = ClocktowerRole.EMPATH,
+            ),
+            ClocktowerPlayer(
+                seat = 3,
+                friendId = "f3",
+                name = "P3",
+                trueRole = ClocktowerRole.SOLDIER,
+                effectiveRole = ClocktowerRole.SOLDIER,
+                apparentRole = ClocktowerRole.SOLDIER,
+            ),
+            ClocktowerPlayer(
+                seat = 4,
+                friendId = "f4",
+                name = "P4",
+                trueRole = ClocktowerRole.POISONER,
+                effectiveRole = ClocktowerRole.POISONER,
+                apparentRole = ClocktowerRole.POISONER,
+            ),
+            ClocktowerPlayer(
+                seat = 5,
+                friendId = "f5",
+                name = "P5",
+                trueRole = ClocktowerRole.IMP,
+                effectiveRole = ClocktowerRole.IMP,
+                apparentRole = ClocktowerRole.IMP,
+            ),
+        )
+        val game = ClocktowerGame(
+            players = players,
+            demonBluffs = listOf(ClocktowerRole.MONK, ClocktowerRole.CHEF, ClocktowerRole.INVESTIGATOR),
+        )
+        val reviewRoles = buildClocktowerReviewScriptRoles(game)
+        assertEquals(ClocktowerRole.entries.size, reviewRoles.size)
+
+        val inPlayKeys = reviewRoles.filter { it.isInPlay }.map { it.key }.toSet()
+        assertEquals(setOf("DRUNK", "EMPATH", "SOLDIER", "POISONER", "IMP"), inPlayKeys)
+
+        val drunkRole = reviewRoles.first { it.key == "DRUNK" }
+        assertEquals(listOf(1), drunkRole.inGameSeats)
+
+        val washerwoman = reviewRoles.first { it.key == "WASHERWOMAN" }
+        assertFalse(washerwoman.isInPlay)
+        assertTrue(washerwoman.isDrunkDisguise)
+
+        val monk = reviewRoles.first { it.key == "MONK" }
+        assertFalse(monk.isInPlay)
+        assertTrue(monk.isDemonBluff)
     }
 }

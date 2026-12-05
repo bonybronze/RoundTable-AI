@@ -1,5 +1,6 @@
 package com.ui.clocktower
 
+import com.ui.clocktower.data.ClocktowerReviewRoleScope
 import com.ui.clocktower.data.UIClocktowerBubble
 import com.ui.clocktower.data.UIClocktowerBubbleKind
 import com.ui.clocktower.data.UIClocktowerLiveBubble
@@ -9,6 +10,7 @@ import com.ui.clocktower.data.UIClocktowerSeat
 import com.ui.clocktower.data.UIClocktowerTableState
 import com.ui.clocktower.data.UIClocktowerTeam
 import com.ui.clocktower.data.UIClocktowerWaiting
+import com.ui.clocktower.data.filterClocktowerReviewRoles
 import com.ui.clocktower.data.formatClocktowerCountdown
 import com.ui.clocktower.data.formatClocktowerSpent
 import com.ui.common.table.UITableThinkingTail
@@ -286,5 +288,53 @@ class ClocktowerStageAndThinkingTest {
         assertEquals("00:01", formatClocktowerCountdown(1L))
         assertEquals("01:30", formatClocktowerCountdown(90_000L))
         assertEquals("02:05", formatClocktowerCountdown(125_000L))
+    }
+
+    @Test
+    fun `复盘魔典全角色筛选区分对局中与对局外并优先排序在场角色`() {
+        val roles = listOf(
+            UIClocktowerScriptRole(
+                key = "MONK",
+                name = "僧侣",
+                enName = "Monk",
+                team = UIClocktowerTeam.TOWNSFOLK,
+                abilitySummary = "保护",
+                isDemonBluff = true,
+            ),
+            UIClocktowerScriptRole(
+                key = "EMPATH",
+                name = "共情者",
+                enName = "Empath",
+                team = UIClocktowerTeam.TOWNSFOLK,
+                abilitySummary = "查邻座",
+                inGameSeats = listOf(2),
+            ),
+            UIClocktowerScriptRole(
+                key = "IMP",
+                name = "小恶魔",
+                enName = "Imp",
+                team = UIClocktowerTeam.DEMON,
+                abilitySummary = "击杀",
+                inGameSeats = listOf(5),
+            ),
+            UIClocktowerScriptRole(
+                key = "WASHERWOMAN",
+                name = "洗衣妇",
+                enName = "Washerwoman",
+                team = UIClocktowerTeam.TOWNSFOLK,
+                abilitySummary = "首夜",
+                isDrunkDisguise = true,
+            ),
+        )
+        val allSorted = filterClocktowerReviewRoles(roles, ClocktowerReviewRoleScope.ALL)
+        assertEquals(listOf("EMPATH", "IMP", "MONK", "WASHERWOMAN"), allSorted.map { it.key })
+
+        val inPlay = filterClocktowerReviewRoles(roles, ClocktowerReviewRoleScope.IN_PLAY)
+        assertEquals(listOf("EMPATH", "IMP"), inPlay.map { it.key })
+
+        val outOfPlay = filterClocktowerReviewRoles(roles, ClocktowerReviewRoleScope.OUT_OF_PLAY)
+        assertEquals(listOf("MONK", "WASHERWOMAN"), outOfPlay.map { it.key })
+        assertTrue(outOfPlay.first().isDemonBluff)
+        assertTrue(outOfPlay.last().isDrunkDisguise)
     }
 }

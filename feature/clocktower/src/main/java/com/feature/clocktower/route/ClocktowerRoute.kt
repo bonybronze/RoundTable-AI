@@ -514,17 +514,7 @@ private fun mapTableState(
         "${game.players.size} 人标准配比：镇民 ${d.townsfolk} / 外来者 ${d.outsiders} / 爪牙 ${d.minions} / 恶魔 ${d.demons}（若有男爵则外来者+2、镇民-2）"
     } else ""
 
-    val scriptRoles = ClocktowerRole.entries.map { r ->
-        UIClocktowerScriptRole(
-            key = r.name,
-            name = r.zhName,
-            enName = r.enName,
-            team = r.team.toUiTeam(),
-            abilitySummary = r.abilitySummary,
-            firstNightOrder = r.firstNightOrder,
-            otherNightOrder = r.otherNightOrder,
-        )
-    }
+    val scriptRoles = ClocktowerRole.entries.map { it.toUiScriptRole() }
 
     val nominationEntries = game.nominations.map { n ->
         UIClocktowerNominationEntry(
@@ -740,28 +730,7 @@ private fun mapReviewState(
             team = p.effectiveRole.team.toUiTeam(),
         )
     }
-    val tableRoles = game.players
-        .flatMap { listOf(it.effectiveRole, it.apparentRole) }
-        .distinct()
-        .sortedBy { r ->
-            when (r.team) {
-                ClocktowerTeam.TOWNSFOLK -> 0
-                ClocktowerTeam.OUTSIDER -> 1
-                ClocktowerTeam.MINION -> 2
-                ClocktowerTeam.DEMON -> 3
-            }
-        }
-        .map { r ->
-            UIClocktowerScriptRole(
-                key = r.name,
-                name = r.zhName,
-                enName = r.enName,
-                team = r.team.toUiTeam(),
-                abilitySummary = r.abilitySummary,
-                firstNightOrder = r.firstNightOrder,
-                otherNightOrder = r.otherNightOrder,
-            )
-        }
+    val tableRoles = buildClocktowerReviewScriptRoles(game)
     return UIClocktowerReviewState(
         id = id,
         day = game.day,
@@ -826,6 +795,48 @@ private fun roleAbilityForSeat(
         else -> player.apparentRole.abilitySummary
     }
 }
+
+internal fun buildClocktowerReviewScriptRoles(
+    game: com.feature.clocktower.game.ClocktowerGame,
+): List<UIClocktowerScriptRole> = ClocktowerRole.entries
+    .sortedBy { r ->
+        when (r.team) {
+            ClocktowerTeam.TOWNSFOLK -> 0
+            ClocktowerTeam.OUTSIDER -> 1
+            ClocktowerTeam.MINION -> 2
+            ClocktowerTeam.DEMON -> 3
+        }
+    }
+    .map { r ->
+        val seats = game.players
+            .filter { it.trueRole == r || it.effectiveRole == r }
+            .map { it.seat }
+            .distinct()
+            .sorted()
+        val isDrunkDisguise = game.players.any { it.effectiveRole != r && it.apparentRole == r }
+        r.toUiScriptRole(
+            inGameSeats = seats,
+            isDrunkDisguise = isDrunkDisguise,
+            isDemonBluff = r in game.demonBluffs,
+        )
+    }
+
+private fun ClocktowerRole.toUiScriptRole(
+    inGameSeats: List<Int> = emptyList(),
+    isDrunkDisguise: Boolean = false,
+    isDemonBluff: Boolean = false,
+): UIClocktowerScriptRole = UIClocktowerScriptRole(
+    key = name,
+    name = zhName,
+    enName = enName,
+    team = team.toUiTeam(),
+    abilitySummary = abilitySummary,
+    firstNightOrder = firstNightOrder,
+    otherNightOrder = otherNightOrder,
+    inGameSeats = inGameSeats,
+    isDrunkDisguise = isDrunkDisguise,
+    isDemonBluff = isDemonBluff,
+)
 
 private fun ClocktowerTeam.toUiTeam(): UIClocktowerTeam = when (this) {
     ClocktowerTeam.TOWNSFOLK -> UIClocktowerTeam.TOWNSFOLK
