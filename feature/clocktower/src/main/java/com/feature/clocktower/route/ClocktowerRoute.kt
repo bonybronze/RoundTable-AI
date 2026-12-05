@@ -36,6 +36,7 @@ import com.ui.clocktower.data.UIClocktowerReviewState
 import com.ui.clocktower.data.UIClocktowerSeat
 import com.ui.clocktower.data.UIClocktowerTableState
 import com.ui.clocktower.data.UIClocktowerTeam
+import com.ui.clocktower.data.UIClocktowerWaiting
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -185,14 +186,11 @@ fun ClocktowerRoute(
                 LaunchedEffect(Unit) { nav = ClocktowerNav.History }
                 return
             }
+            val modelByFriendId = remember(friends) { friends.associate { it.id to it.model } }
             val uiTable = mapTableState(
                 table = table,
                 gameId = state.gameId,
-                progressLabel = state.progress?.let { p ->
-                    val seatTag = p.seat?.let { " · $it 号" }.orEmpty()
-                    val noteTag = p.note?.let { " · $it" }.orEmpty()
-                    "${p.phase.label}$seatTag$noteTag"
-                }.orEmpty(),
+                progress = state.progress,
                 live = state.live,
                 humanReq = state.humanRequest,
                 retry = retryPrompt?.let { UIClocktowerRetryPrompt(it.seat, it.message, it.attempt) },
@@ -204,6 +202,7 @@ fun ClocktowerRoute(
                 showThinking = showThinking,
                 speakingSeat = speakingSeat,
                 userAvatarPath = userAvatarPath,
+                modelByFriendId = modelByFriendId,
             )
             UIClocktowerTableScreen(
                 state = uiTable,
@@ -229,8 +228,9 @@ fun ClocktowerRoute(
                 LaunchedEffect(Unit) { nav = ClocktowerNav.History }
                 return
             }
+            val modelByFriendId = remember(friends) { friends.associate { it.id to it.model } }
             UIClocktowerReviewScreen(
-                review = mapReviewState(rec.id, rec.table, userAvatarPath),
+                review = mapReviewState(rec.id, rec.table, userAvatarPath, modelByFriendId),
                 onBack = handleBack,
             )
         }
@@ -240,7 +240,7 @@ fun ClocktowerRoute(
 private fun mapTableState(
     table: ClocktowerTable,
     gameId: String?,
-    progressLabel: String,
+    progress: com.feature.clocktower.engine.ClocktowerProgress?,
     live: com.feature.clocktower.engine.ClocktowerLive?,
     humanReq: ClocktowerHumanRequest?,
     retry: UIClocktowerRetryPrompt?,
@@ -252,11 +252,17 @@ private fun mapTableState(
     showThinking: Boolean,
     speakingSeat: Int?,
     userAvatarPath: String?,
+    modelByFriendId: Map<String, String>,
 ): UIClocktowerTableState {
     val game = table.game
     val humanPlayer = game.players.firstOrNull { it.isHuman }
     val humanSeat = humanPlayer?.seat
     val observerOrEnded = humanSeat == null || finished
+    val progressLabel = progress?.let { p ->
+        val seatTag = p.seat?.let { " · $it 号" }.orEmpty()
+        val noteTag = p.note?.let { " · $it" }.orEmpty()
+        "${p.phase.label}$seatTag$noteTag"
+    }.orEmpty()
 
     val uiSeats = game.players.sortedBy { it.seat }.map { p ->
         val canSeeRole = observerOrEnded ||
@@ -265,16 +271,20 @@ private fun mapTableState(
         val apparent = if (canSeeRole) p.apparentRole.zhName else ""
         val trueRole = if (observerOrEnded) p.effectiveRole.zhName else apparent
         val uiTeam = if (canSeeRole) p.effectiveRole.team.toUiTeam() else UIClocktowerTeam.UNKNOWN
+        val isKnownEvil = !observerOrEnded && humanPlayer?.isEvil == true && p.isEvil && p.seat != humanSeat
         UIClocktowerSeat(
             seat = p.seat,
             name = p.name,
             avatarPath = if (p.isHuman) userAvatarPath else p.avatarPath,
+            modelLabel = if (p.isHuman) "" else modelByFriendId[p.friendId].orEmpty(),
             alive = p.alive,
             isHuman = p.isHuman,
-            isSpeaking = speakingSeat == p.seat || live?.seat == p.seat,
+            isSpeaking = speakingSeat == p.seat || live?.seat == p.seat || progress?.seat == p.seat,
             ghostVoteAvailable = !p.alive && !p.ghostVoteUsed,
             poisoned = observerOrEnded && p.poisoned,
             isRedHerring = observerOrEnded && p.seat == game.redHerringSeat,
+            isOnTheBlock = game.onTheBlockSeat == p.seat,
+            isKnownEvilMate = isKnownEvil,
             apparentRoleLabel = apparent,
             trueRoleLabel = trueRole,
             team = uiTeam,
@@ -283,6 +293,22 @@ private fun mapTableState(
 
     val visibleMessages = if (observerOrEnded) table.transcript else table.transcriptFor(humanSeat!!)
     val uiBubbles = visibleMessages.mapIndexed { idx, msg -> msg.toUiBubble(idx, game, userAvatarPath) }
+
+    val selfNotes = buildList {
+        humanPlayer?.let { hp ->
+            add(hp.apparentRole.abilitySummary)
+            if (hp.isEvil) {
+                val mates = game.players.filter { it.isEvil && it.seat != hp.seat }
+                    .joinToString("、") { "${it.seat}号(${it.effectiveRole.zhName})" }
+                add("队友：${mates.ifBlank { "无" }}")
+                if (game.demonBluffs.isNotEmpty()) {
+                    add("伪装：${game.demonBluffs.joinToString("、") { it.zhName }}")
+                }
+            }
+            hp.butlerMasterSeat?.let { add("主人：${it}号") }
+            if (!hp.alive) add(if (!hp.ghostVoteUsed) "幽灵票可用" else "幽灵票已耗尽")
+        }
+    }
 
     val selfBanner = humanPlayer?.let { hp ->
         val role = hp.apparentRole
@@ -363,11 +389,32 @@ private fun mapTableState(
         )
     }
 
+    val waitingState = if (running && humanReq == null && liveBubble == null && progress != null) {
+        val wp = progress.seat?.let { game.findPlayer(it) }
+        UIClocktowerWaiting(
+            key = "${progress.day}-${progress.phase}-${progress.seat}-${progress.step}-${progress.note}",
+            seat = progress.seat,
+            speakerName = wp?.name,
+            speakerAvatar = if (wp?.isHuman == true) userAvatarPath else wp?.avatarPath,
+            actionLabel = progress.note ?: progress.phase.label,
+            done = progress.step,
+            total = progress.total,
+            pendingSeats = progress.seats,
+        )
+    } else null
+
     return UIClocktowerTableState(
         gameId = gameId,
         day = game.day,
         phaseLabel = game.phase.label,
         progressLabel = progressLabel,
+        isNight = game.phase.isNight && !finished,
+        spectating = humanSeat == null,
+        selfSeat = humanSeat,
+        selfRoleLabel = humanPlayer?.apparentRole?.zhName,
+        selfTeamLabel = humanPlayer?.apparentRole?.team?.label,
+        selfIsEvil = humanPlayer?.isEvil == true,
+        selfNotePills = selfNotes,
         winnerLabel = game.winner?.label,
         winReason = game.winReason,
         onTheBlockSeat = game.onTheBlockSeat,
@@ -376,6 +423,7 @@ private fun mapTableState(
         seats = uiSeats,
         bubbles = uiBubbles,
         live = liveBubble,
+        waiting = waitingState,
         humanAction = uiHuman,
         retryPrompt = retry,
         demonBluffsText = bluffsText,
@@ -390,13 +438,19 @@ private fun mapTableState(
     )
 }
 
-private fun mapReviewState(id: String, table: ClocktowerTable, userAvatarPath: String?): UIClocktowerReviewState {
+private fun mapReviewState(
+    id: String,
+    table: ClocktowerTable,
+    userAvatarPath: String?,
+    modelByFriendId: Map<String, String> = emptyMap(),
+): UIClocktowerReviewState {
     val game = table.game
     val seats = game.players.sortedBy { it.seat }.map { p ->
         UIClocktowerSeat(
             seat = p.seat,
             name = p.name,
             avatarPath = if (p.isHuman) userAvatarPath else p.avatarPath,
+            modelLabel = if (p.isHuman) "" else modelByFriendId[p.friendId].orEmpty(),
             alive = p.alive,
             isHuman = p.isHuman,
             ghostVoteAvailable = !p.alive && !p.ghostVoteUsed,
@@ -411,6 +465,7 @@ private fun mapReviewState(id: String, table: ClocktowerTable, userAvatarPath: S
         id = id,
         day = game.day,
         winnerLabel = game.winner?.label ?: "未完结",
+        evilWon = game.winner == com.feature.clocktower.game.ClocktowerWinner.EVIL,
         winReason = game.winReason.orEmpty(),
         demonBluffsText = if (game.demonBluffs.isNotEmpty()) {
             "恶魔伪装（不在场角色）：${game.demonBluffs.joinToString("、") { it.zhName }}"

@@ -35,12 +35,15 @@ data class UIClocktowerSeat(
     val seat: Int,
     val name: String,
     val avatarPath: String? = null,
+    val modelLabel: String = "",
     val alive: Boolean,
     val isHuman: Boolean,
     val isSpeaking: Boolean = false,
     val ghostVoteAvailable: Boolean = false,
     val poisoned: Boolean = false,
     val isRedHerring: Boolean = false,
+    val isOnTheBlock: Boolean = false,
+    val isKnownEvilMate: Boolean = false,
     val apparentRoleLabel: String = "",
     val trueRoleLabel: String = "",
     val team: UIClocktowerTeam = UIClocktowerTeam.UNKNOWN,
@@ -76,6 +79,17 @@ data class UIClocktowerRetryPrompt(
     val attempt: Int,
 )
 
+data class UIClocktowerWaiting(
+    val key: String,
+    val seat: Int?,
+    val speakerName: String?,
+    val speakerAvatar: String? = null,
+    val actionLabel: String,
+    val done: Int,
+    val total: Int,
+    val pendingSeats: List<Int> = emptyList(),
+)
+
 sealed interface UIClocktowerHumanAction {
     data class PickTarget(
         val title: String,
@@ -109,6 +123,13 @@ data class UIClocktowerTableState(
     val day: Int,
     val phaseLabel: String,
     val progressLabel: String,
+    val isNight: Boolean = false,
+    val spectating: Boolean = false,
+    val selfSeat: Int? = null,
+    val selfRoleLabel: String? = null,
+    val selfTeamLabel: String? = null,
+    val selfIsEvil: Boolean = false,
+    val selfNotePills: List<String> = emptyList(),
     val winnerLabel: String?,
     val winReason: String?,
     val onTheBlockSeat: Int?,
@@ -117,6 +138,7 @@ data class UIClocktowerTableState(
     val seats: List<UIClocktowerSeat>,
     val bubbles: List<UIClocktowerBubble>,
     val live: UIClocktowerLiveBubble?,
+    val waiting: UIClocktowerWaiting? = null,
     val humanAction: UIClocktowerHumanAction?,
     val retryPrompt: UIClocktowerRetryPrompt? = null,
     val demonBluffsText: String? = null,
@@ -134,6 +156,7 @@ data class UIClocktowerReviewState(
     val id: String,
     val day: Int,
     val winnerLabel: String,
+    val evilWon: Boolean = false,
     val winReason: String,
     val demonBluffsText: String,
     val totalTokensText: String,

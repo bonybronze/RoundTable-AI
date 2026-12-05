@@ -1,0 +1,516 @@
+package com.ui.clocktower
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.ui.clocktower.data.UIClocktowerBubble
+import com.ui.clocktower.data.UIClocktowerBubbleKind
+import com.ui.clocktower.data.UIClocktowerLiveBubble
+import com.ui.clocktower.data.UIClocktowerTableState
+import com.ui.clocktower.data.UIClocktowerWaiting
+import com.ui.common.UIAvatar
+import com.ui.common.UIMarkdownText
+import com.ui.common.table.UITableTokens
+import com.ui.common.theme.UIRadiusBubble
+import com.ui.common.theme.UIRadiusBubbleTail
+import com.ui.common.theme.UIShadowSoft
+import kotlinx.coroutines.delay
+
+private val SpeechBubbleShape = RoundedCornerShape(
+    topStart = UIRadiusBubbleTail,
+    topEnd = UIRadiusBubble,
+    bottomStart = UIRadiusBubble,
+    bottomEnd = UIRadiusBubble,
+)
+
+private data class ClocktowerBubbleStyle(
+    val fill: Brush,
+    val border: Color,
+    val accent: Color,
+)
+
+@Composable
+internal fun ClocktowerMessageList(
+    state: UIClocktowerTableState,
+    night: Boolean,
+    textColor: Color,
+    dimColor: Color,
+    surface: Color,
+    modifier: Modifier = Modifier,
+) {
+    val listState = rememberLazyListState()
+    val live = state.live
+    val waiting = state.waiting
+    val streamBucket = (live?.content?.length ?: 0) / 60
+
+    LaunchedEffect(state.bubbles.size, live?.seat, live?.content?.isNotBlank(), waiting?.key, streamBucket) {
+        val extra = if (live != null || waiting != null) 1 else 0
+        val last = state.bubbles.lastIndex + extra
+        if (last >= 0) {
+            listState.scrollToItem(last)
+        }
+    }
+
+    if (state.bubbles.isEmpty() && live == null && waiting == null) {
+        Box(modifier = modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+            Text(
+                text = "钟声尚未敲响，\n等待说书人发牌与入夜",
+                modifier = Modifier.padding(horizontal = 12.dp),
+                fontSize = UITableTokens.FsName,
+                lineHeight = 19.sp,
+                textAlign = TextAlign.Center,
+                color = dimColor,
+            )
+        }
+        return
+    }
+
+    LazyColumn(
+        state = listState,
+        modifier = modifier.fillMaxWidth(),
+        contentPadding = PaddingValues(horizontal = 9.dp, vertical = 9.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        items(state.bubbles, key = { it.id }) { bubble ->
+            ClocktowerBubbleRow(
+                bubble = bubble,
+                night = night,
+                textColor = textColor,
+                dimColor = dimColor,
+                surface = surface,
+                showThinking = state.showThinking,
+            )
+        }
+        if (live != null) {
+            item(key = "__ct_live__") {
+                ClocktowerLiveSpeechRow(
+                    live = live,
+                    night = night,
+                    textColor = textColor,
+                    dimColor = dimColor,
+                    showThinking = state.showThinking,
+                )
+            }
+        } else if (waiting != null) {
+            item(key = "__ct_waiting__") {
+                ClocktowerWaitingCard(
+                    waiting = waiting,
+                    night = night,
+                    textColor = textColor,
+                    dimColor = dimColor,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun bubbleStyle(kind: UIClocktowerBubbleKind, night: Boolean): ClocktowerBubbleStyle {
+    val accent = when (kind) {
+        UIClocktowerBubbleKind.SPEECH -> if (night) Color(0xFFE0B46C) else Color(0xFF9C6D24)
+        UIClocktowerBubbleKind.WHISPER -> if (night) UITableTokens.SelfBlueNight else UITableTokens.SelfBlue
+        UIClocktowerBubbleKind.SECRET -> if (night) UITableTokens.TealNight else UITableTokens.Teal
+        UIClocktowerBubbleKind.NOMINATION, UIClocktowerBubbleKind.VOTE -> UITableTokens.VoteRed
+        UIClocktowerBubbleKind.STORYTELLER -> UITableTokens.Gold
+    }
+    val fill = when (kind) {
+        UIClocktowerBubbleKind.SPEECH -> Brush.verticalGradient(
+            if (night) listOf(Color(0xEE221C19), Color(0xE81B1613))
+            else listOf(Color(0xF7FFFDF9), Color(0xF2F7F1E5)),
+        )
+        UIClocktowerBubbleKind.WHISPER -> Brush.verticalGradient(
+            if (night) listOf(Color(0xED1B2331), Color(0xE6151C28))
+            else listOf(Color(0xF5F4F8FF), Color(0xEFEAEFF9)),
+        )
+        UIClocktowerBubbleKind.SECRET -> Brush.verticalGradient(
+            if (night) listOf(Color(0xED162624), Color(0xE6121F1D))
+            else listOf(Color(0xF5F2FBF8), Color(0xEFE6F4F0)),
+        )
+        UIClocktowerBubbleKind.NOMINATION, UIClocktowerBubbleKind.VOTE -> Brush.verticalGradient(
+            if (night) listOf(Color(0xED2B1918), Color(0xE6221413))
+            else listOf(Color(0xF5FFF6F4), Color(0xEFFCEBE7)),
+        )
+        UIClocktowerBubbleKind.STORYTELLER -> Brush.verticalGradient(
+            if (night) listOf(Color(0x90211B18), Color(0x90211B18))
+            else listOf(Color(0xD8FFF9EC), Color(0xD8FFF9EC)),
+        )
+    }
+    val border = when (kind) {
+        UIClocktowerBubbleKind.SPEECH -> if (night) Color(0x32F2E6D8) else Color(0x1E241C14)
+        UIClocktowerBubbleKind.STORYTELLER -> accent.copy(alpha = if (night) 0.42f else 0.28f)
+        else -> accent.copy(alpha = if (night) 0.48f else 0.30f)
+    }
+    return ClocktowerBubbleStyle(fill = fill, border = border, accent = accent)
+}
+
+@Composable
+private fun GlassCard(
+    style: ClocktowerBubbleStyle,
+    modifier: Modifier = Modifier,
+    shape: Shape = SpeechBubbleShape,
+    elevation: Dp = 2.dp,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    Column(
+        modifier = modifier
+            .shadow(
+                elevation = elevation,
+                shape = shape,
+                clip = false,
+                ambientColor = UIShadowSoft,
+                spotColor = UIShadowSoft,
+            )
+            .clip(shape)
+            .background(style.fill)
+            .border(0.8.dp, style.border, shape)
+            .padding(horizontal = 11.dp, vertical = 9.dp),
+        content = content,
+    )
+}
+
+@Composable
+private fun ClocktowerBubbleRow(
+    bubble: UIClocktowerBubble,
+    night: Boolean,
+    textColor: Color,
+    dimColor: Color,
+    surface: Color,
+    showThinking: Boolean,
+) {
+    if (bubble.kind == UIClocktowerBubbleKind.STORYTELLER ||
+        bubble.kind == UIClocktowerBubbleKind.NOMINATION ||
+        bubble.kind == UIClocktowerBubbleKind.VOTE
+    ) {
+        val pillAccent = when (bubble.kind) {
+            UIClocktowerBubbleKind.NOMINATION, UIClocktowerBubbleKind.VOTE -> UITableTokens.VoteRed
+            else -> UITableTokens.Gold
+        }
+        val pillBg = if (night) {
+            if (bubble.kind == UIClocktowerBubbleKind.STORYTELLER) surface else Color(0xD92B1918)
+        } else {
+            if (bubble.kind == UIClocktowerBubbleKind.STORYTELLER) surface else Color(0xF2FFF5F3)
+        }
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(12.dp))
+                .background(pillBg)
+                .border(0.7.dp, pillAccent.copy(alpha = if (night) 0.42f else 0.26f), RoundedCornerShape(12.dp))
+                .padding(horizontal = 10.dp, vertical = 7.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            val tag = bubble.speakerName?.let { "${bubble.scopeTag} · $it" } ?: bubble.scopeTag.ifBlank { "说书人" }
+            Text(
+                text = tag,
+                fontSize = 10.5.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = pillAccent,
+            )
+            Text(
+                text = bubble.text,
+                fontSize = UITableTokens.FsMeta,
+                lineHeight = 16.5.sp,
+                color = textColor.copy(alpha = 0.90f),
+                textAlign = TextAlign.Center,
+            )
+        }
+        return
+    }
+
+    val style = bubbleStyle(bubble.kind, night)
+    val tagText = when (bubble.kind) {
+        UIClocktowerBubbleKind.WHISPER -> bubble.scopeTag.ifBlank { "私聊" }
+        UIClocktowerBubbleKind.SECRET -> "密信"
+        else -> bubble.scopeTag.ifBlank { "发言" }
+    }
+    GlassCard(style = style, modifier = Modifier.fillMaxWidth()) {
+        SpeechHeader(
+            speaker = bubble.speakerName,
+            seat = bubble.seat,
+            avatarPath = bubble.speakerAvatar,
+            night = night,
+            accent = style.accent,
+            textColor = textColor,
+            tagText = tagText,
+            isStreaming = false,
+        )
+        if (showThinking && bubble.reasoning.isNotBlank()) {
+            Text(
+                text = "思考：${bubble.reasoning}",
+                modifier = Modifier.padding(top = 6.dp),
+                fontSize = 11.5.sp,
+                lineHeight = 16.sp,
+                color = dimColor,
+            )
+        }
+        UIMarkdownText(
+            text = bubble.text,
+            modifier = Modifier.padding(top = 6.dp),
+            baseSize = UITableTokens.FsSpeech,
+            baseLineHeight = UITableTokens.FsSpeechLine,
+            color = textColor.copy(alpha = 0.95f),
+        )
+        if (bubble.tokenText.isNotBlank()) {
+            Text(
+                text = bubble.tokenText,
+                modifier = Modifier
+                    .align(Alignment.End)
+                    .padding(top = 4.dp),
+                fontSize = 9.5.sp,
+                color = dimColor.copy(alpha = 0.72f),
+            )
+        }
+    }
+}
+
+@Composable
+private fun SpeechHeader(
+    speaker: String?,
+    seat: Int?,
+    avatarPath: String?,
+    night: Boolean,
+    accent: Color,
+    textColor: Color,
+    tagText: String,
+    isStreaming: Boolean,
+) {
+    val ringColor = accent.copy(alpha = if (isStreaming) 0.72f else if (night) 0.42f else 0.34f)
+    val hairline = if (night) Color(0x1CF5E8D8) else Color(0x14241C14)
+    Column(modifier = Modifier.fillMaxWidth()) {
+        Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Box(
+                modifier = Modifier
+                    .clip(CircleShape)
+                    .border(if (isStreaming) 1.3.dp else 0.9.dp, ringColor, CircleShape)
+                    .padding(1.dp),
+            ) {
+                UIAvatar(name = speaker ?: "?", avatarPath = avatarPath, size = 26.dp, shape = CircleShape)
+            }
+            Spacer(Modifier.width(7.dp))
+            seat?.let {
+                Text(
+                    text = "${it}号",
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(50))
+                        .background(accent.copy(alpha = if (night) 0.24f else 0.13f))
+                        .border(0.6.dp, accent.copy(alpha = if (night) 0.45f else 0.28f), RoundedCornerShape(50))
+                        .padding(horizontal = 6.dp, vertical = 1.dp),
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = accent,
+                )
+                Spacer(Modifier.width(6.dp))
+            }
+            Text(
+                text = speaker?.substringAfter(" ", speaker) ?: "玩家",
+                fontSize = UITableTokens.FsName,
+                fontWeight = FontWeight.SemiBold,
+                color = textColor,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
+            Spacer(Modifier.width(6.dp))
+            Text(
+                text = tagText,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(50))
+                    .background(accent.copy(alpha = if (night) 0.20f else 0.10f))
+                    .padding(horizontal = 6.dp, vertical = 1.dp),
+                fontSize = 9.5.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = accent,
+            )
+        }
+        Spacer(Modifier.height(6.dp))
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(0.6.dp)
+                .background(hairline),
+        )
+    }
+}
+
+@Composable
+private fun ClocktowerLiveSpeechRow(
+    live: UIClocktowerLiveBubble,
+    night: Boolean,
+    textColor: Color,
+    dimColor: Color,
+    showThinking: Boolean,
+) {
+    val style = bubbleStyle(UIClocktowerBubbleKind.SPEECH, night)
+    GlassCard(style = style, modifier = Modifier.fillMaxWidth(), elevation = 3.dp) {
+        SpeechHeader(
+            speaker = live.speakerName,
+            seat = live.seat,
+            avatarPath = live.speakerAvatar,
+            night = night,
+            accent = style.accent,
+            textColor = textColor,
+            tagText = if (live.isDecision) "行动中" else "发言中",
+            isStreaming = true,
+        )
+        if (showThinking && live.reasoning.isNotBlank()) {
+            Text(
+                text = live.reasoning.takeLast(220),
+                modifier = Modifier.padding(top = 6.dp),
+                fontSize = 11.sp,
+                color = dimColor,
+            )
+        }
+        if (live.content.isNotBlank()) {
+            UIMarkdownText(
+                text = live.content,
+                trailing = "▌",
+                modifier = Modifier.padding(top = 6.dp),
+                baseSize = UITableTokens.FsSpeech,
+                baseLineHeight = UITableTokens.FsSpeechLine,
+                color = textColor.copy(alpha = 0.94f),
+            )
+        } else {
+            Row(
+                modifier = Modifier.padding(top = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                ClocktowerThinkingDot(color = style.accent)
+                Text(
+                    text = if (live.isDecision) "正在权衡决策…" else "正在组织语言…",
+                    fontSize = UITableTokens.FsMeta,
+                    color = dimColor,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ClocktowerWaitingCard(
+    waiting: UIClocktowerWaiting,
+    night: Boolean,
+    textColor: Color,
+    dimColor: Color,
+) {
+    var elapsedSeconds by remember(waiting.key) { mutableIntStateOf(0) }
+    LaunchedEffect(waiting.key) {
+        val started = System.currentTimeMillis()
+        while (true) {
+            elapsedSeconds = ((System.currentTimeMillis() - started) / 1000L).toInt()
+            delay(500L)
+        }
+    }
+
+    val accent = if (night) UITableTokens.SelfBlueNight else UITableTokens.SelfBlue
+    val fill = if (night) Color(0x881A2029) else Color(0xDDF4F7FC)
+    val border = accent.copy(alpha = if (night) 0.45f else 0.25f)
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(14.dp))
+            .background(fill)
+            .border(0.75.dp, border, RoundedCornerShape(14.dp))
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            if (waiting.seat != null && waiting.speakerName != null) {
+                UIAvatar(
+                    name = waiting.speakerName,
+                    avatarPath = waiting.speakerAvatar,
+                    size = 24.dp,
+                    shape = CircleShape,
+                    modifier = Modifier.alpha(0.9f),
+                )
+                Spacer(Modifier.width(8.dp))
+            } else {
+                ClocktowerThinkingDot(color = accent)
+                Spacer(Modifier.width(8.dp))
+            }
+            val title = waiting.seat?.let { "${it} 号 · ${waiting.actionLabel}" } ?: waiting.actionLabel
+            Text(
+                text = title,
+                modifier = Modifier.weight(1f),
+                fontSize = UITableTokens.FsName,
+                fontWeight = FontWeight.Medium,
+                color = textColor,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                text = "${elapsedSeconds}s",
+                fontSize = 11.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = if (elapsedSeconds >= 30) UITableTokens.Amber else dimColor,
+            )
+        }
+        if (waiting.total > 1) {
+            val fraction = (waiting.done.toFloat() / waiting.total.toFloat()).coerceIn(0f, 1f)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(5.dp)
+                        .clip(RoundedCornerShape(50))
+                        .background(if (night) UITableTokens.NightControlFill else UITableTokens.DayControlFill),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth(fraction)
+                            .height(5.dp)
+                            .clip(RoundedCornerShape(50))
+                            .background(accent),
+                    )
+                }
+                Text(
+                    text = "${waiting.done}/${waiting.total}",
+                    fontSize = 11.sp,
+                    color = dimColor,
+                )
+            }
+        }
+    }
+}
