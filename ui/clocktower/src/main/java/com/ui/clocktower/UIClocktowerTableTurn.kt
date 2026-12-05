@@ -316,13 +316,13 @@ internal fun ClocktowerTurnPanel(
 
             is UIClocktowerHumanAction.WhisperInviteConfirm -> {
                 Text(
-                    text = "私聊邀请 · ${action.inviterSeat}号 ${action.inviterName}",
+                    text = action.promptTitle ?: "私聊邀请 · ${action.inviterSeat}号 ${action.inviterName}",
                     fontSize = 14.sp,
                     fontWeight = FontWeight.Bold,
                     color = textColor,
                 )
                 Text(
-                    text = "${action.inviterSeat}号想邀你单独私聊，是否同意进入密室？（婉拒后本次直接跳过）",
+                    text = action.promptBody ?: "${action.inviterSeat}号想邀你单独私聊，是否同意进入密室？（婉拒后本次直接跳过）",
                     fontSize = UITableTokens.FsMeta,
                     color = dimColor,
                 )
@@ -347,7 +347,7 @@ internal fun ClocktowerTurnPanel(
                         contentAlignment = Alignment.Center,
                     ) {
                         Text(
-                            text = "同意私聊",
+                            text = action.acceptLabel,
                             fontSize = UITableTokens.FsAction,
                             fontWeight = FontWeight.SemiBold,
                             color = Color.White,
@@ -364,7 +364,7 @@ internal fun ClocktowerTurnPanel(
                         contentAlignment = Alignment.Center,
                     ) {
                         Text(
-                            text = "婉拒私聊",
+                            text = action.declineLabel,
                             fontSize = UITableTokens.FsAction,
                             fontWeight = FontWeight.Medium,
                             color = textColor,

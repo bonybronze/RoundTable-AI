@@ -456,4 +456,36 @@ class ClocktowerStageAndThinkingTest {
         assertNull(g3.nomineeSeat)
         assertEquals(1, g3.votes.size)
     }
+
+    @Test
+    fun `分房网格支持最多3人密室且仅参与者可见内容并正确匹配3人消息标签`() {
+        val state = baseState(seats = seats(total = 6, skinnedSeat = -1)).copy(
+            phaseLabel = "白天私聊",
+            spectating = false,
+            selfSeat = 3,
+            deadlineMs = System.currentTimeMillis() + 60_000L,
+            activeWhisperGroups = listOf(listOf(1, 2, 3), listOf(4, 5)),
+        )
+        assertTrue(isClocktowerWhisperSplitActive(state))
+        val visible = visibleClocktowerWhisperGroups(state)
+        assertEquals(listOf(listOf(1, 2, 3), listOf(4, 5)), visible)
+        val partition = partitionClocktowerWhisperGroups(visible, state.seats)
+        assertEquals(2, partition.rooms.size)
+        assertEquals(listOf(1, 2, 3), partition.rooms[0].seats)
+        assertEquals(listOf(4, 5), partition.rooms[1].seats)
+        assertEquals(listOf(6), partition.unpaired.map { it.seat })
+
+        assertTrue("第 3 位加入者 3 号应能看到 3 人密室", canSeeClocktowerWhisperRoom(state, partition.rooms[0]))
+        assertFalse(canSeeClocktowerWhisperRoom(state, partition.rooms[1]))
+        assertFalse(canSeeClocktowerWhisperRoom(state.copy(selfSeat = 6), partition.rooms[0]))
+        assertTrue(canSeeClocktowerWhisperRoom(state.copy(spectating = true), partition.rooms[0]))
+
+        val bubbles = listOf(
+            UIClocktowerBubble("w1", 1, 1, "1号", kind = UIClocktowerBubbleKind.WHISPER, scopeTag = "私聊 1↔2↔3", text = "我们3个核对一下"),
+            UIClocktowerBubble("w2", 1, 3, "3号", kind = UIClocktowerBubbleKind.WHISPER, scopeTag = "私聊 1↔2↔3", text = "我加入了"),
+            UIClocktowerBubble("w3", 1, 4, "4号", kind = UIClocktowerBubbleKind.WHISPER, scopeTag = "私聊 4↔5", text = "4和5单聊"),
+        )
+        assertEquals(listOf("w1", "w2"), filterClocktowerRoomWhispers(bubbles, day = 1, room = partition.rooms[0]).map { it.id })
+        assertEquals(listOf("w3"), filterClocktowerRoomWhispers(bubbles, day = 1, room = partition.rooms[1]).map { it.id })
+    }
 }

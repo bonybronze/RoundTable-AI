@@ -82,12 +82,11 @@ object ClocktowerDecisions {
     fun whisperReplySpec(
         inviterSeat: Int,
         inviterName: String,
+        promptOverride: String? = null,
     ): StructuredSpec<ClocktowerWhisperReplyChoice> = StructuredSpec(
-        instruction = """
-            $inviterSeat 号「$inviterName」邀请你单独私聊，是否同意进入私聊密室？（选 false 婉拒则直接跳过，不进入密室）
-            请只输出一段合法 JSON，表示你是否同意进入私聊：
-            {"accept": true或false, "reason": "不超过25字的回应"}
-        """.trimIndent(),
+        instruction = (promptOverride ?: "$inviterSeat 号「$inviterName」邀请你单独私聊，是否同意进入私聊密室？（选 false 婉拒则直接跳过，不进入密室）") +
+            "\n请只输出一段合法 JSON，表示你是否同意：\n" +
+            """{"accept": true或false, "reason": "不超过25字的回应"}""",
         serializer = ClocktowerWhisperReplyChoice.serializer(),
     )
 }

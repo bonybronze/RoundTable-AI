@@ -1082,4 +1082,129 @@ class ClocktowerDirectorTest {
             seat1Speeches.any { it.text.contains("5 号最可疑") },
         )
     }
+
+    @Test
+    fun `确定2人密室后若室内两人都同意第3人则升级为3人密室并隔离旁人且支持同伴否决`() = runBlocking {
+        val players = listOf(
+            ClocktowerRole.WASHERWOMAN,
+            ClocktowerRole.EMPATH,
+            ClocktowerRole.CHEF,
+            ClocktowerRole.SOLDIER,
+            ClocktowerRole.POISONER,
+            ClocktowerRole.IMP,
+        ).mapIndexed { idx, role ->
+            ClocktowerPlayer(
+                seat = idx + 1,
+                friendId = "f${idx + 1}",
+                name = "P${idx + 1}",
+                trueRole = role,
+                effectiveRole = role,
+                apparentRole = role,
+            )
+        }
+        val initial = ClocktowerTable(
+            game = ClocktowerGame(
+                day = 1,
+                phase = ClocktowerPhase.DAY_WHISPER,
+                players = players,
+            ),
+        )
+        val agents = players.associate { p ->
+            p.seat to ClocktowerSeatAgent(
+                friendId = p.friendId,
+                model = "mock",
+                thinkingEnabled = false,
+                ai = object : IAI {
+                    override var brandName = "测试"
+                    override var company = "测试"
+                    override var modelSet = mutableSetOf<String>()
+                    override val supportsJsonMode = true
+                    override suspend fun requestModel() = Unit
+                    @Suppress("DEPRECATION")
+                    override suspend fun chat(message: String, model: String) =
+                        chat(listOf(ChatMessage.user(message)), model)
+
+                    override suspend fun chat(
+                        messages: List<ChatMessage>,
+                        model: String,
+                        systemPrompt: String?,
+                        enableThinking: Boolean,
+                        jsonMode: Boolean,
+                        webSearch: Boolean,
+                    ): String {
+                        val sys = systemPrompt.orEmpty()
+                        if (!jsonMode && !sys.contains("【输出要求】")) {
+                            return "${p.seat}号密室发言。"
+                        }
+                        val actionPart = sys.substringAfterLast("行动说明：", "")
+                        return when {
+                            sys.contains("target 可填 null") && actionPart.contains("第 1 天进入自由私聊阶段") -> {
+                                when (p.seat) {
+                                    1 -> """{"target":2,"reason":"邀2"}"""
+                                    2 -> """{"target":1,"reason":"邀1"}"""
+                                    4 -> """{"target":5,"reason":"邀5"}"""
+                                    5 -> """{"target":4,"reason":"邀4"}"""
+                                    else -> """{"target":null,"reason":"暂留广场"}"""
+                                }
+                            }
+                            sys.contains("target 可填 null") && actionPart.contains("自由私聊") ->
+                                """{"target":null,"reason":"结束私聊"}"""
+                            sys.contains("target 可填 null") && actionPart.contains("拉第 3 位玩家") -> {
+                                when (p.seat) {
+                                    1 -> """{"target":3,"reason":"拉3进房"}"""
+                                    4 -> """{"target":6,"reason":"想拉6"}"""
+                                    else -> """{"target":null,"reason":"不拉人"}"""
+                                }
+                            }
+                            sys.contains("提议邀请 3号") -> """{"accept":true,"reason":"同意3加入"}"""
+                            sys.contains("提议邀请 6号") -> """{"accept":false,"reason":"只聊两人"}"""
+                            sys.contains("加入他们的 3 人私聊密室") -> """{"accept":true,"reason":"好我来"}"""
+                            sys.contains("target 可填 null") && actionPart.contains("提名阶段") ->
+                                if (p.seat == 1) """{"target":6,"reason":"提名6"}""" else """{"target":null,"reason":"弃权"}"""
+                            sys.contains("是否投出赞成处决票") ->
+                                if (p.seat != 6) """{"vote":true,"reason":"处决6"}""" else """{"vote":false,"reason":"自保"}"""
+                            else -> """{"target":null,"reason":"跳过"}"""
+                        }
+                    }
+
+                    override fun chatStream(
+                        messages: List<ChatMessage>,
+                        model: String,
+                        systemPrompt: String?,
+                        enableThinking: Boolean,
+                        jsonMode: Boolean,
+                        webSearch: Boolean,
+                    ): Flow<ChatDelta> = flow {
+                        emit(ChatDelta(content = chat(messages, model, systemPrompt, enableThinking, jsonMode, webSearch)))
+                    }
+                },
+            )
+        }
+        val observedRoomsSnapshots = mutableListOf<List<List<Int>>>()
+        val director = ClocktowerDirector(
+            agents = agents,
+            random = Random(3),
+            pacing = TablePacing(TableTurnLimit.FAST),
+            streamIntervalMs = 0L,
+            duskPauseMs = 0L,
+            whisperDurationMs = 20_000L,
+            onProgress = { prog ->
+                if (prog.phase == ClocktowerPhase.DAY_WHISPER && prog.activeRooms.isNotEmpty()) {
+                    observedRoomsSnapshots += prog.activeRooms
+                }
+            },
+        )
+        val endTable = director.play(initial)
+        assertTrue(endTable.game.isFinished)
+
+        val whispersD1 = endTable.transcript.filter { it.day == 1 && it.kind == ClocktowerMsgKind.WHISPER }
+        val room123 = whispersD1.filter { it.visibility == TableVisibility.Participants(setOf(1, 2, 3)) }
+        assertEquals("1、2、3 应当在同一 3 人密室各发 1 条", listOf(1, 2, 3), room123.mapNotNull { it.seat })
+        assertTrue("5 号被同伴否决后 4↔5 维持 2 人密室", whispersD1.any { it.visibility == TableVisibility.Participants(setOf(4, 5)) })
+        assertTrue("6 号被 5 号否决后不应加入任何密室", whispersD1.none { it.seat == 6 })
+        assertTrue("进度应当广播过 [1, 2, 3] 3人密室", observedRoomsSnapshots.any { rooms -> rooms.any { it == listOf(1, 2, 3) } })
+        assertFalse("4 号不应看到 1↔2↔3 密室消息", endTable.transcriptFor(4).any { it.seat in setOf(1, 2, 3) && it.kind == ClocktowerMsgKind.WHISPER })
+        assertFalse("6 号不应看到 4↔5 密室消息", endTable.transcriptFor(6).any { it.kind == ClocktowerMsgKind.WHISPER })
+        assertTrue("仅第 1 天单轮时 pickedInitial 可能为 false；校验存在播报", endTable.transcript.any { it.text.contains("1号↔2号↔3号(3人)") })
+    }
 }

@@ -404,8 +404,11 @@ private fun LedgerTabContent(
                 fontSize = 11.5.sp,
                 color = if (state.onTheBlockSeat != null) UITableTokens.VoteRed else dimColor,
             )
-            if (state.whisperPairsToday.isNotEmpty()) {
-                val pairLine = state.whisperPairsToday.joinToString("、") { (a, b) -> "${a}↔${b}号" }
+            val whisperGroups = state.whisperRoomGroupsToday.ifEmpty {
+                state.whisperPairsToday.map { listOf(it.first, it.second) }
+            }
+            if (whisperGroups.isNotEmpty()) {
+                val pairLine = whisperGroups.joinToString("、") { group -> group.joinToString("↔") { "${it}号" } }
                 Text(
                     text = "今日私聊配对：$pairLine",
                     fontSize = 11.5.sp,

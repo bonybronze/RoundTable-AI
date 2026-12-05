@@ -272,7 +272,10 @@ internal fun ClocktowerNoteBars(
     val hasBlock = state.onTheBlockSeat != null
     val hasPills = state.selfNotePills.isNotEmpty()
     val hasBluffs = !state.demonBluffsText.isNullOrBlank() && state.spectating
-    val hasWhispers = state.whisperPairsToday.isNotEmpty()
+    val whisperGroups = state.whisperRoomGroupsToday.ifEmpty {
+        state.whisperPairsToday.map { listOf(it.first, it.second) }
+    }
+    val hasWhispers = whisperGroups.isNotEmpty()
     if (!hasBlock && !hasPills && !hasBluffs && !hasWhispers) return
 
     val labelAccent = if (state.selfIsEvil) {
@@ -330,9 +333,10 @@ internal fun ClocktowerNoteBars(
             )
         }
         if (hasWhispers) {
+            val summary = whisperGroups.joinToString(" · ") { group -> group.joinToString("↔") }
             ClocktowerNotebookPill(
                 dotColor = if (night) UITableTokens.SelfBlueNight else UITableTokens.SelfBlue,
-                label = "今日私聊 ${state.whisperPairsToday.joinToString(" · ") { (a, b) -> "${a}↔${b}" }}",
+                label = "今日私聊 $summary",
                 night = night,
                 textColor = textColor,
             )

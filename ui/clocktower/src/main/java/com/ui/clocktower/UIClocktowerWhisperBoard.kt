@@ -59,9 +59,12 @@ import com.ui.common.theme.UIRadiusControl
 import com.ui.common.theme.UIShadowSoft
 
 internal data class ClocktowerWhisperRoom(
-    val seatA: UIClocktowerSeat,
-    val seatB: UIClocktowerSeat,
-)
+    val participants: List<UIClocktowerSeat>,
+) {
+    constructor(seatA: UIClocktowerSeat, seatB: UIClocktowerSeat) : this(listOf(seatA, seatB))
+
+    val seats: List<Int> get() = participants.map { it.seat }
+}
 
 internal data class ClocktowerWhisperPartition(
     val rooms: List<ClocktowerWhisperRoom>,
@@ -69,29 +72,44 @@ internal data class ClocktowerWhisperPartition(
     val unpaired: List<UIClocktowerSeat>,
 )
 
-internal fun visibleClocktowerWhisperRooms(state: UIClocktowerTableState): List<Pair<Int, Int>> {
+internal fun visibleClocktowerWhisperGroups(state: UIClocktowerTableState): List<List<Int>> {
     if (state.phaseLabel != "白天私聊" || state.finished) return emptyList()
+    val active = state.activeWhisperGroups.ifEmpty {
+        state.activeWhisperRooms.map { listOf(it.first, it.second) }
+    }
     return if (state.deadlineMs != null) {
-        state.activeWhisperRooms
+        active
     } else {
-        state.activeWhisperRooms.ifEmpty { state.whisperPairsToday }
+        active.ifEmpty {
+            state.whisperRoomGroupsToday.ifEmpty {
+                state.whisperPairsToday.map { listOf(it.first, it.second) }
+            }
+        }
     }
 }
 
+internal fun visibleClocktowerWhisperRooms(state: UIClocktowerTableState): List<Pair<Int, Int>> =
+    visibleClocktowerWhisperGroups(state).filter { it.size >= 2 }.map { it[0] to it[1] }
+
 internal fun isClocktowerWhisperSplitActive(state: UIClocktowerTableState): Boolean =
-    visibleClocktowerWhisperRooms(state).isNotEmpty()
+    visibleClocktowerWhisperGroups(state).isNotEmpty()
 
 internal fun partitionClocktowerWhisperRooms(
     pairs: List<Pair<Int, Int>>,
     seats: List<UIClocktowerSeat>,
+): ClocktowerWhisperPartition =
+    partitionClocktowerWhisperGroups(pairs.map { listOf(it.first, it.second) }, seats)
+
+internal fun partitionClocktowerWhisperGroups(
+    groups: List<List<Int>>,
+    seats: List<UIClocktowerSeat>,
 ): ClocktowerWhisperPartition {
     val seatMap = seats.associateBy { it.seat }
-    val rooms = pairs.mapNotNull { (a, b) ->
-        val sa = seatMap[a] ?: return@mapNotNull null
-        val sb = seatMap[b] ?: return@mapNotNull null
-        ClocktowerWhisperRoom(sa, sb)
+    val rooms = groups.mapNotNull { group ->
+        val participants = group.distinct().mapNotNull { seatMap[it] }
+        if (participants.size >= 2) ClocktowerWhisperRoom(participants) else null
     }
-    val pairedSeats = rooms.flatMap { listOf(it.seatA.seat, it.seatB.seat) }.toSet()
+    val pairedSeats = rooms.flatMap { it.seats }.toSet()
     val unpaired = seats.filter { it.seat !in pairedSeats }.sortedBy { it.seat }
     val columns = if (rooms.size >= 3) 2 else 1
     val rows = rooms.chunked(columns)
@@ -103,27 +121,29 @@ internal fun partitionClocktowerWhisperRooms(
 }
 
 internal fun clocktowerWhisperScopeTag(seatA: Int, seatB: Int): String =
-    "私聊 ${minOf(seatA, seatB)}↔${maxOf(seatA, seatB)}"
+    clocktowerWhisperScopeTag(listOf(seatA, seatB))
+
+internal fun clocktowerWhisperScopeTag(seats: List<Int>): String =
+    "私聊 ${seats.sorted().joinToString("↔")}"
 
 internal fun canSeeClocktowerWhisperRoom(
     state: UIClocktowerTableState,
     room: ClocktowerWhisperRoom,
 ): Boolean = state.spectating ||
     state.finished ||
-    state.selfSeat == room.seatA.seat ||
-    state.selfSeat == room.seatB.seat
+    (state.selfSeat != null && state.selfSeat in room.seats)
 
 internal fun filterClocktowerRoomWhispers(
     bubbles: List<UIClocktowerBubble>,
     day: Int,
     room: ClocktowerWhisperRoom,
 ): List<UIClocktowerBubble> {
-    val scope = clocktowerWhisperScopeTag(room.seatA.seat, room.seatB.seat)
-    val pairSeats = setOf(room.seatA.seat, room.seatB.seat)
+    val scope = clocktowerWhisperScopeTag(room.seats)
+    val roomSeats = room.seats.toSet()
     return bubbles.filter { b ->
         b.day == day &&
             b.kind == UIClocktowerBubbleKind.WHISPER &&
-            (b.scopeTag == scope || (b.scopeTag.isBlank() && b.seat in pairSeats))
+            (b.scopeTag == scope || (b.scopeTag.isBlank() && b.seat in roomSeats))
     }
 }
 
@@ -158,17 +178,19 @@ internal fun ClocktowerWhisperSplitBoard(
     onAdvancePhase: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
-    val visiblePairs = remember(
+    val visibleGroups = remember(
         state.phaseLabel,
         state.finished,
         state.deadlineMs,
+        state.activeWhisperGroups,
         state.activeWhisperRooms,
+        state.whisperRoomGroupsToday,
         state.whisperPairsToday,
     ) {
-        visibleClocktowerWhisperRooms(state)
+        visibleClocktowerWhisperGroups(state)
     }
-    val partition = remember(visiblePairs, state.seats) {
-        partitionClocktowerWhisperRooms(visiblePairs, state.seats)
+    val partition = remember(visibleGroups, state.seats) {
+        partitionClocktowerWhisperGroups(visibleGroups, state.seats)
     }
     val accent = if (night) UITableTokens.SelfBlueNight else UITableTokens.SelfBlue
     val activePair = state.activeWhisperPair
@@ -256,15 +278,12 @@ internal fun ClocktowerWhisperSplitBoard(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     rowRooms.forEach { room ->
-                        val a = room.seatA.seat
-                        val b = room.seatB.seat
-                        val isActive = state.activeWhisperRooms.any { (x, y) ->
-                            (x == a && y == b) || (x == b && y == a)
-                        } || (
-                            activePair != null && (
-                                (activePair.seatA == a && activePair.seatB == b) ||
-                                    (activePair.seatA == b && activePair.seatB == a)
-                                )
+                        val roomSeatSet = room.seats.toSet()
+                        val isActive = state.activeWhisperGroups.any { it.toSet() == roomSeatSet } ||
+                            state.activeWhisperRooms.any { (x, y) ->
+                                setOf(x, y) == roomSeatSet
+                            } || (
+                            activePair != null && setOf(activePair.seatA, activePair.seatB) == roomSeatSet
                             )
                         val canSee = canSeeClocktowerWhisperRoom(state, room)
                         val roomMessages = remember(state.bubbles, state.day, room, canSee) {
@@ -272,7 +291,7 @@ internal fun ClocktowerWhisperSplitBoard(
                             else emptyList()
                         }
                         val roomLive = state.live?.takeIf {
-                            canSee && (it.seat == room.seatA.seat || it.seat == room.seatB.seat)
+                            canSee && it.seat in roomSeatSet
                         }
                         ClocktowerWhisperRoomCard(
                             room = room,
@@ -376,11 +395,15 @@ private fun ClocktowerWhisperRoomCard(
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
             Text(
-                text = "${room.seatA.seat}号 ↔ ${room.seatB.seat}号",
-                fontSize = if (compact) 11.sp else 12.sp,
+                text = room.participants.joinToString(" ↔ ") { "${it.seat}号" },
+                fontSize = if (compact) 10.5.sp else 12.sp,
                 fontWeight = FontWeight.Bold,
                 color = if (isActive || canSee) accent else textColor,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f, fill = false),
             )
+            Spacer(Modifier.width(4.dp))
             Row(
                 modifier = Modifier
                     .clip(RoundedCornerShape(50))
@@ -410,44 +433,38 @@ private fun ClocktowerWhisperRoomCard(
             }
         }
 
+        val avatarCompact = compact || room.participants.size >= 3
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceEvenly,
         ) {
-            WhisperRoomAvatar(
-                seat = room.seatA,
-                highlighted = room.seatA.isSpeaking || roomLive?.seat == room.seatA.seat || speakingSeat == room.seatA.seat,
-                compact = compact,
-                night = night,
-                textColor = textColor,
-                dimColor = dimColor,
-                manualMark = manualMarks[room.seatA.seat],
-                onAnchor = { anchors[room.seatA.seat] = it },
-                onClick = { onSeatClick(room.seatA) },
-                modifier = Modifier.weight(1f),
-            )
-            Text(
-                text = "↔",
-                fontSize = if (compact) 13.sp else 16.sp,
-                fontWeight = FontWeight.Bold,
-                color = if (isActive) accent else dimColor.copy(alpha = 0.65f),
-                modifier = Modifier.padding(horizontal = 2.dp),
-            )
-            WhisperRoomAvatar(
-                seat = room.seatB,
-                highlighted = room.seatB.isSpeaking || roomLive?.seat == room.seatB.seat || speakingSeat == room.seatB.seat,
-                compact = compact,
-                night = night,
-                textColor = textColor,
-                dimColor = dimColor,
-                manualMark = manualMarks[room.seatB.seat],
-                onAnchor = { anchors[room.seatB.seat] = it },
-                onClick = { onSeatClick(room.seatB) },
-                modifier = Modifier.weight(1f),
-            )
+            room.participants.forEachIndexed { idx, seat ->
+                if (idx > 0) {
+                    Text(
+                        text = "↔",
+                        fontSize = if (avatarCompact) 11.sp else 16.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = if (isActive) accent else dimColor.copy(alpha = 0.65f),
+                        modifier = Modifier.padding(horizontal = if (avatarCompact) 1.dp else 2.dp),
+                    )
+                }
+                WhisperRoomAvatar(
+                    seat = seat,
+                    highlighted = seat.isSpeaking || roomLive?.seat == seat.seat || speakingSeat == seat.seat,
+                    compact = avatarCompact,
+                    night = night,
+                    textColor = textColor,
+                    dimColor = dimColor,
+                    manualMark = manualMarks[seat.seat],
+                    onAnchor = { anchors[seat.seat] = it },
+                    onClick = { onSeatClick(seat) },
+                    modifier = Modifier.weight(1f),
+                )
+            }
         }
 
+        val firstSeat = room.participants.firstOrNull()?.seat
         val chatScroll = rememberScrollState()
         LaunchedEffect(roomMessages.size, roomLive?.content) {
             chatScroll.animateScrollTo(chatScroll.maxValue)
@@ -470,7 +487,7 @@ private fun ClocktowerWhisperRoomCard(
                         } else if (isActive) {
                             "私聊已开启，等待发言…"
                         } else {
-                            "双方准备交换信息…"
+                            "准备交换信息…"
                         },
                         fontSize = if (compact) 10.5.sp else 11.5.sp,
                         color = dimColor,
@@ -485,11 +502,10 @@ private fun ClocktowerWhisperRoomCard(
                         verticalArrangement = Arrangement.spacedBy(5.dp),
                     ) {
                         roomMessages.forEach { msg ->
-                            val isLeft = msg.seat == room.seatA.seat
                             WhisperMiniBubble(
                                 speakerSeat = msg.seat,
                                 text = msg.text,
-                                alignLeft = isLeft,
+                                alignLeft = msg.seat == firstSeat,
                                 compact = compact,
                                 night = night,
                                 textColor = textColor,
@@ -500,7 +516,7 @@ private fun ClocktowerWhisperRoomCard(
                             WhisperMiniBubble(
                                 speakerSeat = activeLive.seat,
                                 text = activeLive.content,
-                                alignLeft = activeLive.seat == room.seatA.seat,
+                                alignLeft = activeLive.seat == firstSeat,
                                 compact = compact,
                                 night = night,
                                 textColor = textColor,
@@ -513,9 +529,9 @@ private fun ClocktowerWhisperRoomCard(
             } else {
                 Text(
                     text = if (isActive) {
-                        "两人正在一旁压低声音密谈…"
+                        "${room.participants.size}人正在一旁压低声音密谈…"
                     } else {
-                        "仅 ${room.seatA.seat}号 与 ${room.seatB.seat}号 可见"
+                        "仅 ${room.participants.joinToString("、") { "${it.seat}号" }} 可见"
                     },
                     fontSize = if (compact) 10.5.sp else 11.5.sp,
                     color = dimColor,

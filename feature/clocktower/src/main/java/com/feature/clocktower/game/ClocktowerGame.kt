@@ -105,6 +105,7 @@ data class ClocktowerGame(
     val nomineesToday: Set<Int> = emptySet(),
     val nominations: List<ClocktowerNominationRecord> = emptyList(),
     val whisperPairsToday: List<Pair<Int, Int>> = emptyList(),
+    val whisperRoomsToday: List<List<Int>> = emptyList(),
     val storyHints: Map<Int, List<String>> = emptyMap(),
     val publicHistory: List<String> = emptyList(),
     val winner: ClocktowerWinner? = null,
@@ -423,6 +424,7 @@ data class ClocktowerGame(
             nominatorsToday = emptySet(),
             nomineesToday = emptySet(),
             whisperPairsToday = emptyList(),
+            whisperRoomsToday = emptyList(),
             publicHistory = publicHistory + announcement,
         )
         return base.checkImmediateEnd()

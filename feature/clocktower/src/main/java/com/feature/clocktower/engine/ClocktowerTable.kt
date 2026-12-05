@@ -81,6 +81,7 @@ data class ClocktowerProgress(
     val note: String? = null,
     val deadlineMs: Long? = null,
     val activePairs: List<Pair<Int, Int>> = emptyList(),
+    val activeRooms: List<List<Int>> = emptyList(),
 )
 
 data class ClocktowerLive(

@@ -124,6 +124,10 @@ sealed interface UIClocktowerHumanAction {
     data class WhisperInviteConfirm(
         val inviterSeat: Int,
         val inviterName: String,
+        val promptTitle: String? = null,
+        val promptBody: String? = null,
+        val acceptLabel: String = "同意进入私聊",
+        val declineLabel: String = "婉拒私聊",
     ) : UIClocktowerHumanAction
 
     data class ClockwiseVote(
@@ -232,8 +236,10 @@ data class UIClocktowerTableState(
     val requiredVotes: Int,
     val activeWhisperPair: UIClocktowerWhisperPair? = null,
     val whisperPairsToday: List<Pair<Int, Int>> = emptyList(),
+    val whisperRoomGroupsToday: List<List<Int>> = emptyList(),
     val deadlineMs: Long? = null,
     val activeWhisperRooms: List<Pair<Int, Int>> = emptyList(),
+    val activeWhisperGroups: List<List<Int>> = emptyList(),
     val canAdvancePhase: Boolean = false,
     val canSlayerShootInPublic: Boolean = false,
     val slayerTargets: List<UIClocktowerSeat> = emptyList(),

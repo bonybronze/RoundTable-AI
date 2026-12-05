@@ -409,19 +409,23 @@ private fun mapTableState(
 
     val visibleLive = live?.takeIf { canRevealActor(it.seat) }
     val visibleSpeakingSeat = speakingSeat?.takeIf { canRevealActor(it) }
-    val activePairSeats = if (
+    val activeRoomSeats = if (
         game.phase == ClocktowerPhase.DAY_WHISPER &&
         progress?.phase == ClocktowerPhase.DAY_WHISPER &&
-        progress.seats.size == 2
+        progress.seats.size >= 2
     ) {
-        progress.seats[0] to progress.seats[1]
+        progress.seats
+    } else {
+        emptyList()
+    }
+    val activePairSeats = if (activeRoomSeats.size == 2) {
+        activeRoomSeats[0] to activeRoomSeats[1]
     } else {
         null
     }
-    val canSeeActiveWhisper = activePairSeats == null ||
+    val canSeeActiveWhisper = activeRoomSeats.isEmpty() ||
         observerOrEnded ||
-        humanSeat == activePairSeats.first ||
-        humanSeat == activePairSeats.second
+        humanSeat in activeRoomSeats
     val activeWhisperPair = activePairSeats?.let { (a, b) ->
         val pa = game.findPlayer(a)
         val pb = game.findPlayer(b)
@@ -447,10 +451,11 @@ private fun mapTableState(
         val actorHighlighted = visibleSpeakingSeat == p.seat ||
             visibleLive?.seat == p.seat ||
             (progress?.seat == p.seat && canRevealActor(p.seat))
-        val whisperPartner = when (p.seat) {
-            activePairSeats?.first -> activePairSeats.second
-            activePairSeats?.second -> activePairSeats.first
-            else -> null
+        val whisperPartner = when {
+            activeRoomSeats.size < 2 || p.seat !in activeRoomSeats -> null
+            humanSeat != null && p.seat == humanSeat -> activeRoomSeats.firstOrNull { it != humanSeat }
+            p.seat == activeRoomSeats.first() -> activeRoomSeats[1]
+            else -> activeRoomSeats.first()
         }
         UIClocktowerSeat(
             seat = p.seat,
@@ -543,18 +548,22 @@ private fun mapTableState(
                 targets = req.validTargets.mapNotNull { seatMap[it] },
             )
             is ClocktowerHumanRequest.WhisperPick -> UIClocktowerHumanAction.PickTarget(
-                title = "白天私聊：挑选一位悄悄话对象",
-                subtitle = "对方将看到你发出的私聊消息，其余座位完全不可见",
+                title = req.titleOverride ?: "白天私聊：挑选一位悄悄话对象",
+                subtitle = req.subtitleOverride ?: "对方将看到你发出的私聊消息，其余座位完全不可见",
                 allowPass = true,
                 targets = req.candidates.mapNotNull { seatMap[it] },
             )
             is ClocktowerHumanRequest.WhisperSay -> UIClocktowerHumanAction.Speak(
-                title = "悄悄话 → ${req.partnerSeat}号 ${req.partnerName}",
+                title = "悄悄话 → ${req.roomDesc ?: "${req.partnerSeat}号 ${req.partnerName}"}",
                 hint = "输入私聊内容（旁人听不到）",
             )
             is ClocktowerHumanRequest.WhisperInviteConfirm -> UIClocktowerHumanAction.WhisperInviteConfirm(
                 inviterSeat = req.inviterSeat,
                 inviterName = req.inviterName,
+                promptTitle = req.promptTitle,
+                promptBody = req.promptBody,
+                acceptLabel = req.acceptLabel,
+                declineLabel = req.declineLabel,
             )
             is ClocktowerHumanRequest.SlayerShot -> UIClocktowerHumanAction.PickTarget(
                 title = "猎手：是否发动全局唯一一次开枪？",
@@ -587,7 +596,7 @@ private fun mapTableState(
         val p = game.findPlayer(l.seat)
         val allowReasoning = bubbleVisible[l.seat] ?: effectiveShowThinking
         val maskWhisperText = game.phase == ClocktowerPhase.DAY_WHISPER &&
-            activePairSeats != null &&
+            activeRoomSeats.isNotEmpty() &&
             !canSeeActiveWhisper
         UIClocktowerLiveBubble(
             seat = l.seat,
@@ -678,8 +687,10 @@ private fun mapTableState(
         requiredVotes = game.requiredVotesToExecute,
         activeWhisperPair = activeWhisperPair,
         whisperPairsToday = game.whisperPairsToday,
+        whisperRoomGroupsToday = game.whisperRoomsToday,
         deadlineMs = progress?.deadlineMs,
         activeWhisperRooms = progress?.activePairs ?: emptyList(),
+        activeWhisperGroups = progress?.activeRooms ?: emptyList(),
         canAdvancePhase = canAdvancePhase,
         canSlayerShootInPublic = canSlayerShootInPublic,
         slayerTargets = slayerTargets,
