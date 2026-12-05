@@ -6,15 +6,20 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.core.ai.probe.ApiCheckState
+import com.core.avatar.AvatarCatalog
+import com.core.avatar.AvatarSkin
 import com.core.table.TableVisibility
 import com.feature.clocktower.engine.ClocktowerHumanRequest
 import com.feature.clocktower.engine.ClocktowerMessage
 import com.feature.clocktower.engine.ClocktowerMsgKind
 import com.feature.clocktower.engine.ClocktowerTable
+import com.feature.clocktower.game.ClocktowerPhase
 import com.feature.clocktower.game.ClocktowerRole
 import com.feature.clocktower.game.ClocktowerSetupRules
 import com.feature.clocktower.game.ClocktowerTeam
@@ -36,7 +41,10 @@ import com.ui.clocktower.data.UIClocktowerReviewState
 import com.ui.clocktower.data.UIClocktowerSeat
 import com.ui.clocktower.data.UIClocktowerTableState
 import com.ui.clocktower.data.UIClocktowerTeam
+import com.ui.clocktower.data.UIClocktowerTimeOfDay
 import com.ui.clocktower.data.UIClocktowerWaiting
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -63,7 +71,24 @@ fun ClocktowerRoute(
     val autoSpeak by viewModel.autoSpeak.collectAsState()
     val speechReady by viewModel.speechReady.collectAsState()
     val speakingSeat by viewModel.speakingSeat.collectAsState()
+    val speechBusy by viewModel.speechBusy.collectAsState()
     val showThinking by viewModel.showThinking.collectAsState()
+    val hiddenThinkingSeats by viewModel.hiddenThinkingSeats.collectAsState()
+    val pacingLimit by viewModel.pacingLimit.collectAsState()
+    val context = LocalContext.current
+    val catalogVersion by AvatarCatalog.version.collectAsState()
+    val live2dSkins by produceState(initialValue = emptyList<AvatarSkin>(), context, catalogVersion) {
+        value = withContext(Dispatchers.IO) { AvatarCatalog.all(context) }
+    }
+    val skinPaths = remember(friends, live2dSkins) {
+        friends.associate { friend ->
+            val explicitId = friend.live2dSkinId?.takeIf { it.isNotBlank() }
+            val path = explicitId?.let { id ->
+                AvatarCatalog.resolve(live2dSkins, id)?.modelPath
+            }
+            friend.id to path
+        }
+    }
 
     var nav by remember { mutableStateOf(ClocktowerNav.History) }
     var pendingEnter by remember { mutableStateOf(false) }
@@ -200,15 +225,21 @@ fun ClocktowerRoute(
                 autoSpeak = autoSpeak,
                 speechReady = speechReady,
                 showThinking = showThinking,
+                hiddenThinkingSeats = hiddenThinkingSeats,
                 speakingSeat = speakingSeat,
+                speechBusy = speechBusy,
+                decisionSeconds = pacingLimit.decisionSeconds,
+                speechSeconds = pacingLimit.speechSeconds,
                 userAvatarPath = userAvatarPath,
                 modelByFriendId = modelByFriendId,
+                skinPaths = skinPaths,
             )
             UIClocktowerTableScreen(
                 state = uiTable,
                 onBack = handleBack,
                 onToggleAutoSpeak = viewModel::toggleAutoSpeak,
                 onToggleShowThinking = viewModel::toggleShowThinking,
+                onHideThinkingBubble = viewModel::hideThinkingBubble,
                 onNudgeThinking = viewModel::nudgeThinking,
                 onOpenReview = {
                     val gid = state.gameId
@@ -250,19 +281,34 @@ private fun mapTableState(
     autoSpeak: Boolean,
     speechReady: Boolean,
     showThinking: Boolean,
+    hiddenThinkingSeats: Set<Int>,
     speakingSeat: Int?,
+    speechBusy: Boolean,
+    decisionSeconds: Int,
+    speechSeconds: Int,
     userAvatarPath: String?,
     modelByFriendId: Map<String, String>,
+    skinPaths: Map<String, String?>,
 ): UIClocktowerTableState {
     val game = table.game
     val humanPlayer = game.players.firstOrNull { it.isHuman }
     val humanSeat = humanPlayer?.seat
     val observerOrEnded = humanSeat == null || finished
+    val effectiveShowThinking = observerOrEnded || showThinking
+    val maskNightActor = !observerOrEnded && game.phase.isNight && !showThinking
+    val canRevealActor: (Int?) -> Boolean = { seat ->
+        !maskNightActor || seat == humanSeat
+    }
+
     val progressLabel = progress?.let { p ->
-        val seatTag = p.seat?.let { " · $it 号" }.orEmpty()
-        val noteTag = p.note?.let { " · $it" }.orEmpty()
+        val showSeat = canRevealActor(p.seat)
+        val seatTag = p.seat?.takeIf { showSeat }?.let { " · $it 号" }.orEmpty()
+        val noteTag = if (maskNightActor && p.seat != humanSeat) "" else p.note?.let { " · $it" }.orEmpty()
         "${p.phase.label}$seatTag$noteTag"
     }.orEmpty()
+
+    val visibleLive = live?.takeIf { canRevealActor(it.seat) }
+    val visibleSpeakingSeat = speakingSeat?.takeIf { canRevealActor(it) }
 
     val uiSeats = game.players.sortedBy { it.seat }.map { p ->
         val canSeeRole = observerOrEnded ||
@@ -272,14 +318,18 @@ private fun mapTableState(
         val trueRole = if (observerOrEnded) p.effectiveRole.zhName else apparent
         val uiTeam = if (canSeeRole) p.effectiveRole.team.toUiTeam() else UIClocktowerTeam.UNKNOWN
         val isKnownEvil = !observerOrEnded && humanPlayer?.isEvil == true && p.isEvil && p.seat != humanSeat
+        val actorHighlighted = visibleSpeakingSeat == p.seat ||
+            visibleLive?.seat == p.seat ||
+            (progress?.seat == p.seat && canRevealActor(p.seat))
         UIClocktowerSeat(
             seat = p.seat,
             name = p.name,
             avatarPath = if (p.isHuman) userAvatarPath else p.avatarPath,
             modelLabel = if (p.isHuman) "" else modelByFriendId[p.friendId].orEmpty(),
+            skinModelPath = if (p.isHuman) null else skinPaths[p.friendId],
             alive = p.alive,
             isHuman = p.isHuman,
-            isSpeaking = speakingSeat == p.seat || live?.seat == p.seat || progress?.seat == p.seat,
+            isSpeaking = actorHighlighted,
             ghostVoteAvailable = !p.alive && !p.ghostVoteUsed,
             poisoned = observerOrEnded && p.poisoned,
             isRedHerring = observerOrEnded && p.seat == game.redHerringSeat,
@@ -377,31 +427,63 @@ private fun mapTableState(
         }
     }
 
-    val liveBubble = live?.let { l ->
+    val liveBubble = visibleLive?.let { l ->
         val p = game.findPlayer(l.seat)
+        val allowReasoning = effectiveShowThinking && l.seat !in hiddenThinkingSeats
         UIClocktowerLiveBubble(
             seat = l.seat,
             speakerName = p?.name ?: "${l.seat}号",
             speakerAvatar = if (p?.isHuman == true) userAvatarPath else p?.avatarPath,
             content = l.text,
-            reasoning = l.reasoning,
+            reasoning = if (allowReasoning) l.reasoning else "",
             isDecision = l.isDecision,
+            inputTokens = l.usage.input,
+            outputTokens = l.usage.output,
+            estimatedTokens = false,
         )
     }
 
-    val waitingState = if (running && humanReq == null && liveBubble == null && progress != null) {
-        val wp = progress.seat?.let { game.findPlayer(it) }
-        UIClocktowerWaiting(
-            key = "${progress.day}-${progress.phase}-${progress.seat}-${progress.step}-${progress.note}",
-            seat = progress.seat,
-            speakerName = wp?.name,
-            speakerAvatar = if (wp?.isHuman == true) userAvatarPath else wp?.avatarPath,
-            actionLabel = progress.note ?: progress.phase.label,
-            done = progress.step,
-            total = progress.total,
-            pendingSeats = progress.seats,
-        )
+    val waitingState = if (running && humanReq == null && progress != null) {
+        if (maskNightActor && progress.seat != humanSeat) {
+            UIClocktowerWaiting(
+                key = "day-${game.day}-night-masked",
+                seat = null,
+                speakerName = null,
+                speakerAvatar = null,
+                actionLabel = "入夜闭眼，暗流涌动中…",
+                maskedNight = true,
+                done = 0,
+                total = 0,
+                pendingSeats = emptyList(),
+                limitSeconds = decisionSeconds,
+            )
+        } else {
+            val wp = progress.seat?.let { game.findPlayer(it) }
+            val stepLimit = when {
+                progress.phase == ClocktowerPhase.DAY_PUBLIC -> speechSeconds
+                else -> decisionSeconds
+            }
+            UIClocktowerWaiting(
+                key = "${progress.day}-${progress.phase}-${progress.seat}-${progress.step}-${progress.note}",
+                seat = progress.seat,
+                speakerName = wp?.name,
+                speakerAvatar = if (wp?.isHuman == true) userAvatarPath else wp?.avatarPath,
+                actionLabel = progress.note ?: progress.phase.label,
+                maskedNight = false,
+                done = progress.step,
+                total = progress.total,
+                pendingSeats = progress.seats,
+                limitSeconds = stepLimit,
+            )
+        }
     } else null
+
+    val timeOfDay = when {
+        finished -> UIClocktowerTimeOfDay.DAY
+        game.phase == ClocktowerPhase.DUSK_EXECUTION -> UIClocktowerTimeOfDay.DUSK
+        game.phase.isNight -> UIClocktowerTimeOfDay.NIGHT
+        else -> UIClocktowerTimeOfDay.DAY
+    }
 
     return UIClocktowerTableState(
         gameId = gameId,
@@ -409,6 +491,7 @@ private fun mapTableState(
         phaseLabel = game.phase.label,
         progressLabel = progressLabel,
         isNight = game.phase.isNight && !finished,
+        timeOfDay = timeOfDay,
         spectating = humanSeat == null,
         selfSeat = humanSeat,
         selfRoleLabel = humanPlayer?.apparentRole?.zhName,
@@ -434,6 +517,12 @@ private fun mapTableState(
         autoSpeak = autoSpeak,
         speechReady = speechReady,
         showThinking = showThinking,
+        effectiveShowThinking = effectiveShowThinking,
+        hiddenThinkingSeats = hiddenThinkingSeats,
+        speakingSeat = visibleSpeakingSeat,
+        speechBusy = speechBusy,
+        decisionSeconds = decisionSeconds,
+        speechSeconds = speechSeconds,
         totalTokensText = "${table.totalUsage.total} tokens",
     )
 }

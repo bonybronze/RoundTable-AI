@@ -1,16 +1,18 @@
 ﻿package com.ui.common.table
 
-// 昼夜背景绘制：天空、太阳月亮、山脊、村庄。纯 Canvas，不参与布局。
+// 昼夜与黄昏背景绘制：天空、太阳月亮、暮色残阳、山脊、村庄。纯 Canvas，不参与布局。
 
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -21,34 +23,29 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
-import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathOperation
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.ui.common.theme.UIIsDarkTheme
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.sin
-import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.drawscope.DrawScope
-import androidx.compose.ui.graphics.lerp
-import com.ui.common.theme.UIIsDarkTheme
 
 // 背景。
 //
-// 白昼模式：浅暖沙白天（微光太阳+薄云） ↔ 深邃月夜（星空+月牙）。
-// 夜间模式：清辉满月夜（银靛暮空+满月） ↔ 深沉无月夜（墨夜繁星+暖窗，无月）。
-// 两个时段**山脊与村落轮廓完全一致**：「天色换了、地方没变」。
+// 白昼模式：浅暖沙白天（微光太阳+薄云） ↔ 黄昏残霞（绯橙暮云+西沉残阳） ↔ 深邃月夜（星空+月牙）。
+// 夜间模式：清辉满月夜（银靛暮空+满月） ↔ 紫暮残霞（暗紫暮空+余晖） ↔ 深沉无月夜（墨夜繁星+暖窗，无月）。
+// 三个时段**山脊与村落轮廓完全一致**：「天色换了、地方没变」。
 internal val DaySkyTop = Color(0xFFE8E0D1)
 
 internal val DaySkyMid = Color(0xFFF3ECE0)
@@ -68,6 +65,19 @@ internal val NightSkyMid = Color(0xFF110F12)
 
 internal val NightSkyLow = Color(0xFF1C1719)
 
+// 黄昏色调：浅色模式暖暮绯橙，夜间模式紫暮残霞
+internal val DuskSkyTop = Color(0xFF332038)
+
+internal val DuskSkyMid = Color(0xFF8A393D)
+
+internal val DuskSkyLow = Color(0xFFDD7A43)
+
+internal val DarkDuskSkyTop = Color(0xFF171022)
+
+internal val DarkDuskSkyMid = Color(0xFF3A1C2D)
+
+internal val DarkDuskSkyLow = Color(0xFF6B312B)
+
 internal val DaySun = Color(0xFFEEC169)
 
 internal val DayRidgeFar = Color(0xFF8B8374)
@@ -77,6 +87,14 @@ internal val DayRidgeNear = Color(0xFF6B6456)
 internal val DarkDayRidgeFar = Color(0xFF161D2C)
 
 internal val DarkDayRidgeNear = Color(0xFF0E131E)
+
+internal val DuskRidgeFar = Color(0xFF3C232E)
+
+internal val DuskRidgeNear = Color(0xFF23151B)
+
+internal val DarkDuskRidgeFar = Color(0xFF1E1320)
+
+internal val DarkDuskRidgeNear = Color(0xFF120B13)
 
 internal val NightRidgeFar = Color(0xFF140F0D)
 
@@ -90,9 +108,19 @@ internal val SunCore = Color(0xFFF2BE54)
 
 internal val SunGlow = Color(0xFFE69F2E)
 
+internal val DuskSunCore = Color(0xFFFFB66B)
+
+internal val DuskSunGlow = Color(0xFFE8633A)
+
 internal val MoonCore = Color(0xFFF8E9C8)
 
 internal val MoonGlow = Color(0xFFE4C995)
+
+enum class UITableTimeOfDay {
+    DAY,
+    DUSK,
+    NIGHT,
+}
 
 /**
  * 星星的位置：横向比例、纵向比例、半径（dp）。
@@ -111,11 +139,6 @@ internal val STARS = listOf(
 
 /**
  * 星星的横向/纵向比例与半径（dp）。低差异序列（R2）排布：比随机均匀，且每次一致。
- *
- * 横纵系数**不能互补**。原来横向用 1/φ=0.6180、纵向用 1/φ²=0.3820，
- * 两者相加恰好等于 1——取模后 fx + fy/0.58 恒为常数，26 颗星全排到两条平行斜线上。
- * 换成 plastic 常数 ρ≈1.3247 的 1/ρ、1/ρ²：因为 ρ 是 x³=x+1 的根，
- * 1、1/ρ、1/ρ² 在有理数上线性无关，点会铺满天空，不会共振成线。
  */
 val NIGHT_STARS: List<Triple<Float, Float, Float>> = List(26) { i ->
     val fx = ((i + 0.5f) * 0.7548776662f) % 1f
@@ -146,13 +169,7 @@ internal val VILLAGE_HOUSES = listOf(
 )
 
 /**
- * 白天/夜晚切换时的天体过场。
- *
- * 只在**真的换了昼夜**时播放：首帧进入、旋转屏幕重组、对局结束（`finished`）都不播。
- * 否则「结束」会被当成天亮，放完日出停在一张输掉的牌桌上，很怪。
- *
- * 全部用 Canvas 画，不引入图片资源：一个圆、一条线、一个减掉一角的路径就够，
- * 换成 PNG 会带来几张密度的图和多一份内存，收益为零。
+ * 白天/夜晚切换时的天体过场（向后兼容二元入口）。
  */
 @Composable
 fun UITableDayNightTransition(
@@ -161,21 +178,42 @@ fun UITableDayNightTransition(
     modifier: Modifier = Modifier,
     nightTitle: String = "天黑请闭眼",
     dayTitle: String = "天亮了",
+) = UITableTimeTransition(
+    timeOfDay = if (night) UITableTimeOfDay.NIGHT else UITableTimeOfDay.DAY,
+    finished = finished,
+    modifier = modifier,
+    nightTitle = nightTitle,
+    dayTitle = dayTitle,
+)
+
+/**
+ * 白天 / 黄昏 / 夜晚切换时的天体过场。
+ *
+ * 只在**真的切换时段**时播放：首帧进入、旋转屏幕重组、对局结束（`finished`）都不播。
+ */
+@Composable
+fun UITableTimeTransition(
+    timeOfDay: UITableTimeOfDay,
+    finished: Boolean,
+    modifier: Modifier = Modifier,
+    nightTitle: String = "天黑请闭眼",
+    duskTitle: String = "黄昏降临",
+    dayTitle: String = "天亮了",
 ) {
-    // 上一次的昼夜。首帧等于当前值，所以刚进牌桌不会莫名其妙放一段过场
-    var lastNight by remember { mutableStateOf(night) }
+    // 上一次的时段。首帧等于当前值，所以刚进牌桌不会莫名其妙放一段过场
+    var lastTime by remember { mutableStateOf(timeOfDay) }
     var playing by remember { mutableStateOf(false) }
     // 播的是哪一次切换：动画中途状态被改写时，画面跟着它，不会画到一半换天体
-    var showingNight by remember { mutableStateOf(night) }
+    var showingTime by remember { mutableStateOf(timeOfDay) }
     val progress = remember { Animatable(0f) }
 
-    LaunchedEffect(night, finished) {
-        if (finished || night == lastNight) {
-            lastNight = night
+    LaunchedEffect(timeOfDay, finished) {
+        if (finished || timeOfDay == lastTime) {
+            lastTime = timeOfDay
             return@LaunchedEffect
         }
-        lastNight = night
-        showingNight = night
+        lastTime = timeOfDay
+        showingTime = timeOfDay
         playing = true
         progress.snapTo(0f)
         try {
@@ -190,9 +228,7 @@ fun UITableDayNightTransition(
 
     val darkTheme = UIIsDarkTheme
     val p = progress.value
-    // 先起后落：遮罩和天体一起淡入淡出，避免头尾硬切
     val veil = sin(p * PI).toFloat()
-    // 升起/落幕节奏放宽到前 68% 时长，让天体有从容的位移过程而不像一闪而过
     val rise = FastOutSlowInEasing.transform((p / 0.68f).coerceIn(0f, 1f))
     val sink = FastOutSlowInEasing.transform(p.coerceIn(0f, 1f))
 
@@ -205,165 +241,208 @@ fun UITableDayNightTransition(
             val cy = size.height * 0.28f + (1f - rise) * size.height * 0.24f
             val center = Offset(cx, cy)
 
-            if (showingNight) {
-                // 入夜幕帘：深蓝夜色柔和罩下（相比纯黑更有纵深，不会像突然关灯）
-                val curtain = if (darkTheme) Color(0xFF090B14) else Color(0xFF0F1526)
-                drawRect(curtain.copy(alpha = (if (darkTheme) 0.56f else 0.58f) * veil))
+            when (showingTime) {
+                UITableTimeOfDay.NIGHT -> {
+                    val curtain = if (darkTheme) Color(0xFF090B14) else Color(0xFF0F1526)
+                    drawRect(curtain.copy(alpha = (if (darkTheme) 0.56f else 0.58f) * veil))
 
-                if (darkTheme) {
-                    // 夜间模式下白天是满月，入夜变为无月：居中满月从天际缓缓沉落并敛去银辉
-                    val setCy = size.height * 0.25f + sink * size.height * 0.28f
-                    val setCenter = Offset(cx, setCy)
-                    val moonFade = ((1f - p * 1.15f).coerceIn(0f, 1f)) * veil.coerceAtLeast(
-                        (1f - p).coerceIn(0f, 1f) * 0.85f
-                    )
-                    if (moonFade > 0.01f) {
+                    if (darkTheme) {
+                        val setCy = size.height * 0.25f + sink * size.height * 0.28f
+                        val setCenter = Offset(cx, setCy)
+                        val moonFade = ((1f - p * 1.15f).coerceIn(0f, 1f)) * veil.coerceAtLeast(
+                            (1f - p).coerceIn(0f, 1f) * 0.85f
+                        )
+                        if (moonFade > 0.01f) {
+                            drawCircle(
+                                brush = Brush.radialGradient(
+                                    colors = listOf(Color(0xFF9EB9F0).copy(alpha = 0.24f * moonFade), Color.Transparent),
+                                    center = setCenter,
+                                    radius = radius * 3.8f
+                                ),
+                                radius = radius * 3.8f,
+                                center = setCenter
+                            )
+                            drawCircle(
+                                brush = Brush.radialGradient(
+                                    colors = listOf(
+                                        Color(0xFFF9FBFF).copy(alpha = 0.92f * moonFade),
+                                        Color(0xFFC5D2EC).copy(alpha = 0.72f * moonFade),
+                                    ),
+                                    center = Offset(cx - radius * 0.2f, setCy - radius * 0.2f),
+                                    radius = radius * 1.35f
+                                ),
+                                radius = radius,
+                                center = setCenter
+                            )
+                        }
+                    } else {
                         drawCircle(
                             brush = Brush.radialGradient(
-                                colors = listOf(Color(0xFF9EB9F0).copy(alpha = 0.24f * moonFade), Color.Transparent),
-                                center = setCenter,
-                                radius = radius * 3.8f
+                                colors = listOf(MoonGlow.copy(alpha = 0.42f * veil), Color.Transparent),
+                                center = center,
+                                radius = radius * 4.4f
                             ),
-                            radius = radius * 3.8f,
-                            center = setCenter
+                            radius = radius * 4.4f,
+                            center = center
                         )
                         drawCircle(
                             brush = Brush.radialGradient(
-                                colors = listOf(
-                                    Color(0xFFF9FBFF).copy(alpha = 0.92f * moonFade),
-                                    Color(0xFFC5D2EC).copy(alpha = 0.72f * moonFade),
-                                ),
-                                center = Offset(cx - radius * 0.2f, setCy - radius * 0.2f),
-                                radius = radius * 1.35f
+                                colors = listOf(Color(0xFFFFF8E4).copy(alpha = 0.28f * veil), Color.Transparent),
+                                center = center,
+                                radius = radius * 2.2f
                             ),
-                            radius = radius,
-                            center = setCenter
+                            radius = radius * 2.2f,
+                            center = center
+                        )
+                        val disc = Path().apply { addOval(Rect(center, radius)) }
+                        val bite = Path().apply {
+                            addOval(Rect(Offset(cx + radius * 0.55f, cy - radius * 0.45f), radius * 0.96f))
+                        }
+                        disc.op(disc, bite, PathOperation.Difference)
+                        drawPath(disc, color = MoonCore.copy(alpha = veil))
+                    }
+
+                    STARS.forEachIndexed { idx, (fx, fy, density) ->
+                        val starIntro = ((p - idx * 0.02f) / 0.25f).coerceIn(0f, 1f)
+                        val starAlpha = (0.35f + 0.65f * starIntro) * 0.86f * veil
+                        val starCenter = Offset(size.width * fx, size.height * fy)
+                        val starColor = if (darkTheme) Color(0xFFE6EEFF) else Color(0xFFFFF6DA)
+                        drawCircle(
+                            color = starColor.copy(alpha = starAlpha),
+                            radius = density.dp.toPx(),
+                            center = starCenter
                         )
                     }
-                } else {
-                    // 浅色模式下入夜：一弯明月伴冷金晕光从下方缓缓升起
+                }
+
+                UITableTimeOfDay.DUSK -> {
+                    val duskCurtain = Brush.verticalGradient(
+                        0f to (if (darkTheme) Color(0xFF180E22) else Color(0xFF391F36)).copy(alpha = 0.56f * veil),
+                        0.6f to (if (darkTheme) Color(0xFF471F2C) else Color(0xFF9C3E3B)).copy(alpha = 0.48f * veil),
+                        1f to (if (darkTheme) Color(0xFF6B312B) else Color(0xFFE07A42)).copy(alpha = 0.44f * veil),
+                    )
+                    drawRect(duskCurtain)
+
+                    val setCy = size.height * 0.22f + sink * size.height * 0.22f
+                    val setCenter = Offset(cx, setCy)
                     drawCircle(
                         brush = Brush.radialGradient(
-                            colors = listOf(MoonGlow.copy(alpha = 0.42f * veil), Color.Transparent),
+                            colors = listOf(DuskSunGlow.copy(alpha = 0.52f * veil), Color.Transparent),
+                            center = setCenter,
+                            radius = radius * 4.8f,
+                        ),
+                        radius = radius * 4.8f,
+                        center = setCenter,
+                    )
+                    drawCircle(
+                        brush = Brush.radialGradient(
+                            colors = listOf(
+                                Color(0xFFFFE0A6).copy(alpha = 0.95f * veil),
+                                DuskSunCore.copy(alpha = 0.90f * veil),
+                                Color(0xFFD14836).copy(alpha = 0.78f * veil),
+                            ),
+                            center = Offset(cx - radius * 0.2f, setCy - radius * 0.2f),
+                            radius = radius * 1.45f,
+                        ),
+                        radius = radius,
+                        center = setCenter,
+                    )
+                    STARS.take(6).forEachIndexed { idx, (fx, fy, density) ->
+                        val starIntro = ((p - 0.18f - idx * 0.04f) / 0.35f).coerceIn(0f, 1f)
+                        if (starIntro > 0.01f) {
+                            drawCircle(
+                                color = Color(0xFFFFE9C4).copy(alpha = 0.52f * starIntro * veil),
+                                radius = density.dp.toPx() * 0.9f,
+                                center = Offset(size.width * fx, size.height * fy),
+                            )
+                        }
+                    }
+                }
+
+                UITableTimeOfDay.DAY -> if (darkTheme) {
+                    drawRect(Color(0xFF182236).copy(alpha = 0.52f * veil))
+                    drawCircle(
+                        brush = Brush.radialGradient(
+                            colors = listOf(Color(0xFF9EB9F0).copy(alpha = 0.22f * veil), Color.Transparent),
+                            center = center,
+                            radius = radius * 4.2f
+                        ),
+                        radius = radius * 4.2f,
+                        center = center
+                    )
+                    drawCircle(
+                        brush = Brush.radialGradient(
+                            colors = listOf(Color(0xFFF5F7FF).copy(alpha = 0.34f * veil), Color.Transparent),
+                            center = center,
+                            radius = radius * 2.1f
+                        ),
+                        radius = radius * 2.1f,
+                        center = center
+                    )
+                    drawCircle(
+                        brush = Brush.radialGradient(
+                            colors = listOf(
+                                Color(0xFFF9FBFF).copy(alpha = veil),
+                                Color(0xFFDCE4F5).copy(alpha = 0.94f * veil),
+                            ),
+                            center = Offset(cx - radius * 0.24f, cy - radius * 0.24f),
+                            radius = radius * 1.35f
+                        ),
+                        radius = radius,
+                        center = center
+                    )
+                } else {
+                    drawRect(Color(0xFFFFF6E0).copy(alpha = 0.55f * veil))
+                    drawCircle(
+                        brush = Brush.radialGradient(
+                            colors = listOf(SunGlow.copy(alpha = 0.5f * veil), Color.Transparent),
                             center = center,
                             radius = radius * 4.4f
                         ),
                         radius = radius * 4.4f,
                         center = center
                     )
+                    repeat(12) { i ->
+                        val angle = (i / 12f) * 2f * PI.toFloat() + p * 0.4f
+                        val inner = radius * 1.3f
+                        val outer = radius * (1.55f + 0.12f * sin((i * 1.7f + p * 3f).toDouble()).toFloat())
+                        drawLine(
+                            color = SunCore.copy(alpha = 0.5f * veil),
+                            start = Offset(cx + inner * cos(angle), cy + inner * sin(angle)),
+                            end = Offset(cx + outer * cos(angle), cy + outer * sin(angle)),
+                            strokeWidth = 2.dp.toPx(),
+                            cap = StrokeCap.Round
+                        )
+                    }
                     drawCircle(
                         brush = Brush.radialGradient(
-                            colors = listOf(Color(0xFFFFF8E4).copy(alpha = 0.28f * veil), Color.Transparent),
-                            center = center,
-                            radius = radius * 2.2f
+                            colors = listOf(Color(0xFFFFF8E4), SunCore),
+                            center = Offset(cx - radius * 0.25f, cy - radius * 0.25f),
+                            radius = radius * 1.4f
                         ),
-                        radius = radius * 2.2f,
+                        radius = radius,
                         center = center
                     )
-                    // 月牙 = 整圆减去右上偏移的圆。用路径求差而不是盖一个背景色圆：
-                    // 背景是渐变，盖不干净，边上会留一圈色差
-                    val disc = Path().apply { addOval(Rect(center, radius)) }
-                    val bite = Path().apply {
-                        addOval(Rect(Offset(cx + radius * 0.55f, cy - radius * 0.45f), radius * 0.96f))
-                    }
-                    disc.op(disc, bite, PathOperation.Difference)
-                    drawPath(disc, color = MoonCore.copy(alpha = veil))
                 }
-
-                // 繁星按序错峰点亮，让入夜更有渐进感
-                STARS.forEachIndexed { idx, (fx, fy, density) ->
-                    val starIntro = ((p - idx * 0.02f) / 0.25f).coerceIn(0f, 1f)
-                    val starAlpha = (0.35f + 0.65f * starIntro) * 0.86f * veil
-                    val starCenter = Offset(size.width * fx, size.height * fy)
-                    val starColor = if (darkTheme) Color(0xFFE6EEFF) else Color(0xFFFFF6DA)
-                    drawCircle(
-                        color = starColor.copy(alpha = starAlpha),
-                        radius = density.dp.toPx(),
-                        center = starCenter
-                    )
-                }
-            } else if (darkTheme) {
-                // 夜间模式下的「天亮」：不升太阳，改成清辉满月缓缓升起
-                drawRect(Color(0xFF182236).copy(alpha = 0.52f * veil))
-                drawCircle(
-                    brush = Brush.radialGradient(
-                        colors = listOf(Color(0xFF9EB9F0).copy(alpha = 0.22f * veil), Color.Transparent),
-                        center = center,
-                        radius = radius * 4.2f
-                    ),
-                    radius = radius * 4.2f,
-                    center = center
-                )
-                drawCircle(
-                    brush = Brush.radialGradient(
-                        colors = listOf(Color(0xFFF5F7FF).copy(alpha = 0.34f * veil), Color.Transparent),
-                        center = center,
-                        radius = radius * 2.1f
-                    ),
-                    radius = radius * 2.1f,
-                    center = center
-                )
-                drawCircle(
-                    brush = Brush.radialGradient(
-                        colors = listOf(
-                            Color(0xFFF9FBFF).copy(alpha = veil),
-                            Color(0xFFDCE4F5).copy(alpha = 0.94f * veil),
-                        ),
-                        center = Offset(cx - radius * 0.24f, cy - radius * 0.24f),
-                        radius = radius * 1.35f
-                    ),
-                    radius = radius,
-                    center = center
-                )
-            } else {
-                // 白昼模式下的天亮：暖光铺开，太阳从下往上顶
-                drawRect(Color(0xFFFFF6E0).copy(alpha = 0.55f * veil))
-                drawCircle(
-                    brush = Brush.radialGradient(
-                        colors = listOf(SunGlow.copy(alpha = 0.5f * veil), Color.Transparent),
-                        center = center,
-                        radius = radius * 4.4f
-                    ),
-                    radius = radius * 4.4f,
-                    center = center
-                )
-                // 十二道光芒，整体随进度慢转，看起来像在升起时晃了一下
-                repeat(12) { i ->
-                    val angle = (i / 12f) * 2f * PI.toFloat() + p * 0.4f
-                    val inner = radius * 1.3f
-                    val outer = radius * (1.55f + 0.12f * sin((i * 1.7f + p * 3f).toDouble()).toFloat())
-                    drawLine(
-                        color = SunCore.copy(alpha = 0.5f * veil),
-                        start = Offset(cx + inner * cos(angle), cy + inner * sin(angle)),
-                        end = Offset(cx + outer * cos(angle), cy + outer * sin(angle)),
-                        strokeWidth = 2.dp.toPx(),
-                        cap = StrokeCap.Round
-                    )
-                }
-                drawCircle(
-                    brush = Brush.radialGradient(
-                        colors = listOf(Color(0xFFFFF8E4), SunCore),
-                        center = Offset(cx - radius * 0.25f, cy - radius * 0.25f),
-                        radius = radius * 1.4f
-                    ),
-                    radius = radius,
-                    center = center
-                )
             }
         }
 
         Text(
-            text = if (showingNight) nightTitle else dayTitle,
+            text = when (showingTime) {
+                UITableTimeOfDay.NIGHT -> nightTitle
+                UITableTimeOfDay.DUSK -> duskTitle
+                UITableTimeOfDay.DAY -> dayTitle
+            },
             modifier = Modifier
                 .align(Alignment.TopCenter)
                 .padding(top = anchor + 58.dp)
                 .alpha(veil),
             fontSize = 17.sp,
             fontWeight = FontWeight.Medium,
-            // 拉开字距，像一句宣告而不是一条提示
             letterSpacing = 4.sp,
             color = when {
-                showingNight -> Color(0xFFDCE4F5)
+                showingTime == UITableTimeOfDay.NIGHT -> Color(0xFFDCE4F5)
+                showingTime == UITableTimeOfDay.DUSK -> Color(0xFFFFE5CC)
                 darkTheme -> Color(0xFFEAF0FC)
                 else -> Color(0xFF8A6A2F)
             }
@@ -371,39 +450,19 @@ fun UITableDayNightTransition(
     }
 }
 
-// ---------------------------------------------------------------------------
-// 背景
-//
-// 之前牌的背景就是一块纯色（白天 #F3F6FC、夜里深蓝），干净但空：
-// 一屏文字压在什么都没有的底上，看起来像还没做完的界面。
-//
-// 这里画一个村子：白天是蓝天、薄云、远山，夜里是星空、月亮、同一道山脊上
-// 几户亮着灯的人家。所有元素都不用图片——几个路径和圆就够，
-// 省掉三四套密度图和一份额外的内存。
-//
-// 三条自我约束：
-// 1. 一切都很淡。背景是背景，中央那列对话才是要读的东西，
-//    任何一处 0.3 以上的不透明度都会开始抢字。
-// 2. 山和房子固定在底部：那里要么是操作面板（有卡片底），要么是整屏最后几行，
-//    再怎么也不会压在中段正在读的发言上。
-// 3. 星星和云的位置写死。随机位置每开一局都换个星空，
-//    同一局里回头看一眼天际线都会觉得「刚才不是这样」。
-// ---------------------------------------------------------------------------
-
 /**
  * 牌桌背景。
  *
- * [dayness] 1 = 白天，0 = 夜晚，中间的连续值用于过场：两层同时画，
- * 各自乘自己的权重，所以天色是慢慢退成夜色的，不是切一张图。
+ * [dayness] 1 = 白天，0 = 夜晚；[duskness] 1 = 黄昏，0 = 非黄昏。
+ * 连续值用于过场插值，天色与天象平滑渐变，不会硬切。
  */
 @Composable
 fun UITableBackdrop(
     dayness: Float,
     darkTheme: Boolean = UIIsDarkTheme,
     modifier: Modifier = Modifier,
+    duskness: Float = 0f,
 ) {
-    // 星空呼吸。整层共用一个相位，各星按序号错开，
-    // 拿 State 而不是读出来的值：这样每帧只重绘，不重组整个牌桌
     val twinkle = rememberInfiniteTransition(label = "backdrop")
     val phaseState = twinkle.animateFloat(
         initialValue = 0f,
@@ -415,59 +474,87 @@ fun UITableBackdrop(
     val dayTop = if (darkTheme) DarkDaySkyTop else DaySkyTop
     val dayMid = if (darkTheme) DarkDaySkyMid else DaySkyMid
     val dayLow = if (darkTheme) DarkDaySkyLow else DaySkyLow
+    val duskTop = if (darkTheme) DarkDuskSkyTop else DuskSkyTop
+    val duskMid = if (darkTheme) DarkDuskSkyMid else DuskSkyMid
+    val duskLow = if (darkTheme) DarkDuskSkyLow else DuskSkyLow
 
     Canvas(modifier = modifier.fillMaxSize()) {
         val w = size.width
         val h = size.height
-        val nightAmount = 1f - dayness
+        val d = duskness.coerceIn(0f, 1f)
+        val nonDusk = 1f - d
+        val dayClamp = dayness.coerceIn(0f, 1f)
+        val dayWeight = dayClamp * nonDusk
+        val nightWeight = (1f - dayClamp) * nonDusk
 
-        // 天色本身也跟着权重插值，两层的接缝才不会露出来
+        val baseTop = lerp(dayTop, NightSkyTop, 1f - dayClamp)
+        val baseMid = lerp(dayMid, NightSkyMid, 1f - dayClamp)
+        val baseLow = lerp(dayLow, NightSkyLow, 1f - dayClamp)
+
         drawRect(
             Brush.verticalGradient(
-                0f to lerp(dayTop, NightSkyTop, nightAmount),
-                0.45f to lerp(dayMid, NightSkyMid, nightAmount),
-                1f to lerp(dayLow, NightSkyLow, nightAmount),
+                0f to lerp(baseTop, duskTop, d),
+                0.45f to lerp(baseMid, duskMid, d),
+                1f to lerp(baseLow, duskLow, d),
             )
         )
 
-        if (dayness > 0.01f) drawDaySky(w, h, dayness, darkTheme)
+        if (dayWeight > 0.01f) drawDaySky(w, h, dayWeight, darkTheme)
+        if (d > 0.01f) drawDuskSky(w, h, d, phaseState.value, darkTheme)
 
         val far = ridgeFar(w, h)
         val near = ridgeNear(w, h)
 
-        if (nightAmount > 0.01f) {
-            // 夜间模式下「夜晚」是无月繁星夜，浅色模式则是月牙星空
-            drawNightSky(w, h, nightAmount, phaseState.value, showMoon = !darkTheme)
-            // 天际线淡淡的微雾，让远山轮廓从深空里柔和地托出来
+        if (nightWeight > 0.01f) {
+            drawNightSky(w, h, nightWeight, phaseState.value, showMoon = !darkTheme)
             drawRect(
                 Brush.verticalGradient(
                     0.58f to Color.Transparent,
-                    0.82f to MoonLight.copy(alpha = (if (darkTheme) 0.03f else 0.06f) * nightAmount),
+                    0.82f to MoonLight.copy(alpha = (if (darkTheme) 0.03f else 0.06f) * nightWeight),
                     1f to Color.Transparent,
                 )
             )
-            drawPath(far, NightRidgeFar.copy(alpha = 0.94f * nightAmount))
-            drawPath(near, NightRidgeNear.copy(alpha = 0.98f * nightAmount))
+            drawPath(far, NightRidgeFar.copy(alpha = 0.94f * nightWeight))
+            drawPath(near, NightRidgeNear.copy(alpha = 0.98f * nightWeight))
             drawVillage(
                 w = w,
                 h = h,
-                color = NightRidgeNear.copy(alpha = 0.98f * nightAmount),
-                windowColor = WindowGlow.copy(alpha = 0.72f * nightAmount)
+                color = NightRidgeNear.copy(alpha = 0.98f * nightWeight),
+                windowColor = WindowGlow.copy(alpha = 0.72f * nightWeight)
             )
         }
 
-        if (dayness > 0.01f) {
+        if (d > 0.01f) {
+            val dFar = if (darkTheme) DarkDuskRidgeFar else DuskRidgeFar
+            val dNear = if (darkTheme) DarkDuskRidgeNear else DuskRidgeNear
+            drawRect(
+                Brush.verticalGradient(
+                    0.50f to Color.Transparent,
+                    0.78f to DuskSunGlow.copy(alpha = (if (darkTheme) 0.14f else 0.24f) * d),
+                    1f to Color.Transparent,
+                )
+            )
+            drawPath(far, dFar.copy(alpha = 0.92f * d))
+            drawPath(near, dNear.copy(alpha = 0.96f * d))
+            drawVillage(
+                w = w,
+                h = h,
+                color = dNear.copy(alpha = 0.96f * d),
+                windowColor = WindowGlow.copy(alpha = 0.56f * d),
+            )
+        }
+
+        if (dayWeight > 0.01f) {
             val ridgeFar = if (darkTheme) DarkDayRidgeFar else DayRidgeFar
             val ridgeNear = if (darkTheme) DarkDayRidgeNear else DayRidgeNear
-            val farAlpha = (if (darkTheme) 0.78f else 0.14f) * dayness
-            val nearAlpha = (if (darkTheme) 0.90f else 0.10f) * dayness
-            val houseAlpha = (if (darkTheme) 0.90f else 0.12f) * dayness
+            val farAlpha = (if (darkTheme) 0.78f else 0.22f) * dayWeight
+            val nearAlpha = (if (darkTheme) 0.90f else 0.16f) * dayWeight
+            val houseAlpha = (if (darkTheme) 0.90f else 0.18f) * dayWeight
             if (darkTheme) {
-                // 满月天际清辉微雾，托出夜间模式白昼与无月黑夜的层次差
                 drawRect(
                     Brush.verticalGradient(
                         0.55f to Color.Transparent,
-                        0.82f to Color(0xFF9EB9F0).copy(alpha = 0.08f * dayness),
+                        0.82f to Color(0xFF9EB9F0).copy(alpha = 0.08f * dayWeight),
                         1f to Color.Transparent,
                     )
                 )
@@ -481,6 +568,71 @@ fun UITableBackdrop(
                 windowColor = null
             )
         }
+    }
+}
+
+/** 黄昏天象：低垂西沉的落日余晖、绯橙暮云与初现星点。 */
+internal fun DrawScope.drawDuskSky(
+    w: Float,
+    h: Float,
+    a: Float,
+    phase: Float,
+    darkTheme: Boolean,
+) {
+    val settingSun = Offset(w * 0.78f, h * 0.67f)
+    val r = h * 0.036f
+    drawCircle(
+        brush = Brush.radialGradient(
+            colors = listOf(
+                DuskSunGlow.copy(alpha = (if (darkTheme) 0.24f else 0.42f) * a),
+                Color.Transparent,
+            ),
+            center = settingSun,
+            radius = r * 7.5f,
+        ),
+        radius = r * 7.5f,
+        center = settingSun,
+    )
+    drawCircle(
+        brush = Brush.radialGradient(
+            colors = listOf(
+                DuskSunCore.copy(alpha = (if (darkTheme) 0.55f else 0.85f) * a),
+                DuskSunGlow.copy(alpha = (if (darkTheme) 0.28f else 0.52f) * a),
+                Color.Transparent,
+            ),
+            center = settingSun,
+            radius = r * 2.1f,
+        ),
+        radius = r * 1.35f,
+        center = settingSun,
+    )
+
+    val cloudTop = if (darkTheme) Color(0xFFB36062) else Color(0xFFFFB284)
+    val cloudBot = if (darkTheme) Color(0xFF5A2B36) else Color(0xFFC95A4E)
+    DAY_CLOUDS.forEach { (fx, fy, scale) ->
+        val cx = w * fx
+        val cy = h * fy
+        val cr = h * 0.025f * scale
+        val brush = Brush.verticalGradient(
+            colors = listOf(
+                cloudTop.copy(alpha = (if (darkTheme) 0.16f else 0.34f) * a),
+                cloudBot.copy(alpha = (if (darkTheme) 0.06f else 0.14f) * a),
+            ),
+            startY = cy - cr * 1.3f,
+            endY = cy + cr * 0.6f,
+        )
+        drawOval(brush, Offset(cx - cr * 2.3f, cy - cr * 0.55f), Size(cr * 4.6f, cr * 1.10f))
+        drawOval(brush, Offset(cx - cr * 1.30f, cy - cr * 1.05f), Size(cr * 2.60f, cr * 1.25f))
+        drawOval(brush, Offset(cx + cr * 0.10f, cy - cr * 1.30f), Size(cr * 2.10f, cr * 1.35f))
+    }
+
+    NIGHT_STARS.take(10).forEachIndexed { i, (fx, fy, sr) ->
+        val flicker = 0.35f + 0.30f * sin((phase + i * 0.17f) * 2f * PI).toFloat()
+        drawCircle(
+            color = Color(0xFFFFECD1).copy(alpha = flicker * 0.55f * a),
+            radius = sr.dp.toPx() * 0.85f,
+            center = Offset(w * fx, h * fy * 0.65f),
+        )
     }
 }
 
@@ -511,7 +663,6 @@ internal fun DrawScope.drawDaySky(w: Float, h: Float, a: Float, darkTheme: Boole
             radius = r * 2.8f,
             center = fullMoon
         )
-        // 满月本体：冷银白中心微带淡月影渐变，完整圆形区别于弯月
         drawCircle(
             brush = Brush.radialGradient(
                 colors = listOf(Color(0xFFFCFDFF), Color(0xFFD7E0F2)),
@@ -561,7 +712,6 @@ internal fun DrawScope.drawDaySky(w: Float, h: Float, a: Float, darkTheme: Boole
             startY = cy - r * 1.3f,
             endY = cy + r * 0.6f,
         )
-        // 三个扁椭圆叠一朵：单个椭圆看着像块污渍
         drawOval(cloudBrush, Offset(cx - r * 2.3f, cy - r * 0.55f), Size(r * 4.6f, r * 1.10f))
         drawOval(cloudBrush, Offset(cx - r * 1.30f, cy - r * 1.05f), Size(r * 2.60f, r * 1.25f))
         drawOval(cloudBrush, Offset(cx + r * 0.10f, cy - r * 1.30f), Size(r * 2.10f, r * 1.35f))
@@ -577,7 +727,6 @@ internal fun DrawScope.drawNightSky(
     showMoon: Boolean = true,
 ) {
     NIGHT_STARS.forEachIndexed { i, (fx, fy, r) ->
-        // 亮度按相位起伏，各星错开 0.13 个周期，看起来像缓慢的闪烁而不是整片一起呼吸
         val flicker = 0.42f + 0.38f * sin((phase + i * 0.13f) * 2f * PI).toFloat()
         val starCenter = Offset(w * fx, h * fy)
         val starRadius = r.dp.toPx()
@@ -587,7 +736,6 @@ internal fun DrawScope.drawNightSky(
             radius = starRadius,
             center = starCenter
         )
-        // 最亮的几颗星带极淡的十字星芒，提升夜空细腻度但不刺眼
         if (r >= 1.85f) {
             val arm = starRadius * 3.0f
             val glintAlpha = flicker * 0.34f * a
@@ -610,8 +758,6 @@ internal fun DrawScope.drawNightSky(
 
     if (!showMoon) return
 
-    // 月亮放在右上角，跟过场里正中升起的那颗避开：过场是「刚升起来」，
-    // 稳定态是「已经挂在那个位置上了」
     val moon = Offset(w * 0.87f, h * 0.105f)
     val r = h * 0.020f
     drawCircle(
@@ -632,8 +778,6 @@ internal fun DrawScope.drawNightSky(
         radius = r * 2.4f,
         center = moon
     )
-    // 月牙：整圆减掉偏右上的圆。用路径求差而不是盖一个天色圆，
-    // 天色是渐变，盖上去会留一圈色差
     val disc = Path().apply { addOval(Rect(moon, r)) }
     val bite = Path().apply {
         addOval(Rect(Offset(moon.x + r * 0.55f, moon.y - r * 0.45f), r * 0.96f))
@@ -642,7 +786,7 @@ internal fun DrawScope.drawNightSky(
     drawPath(disc, MoonCore.copy(alpha = 0.68f * a))
 }
 
-/** 远山。曲线固定，白天黑夜共用同一道轮廓。 */
+/** 远山。曲线固定，白天黄昏黑夜共用同一道轮廓。 */
 internal fun ridgeFar(w: Float, h: Float): Path = Path().apply {
     moveTo(0f, h * 0.760f)
     quadraticTo(w * 0.16f, h * 0.700f, w * 0.33f, h * 0.744f)
@@ -663,7 +807,7 @@ internal fun ridgeNear(w: Float, h: Float): Path = Path().apply {
     close()
 }
 
-/** 屋顶天际线：墙 + 出檐的三角屋顶，夜里再点一盏窗灯。 */
+/** 屋顶天际线：墙 + 出檐的三角屋顶，黄昏与夜里点起暖窗灯。 */
 internal fun DrawScope.drawVillage(w: Float, h: Float, color: Color, windowColor: Color?) {
     val ground = h * 0.998f
     VILLAGE_HOUSES.forEach { house ->
@@ -705,4 +849,3 @@ internal fun DrawScope.drawVillage(w: Float, h: Float, color: Color, windowColor
 }
 
 const val UITABLE_DAY_NIGHT_MS = 1400
-

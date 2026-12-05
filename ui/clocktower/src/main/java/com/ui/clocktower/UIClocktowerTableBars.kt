@@ -69,7 +69,7 @@ internal fun ClocktowerTopBar(
     speechReady: Boolean,
     showThinking: Boolean,
     onOpenGrimoire: (() -> Unit)?,
-    onToggleThinking: () -> Unit,
+    onToggleThinking: (() -> Unit)?,
     onToggleSpeak: () -> Unit,
     onBack: () -> Unit,
 ) {
@@ -132,23 +132,25 @@ internal fun ClocktowerTopBar(
             )
             Spacer(Modifier.width(6.dp))
         }
-        val thinkColor = if (showThinking) {
-            if (night) UITableTokens.SelfBlueNight else UITableTokens.SelfBlue
-        } else {
-            dimColor
+        if (onToggleThinking != null) {
+            val thinkColor = if (showThinking) {
+                if (night) UITableTokens.SelfBlueNight else UITableTokens.SelfBlue
+            } else {
+                dimColor
+            }
+            Text(
+                text = "思考",
+                modifier = Modifier
+                    .clip(RoundedCornerShape(50))
+                    .background(if (night) UITableTokens.NightControlFill else UITableTokens.DayControlFill)
+                    .border(0.6.dp, if (night) UITableTokens.NightControlBorder else UITableTokens.DayControlBorder, RoundedCornerShape(50))
+                    .clickable(onClick = onToggleThinking)
+                    .padding(horizontal = 9.dp, vertical = 4.dp),
+                fontSize = UITableTokens.FsMeta,
+                fontWeight = FontWeight.Medium,
+                color = thinkColor,
+            )
         }
-        Text(
-            text = "思考",
-            modifier = Modifier
-                .clip(RoundedCornerShape(50))
-                .background(if (night) UITableTokens.NightControlFill else UITableTokens.DayControlFill)
-                .border(0.6.dp, if (night) UITableTokens.NightControlBorder else UITableTokens.DayControlBorder, RoundedCornerShape(50))
-                .clickable(onClick = onToggleThinking)
-                .padding(horizontal = 9.dp, vertical = 4.dp),
-            fontSize = UITableTokens.FsMeta,
-            fontWeight = FontWeight.Medium,
-            color = thinkColor,
-        )
         IconButton(onClick = onToggleSpeak, modifier = Modifier.size(36.dp)) {
             Icon(
                 imageVector = if (autoSpeak) Icons.AutoMirrored.Filled.VolumeUp else Icons.AutoMirrored.Filled.VolumeOff,
@@ -535,6 +537,29 @@ internal fun ClocktowerTag(text: String, night: Boolean, color: Color) {
         fontWeight = FontWeight.Medium,
         color = color,
     )
+}
+
+@Composable
+internal fun ClocktowerCheatStrip(night: Boolean) {
+    val shape = RoundedCornerShape(UIRadiusControl)
+    val accent = if (night) UITableTokens.SelfBlueNight else UITableTokens.SelfBlue
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 14.dp)
+            .padding(bottom = 6.dp)
+            .clip(shape)
+            .background(UITableTokens.SelfBlue.copy(alpha = if (night) 0.22f else 0.08f))
+            .border(0.7.dp, UITableTokens.SelfBlue.copy(alpha = if (night) 0.42f else 0.22f), shape)
+            .padding(horizontal = 11.dp, vertical = 6.dp),
+    ) {
+        Text(
+            text = "思考气泡已打开：桌上浮的是 AI 的心里话，这等于读心，打出来的结果别当真。",
+            fontSize = 11.5.sp,
+            lineHeight = 16.sp,
+            color = if (night) Color(0xFFB9C8FF) else accent,
+        )
+    }
 }
 
 @Composable

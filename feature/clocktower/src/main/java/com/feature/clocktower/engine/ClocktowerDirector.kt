@@ -26,6 +26,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.takeWhile
@@ -115,6 +116,7 @@ class ClocktowerDirector(
     private val pacing: TablePacing = TablePacing(),
     private val customPrompt: String? = null,
     private val streamIntervalMs: Long = 80L,
+    private val duskPauseMs: Long = 2_000L,
     private val onProgress: suspend (ClocktowerProgress) -> Unit = {},
     private val onTranscript: suspend (ClocktowerTable) -> Unit = {},
     private val onLive: suspend (ClocktowerLive?) -> Unit = {},
@@ -382,6 +384,9 @@ class ClocktowerDirector(
             items = alive,
             window = 3,
             nudgeEpoch = pacing.nudgeEpoch.value,
+            onTick = { done, total, pending ->
+                onProgress(ClocktowerProgress(day, ClocktowerPhase.DAY_WHISPER, done, total, seats = pending, note = "选择私聊对象"))
+            },
         ) { seat ->
             val candidates = alive.filter { it != seat }
             val chosen = askSeatTarget(
@@ -626,19 +631,39 @@ class ClocktowerDirector(
         initial: ClocktowerTable,
         onUpdate: suspend (ClocktowerTable) -> Unit,
     ): ClocktowerTable {
+        val day = initial.game.day
+        val duskNote = initial.game.onTheBlockSeat?.let { "黄昏钟响 · $it 号待处决" } ?: "黄昏钟响 · 处决结算"
+        onProgress(ClocktowerProgress(day, ClocktowerPhase.DUSK_EXECUTION, 0, 1, note = duskNote))
+        awaitSpeechCatchUp(initial)
+        if (duskPauseMs > 0L) delay(duskPauseMs)
+
         val nextGame = initial.game.settleDuskAndAdvanceNight()
-        var table = initial.copy(game = nextGame)
-        if (nextGame.publicHistory.size > initial.game.publicHistory.size) {
-            nextGame.publicHistory.drop(initial.game.publicHistory.size).forEach { msg ->
-                table = table.appendStoryteller(msg)
+        val duskNotices = nextGame.publicHistory.drop(initial.game.publicHistory.size)
+
+        if (nextGame.isFinished) {
+            var table = initial.copy(game = nextGame)
+            duskNotices.forEach { msg -> table = table.appendStoryteller(msg) }
+            if (nextGame.winReason != null) {
+                table = table.appendStoryteller(nextGame.winReason)
             }
+            onTranscript(table)
+            awaitSpeechCatchUp(table)
+            onUpdate(table)
+            return table
         }
-        if (nextGame.isFinished && nextGame.winReason != null) {
-            table = table.appendStoryteller(nextGame.winReason)
-        }
-        onTranscript(table)
-        onUpdate(table)
-        return table
+
+        // 先在黄昏阶段停驻播报处决/平安黄昏结果，待朗读与暮色氛围落定后再入夜
+        var duskTable = initial.copy(
+            game = nextGame.copy(day = day, phase = ClocktowerPhase.DUSK_EXECUTION),
+        )
+        duskNotices.forEach { msg -> duskTable = duskTable.appendStoryteller(msg) }
+        onTranscript(duskTable)
+        awaitSpeechCatchUp(duskTable)
+        if (duskPauseMs > 0L) delay(duskPauseMs / 2L)
+
+        val nightTable = duskTable.copy(game = nextGame)
+        onUpdate(nightTable)
+        return nightTable
     }
 
     // ---------------------------------------------------------------------

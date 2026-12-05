@@ -48,6 +48,7 @@ import com.ui.clocktower.data.UIClocktowerWaiting
 import com.ui.common.UIAvatar
 import com.ui.common.UIMarkdownText
 import com.ui.common.table.UITableTokens
+import com.ui.common.table.tableElapsedSecondsSince
 import com.ui.common.theme.UIRadiusBubble
 import com.ui.common.theme.UIRadiusBubbleTail
 import com.ui.common.theme.UIShadowSoft
@@ -73,31 +74,59 @@ internal fun ClocktowerMessageList(
     textColor: Color,
     dimColor: Color,
     surface: Color,
+    currentRoundOnly: Boolean = false,
+    hiddenBubbleId: String? = null,
+    hideStreamingBubble: Boolean = false,
+    hasActiveSpotlight: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
     val listState = rememberLazyListState()
     val live = state.live
     val waiting = state.waiting
-    val streamBucket = (live?.content?.length ?: 0) / 60
+    val visibleLive = live?.takeIf {
+        !hideStreamingBubble &&
+            state.running &&
+            state.humanAction == null &&
+            (it.content.isNotBlank() || waiting == null)
+    }
+    val visibleWaiting = if (state.running && state.humanAction == null && visibleLive == null) {
+        waiting
+    } else {
+        null
+    }
+    val waitingStartedAtMs = remember(visibleWaiting?.key) {
+        if (visibleWaiting != null) System.currentTimeMillis() else 0L
+    }
+    val roundFiltered = remember(state.bubbles, currentRoundOnly, state.day) {
+        if (currentRoundOnly) state.bubbles.filter { it.day == state.day } else state.bubbles
+    }
+    val visibleBubbles = remember(roundFiltered, hiddenBubbleId) {
+        if (hiddenBubbleId == null) roundFiltered else roundFiltered.filterNot { it.id == hiddenBubbleId }
+    }
+    val streamBucket = (visibleLive?.content?.length ?: 0) / 60
 
-    LaunchedEffect(state.bubbles.size, live?.seat, live?.content?.isNotBlank(), waiting?.key, streamBucket) {
-        val extra = if (live != null || waiting != null) 1 else 0
-        val last = state.bubbles.lastIndex + extra
+    LaunchedEffect(visibleBubbles.size, visibleLive?.seat, visibleLive?.content?.isNotBlank(), visibleWaiting?.key, visibleWaiting?.done, streamBucket) {
+        val extra = if (visibleLive != null || visibleWaiting != null) 1 else 0
+        val last = visibleBubbles.lastIndex + extra
         if (last >= 0) {
             listState.scrollToItem(last)
         }
     }
 
-    if (state.bubbles.isEmpty() && live == null && waiting == null) {
-        Box(modifier = modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-            Text(
-                text = "钟声尚未敲响，\n等待说书人发牌与入夜",
-                modifier = Modifier.padding(horizontal = 12.dp),
-                fontSize = UITableTokens.FsName,
-                lineHeight = 19.sp,
-                textAlign = TextAlign.Center,
-                color = dimColor,
-            )
+    if (visibleBubbles.isEmpty() && visibleLive == null && visibleWaiting == null) {
+        if (!hasActiveSpotlight) {
+            Box(modifier = modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                Text(
+                    text = "钟声尚未敲响，\n等待说书人发牌与入夜",
+                    modifier = Modifier.padding(horizontal = 12.dp),
+                    fontSize = UITableTokens.FsName,
+                    lineHeight = 19.sp,
+                    textAlign = TextAlign.Center,
+                    color = dimColor,
+                )
+            }
+        } else {
+            Spacer(modifier = modifier.fillMaxWidth())
         }
         return
     }
@@ -108,30 +137,29 @@ internal fun ClocktowerMessageList(
         contentPadding = PaddingValues(horizontal = 9.dp, vertical = 9.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        items(state.bubbles, key = { it.id }) { bubble ->
+        items(visibleBubbles, key = { it.id }) { bubble ->
             ClocktowerBubbleRow(
                 bubble = bubble,
                 night = night,
                 textColor = textColor,
                 dimColor = dimColor,
                 surface = surface,
-                showThinking = state.showThinking,
             )
         }
-        if (live != null) {
+        if (visibleLive != null) {
             item(key = "__ct_live__") {
                 ClocktowerLiveSpeechRow(
-                    live = live,
+                    live = visibleLive,
                     night = night,
                     textColor = textColor,
                     dimColor = dimColor,
-                    showThinking = state.showThinking,
                 )
             }
-        } else if (waiting != null) {
+        } else if (visibleWaiting != null) {
             item(key = "__ct_waiting__") {
                 ClocktowerWaitingCard(
-                    waiting = waiting,
+                    waiting = visibleWaiting,
+                    startedAtMs = waitingStartedAtMs,
                     night = night,
                     textColor = textColor,
                     dimColor = dimColor,
@@ -212,7 +240,6 @@ private fun ClocktowerBubbleRow(
     textColor: Color,
     dimColor: Color,
     surface: Color,
-    showThinking: Boolean,
 ) {
     if (bubble.kind == UIClocktowerBubbleKind.STORYTELLER ||
         bubble.kind == UIClocktowerBubbleKind.NOMINATION ||
@@ -272,15 +299,6 @@ private fun ClocktowerBubbleRow(
             tagText = tagText,
             isStreaming = false,
         )
-        if (showThinking && bubble.reasoning.isNotBlank()) {
-            Text(
-                text = "思考：${bubble.reasoning}",
-                modifier = Modifier.padding(top = 6.dp),
-                fontSize = 11.5.sp,
-                lineHeight = 16.sp,
-                color = dimColor,
-            )
-        }
         UIMarkdownText(
             text = bubble.text,
             modifier = Modifier.padding(top = 6.dp),
@@ -376,7 +394,6 @@ private fun ClocktowerLiveSpeechRow(
     night: Boolean,
     textColor: Color,
     dimColor: Color,
-    showThinking: Boolean,
 ) {
     val style = bubbleStyle(UIClocktowerBubbleKind.SPEECH, night)
     GlassCard(style = style, modifier = Modifier.fillMaxWidth(), elevation = 3.dp) {
@@ -390,14 +407,6 @@ private fun ClocktowerLiveSpeechRow(
             tagText = if (live.isDecision) "行动中" else "发言中",
             isStreaming = true,
         )
-        if (showThinking && live.reasoning.isNotBlank()) {
-            Text(
-                text = live.reasoning.takeLast(220),
-                modifier = Modifier.padding(top = 6.dp),
-                fontSize = 11.sp,
-                color = dimColor,
-            )
-        }
         if (live.content.isNotBlank()) {
             UIMarkdownText(
                 text = live.content,
@@ -427,20 +436,38 @@ private fun ClocktowerLiveSpeechRow(
 @Composable
 private fun ClocktowerWaitingCard(
     waiting: UIClocktowerWaiting,
+    startedAtMs: Long = 0L,
     night: Boolean,
     textColor: Color,
     dimColor: Color,
 ) {
-    var elapsedSeconds by remember(waiting.key) { mutableIntStateOf(0) }
-    LaunchedEffect(waiting.key) {
-        val started = System.currentTimeMillis()
+    val anchorStartedAt = remember(waiting.key, startedAtMs) {
+        if (startedAtMs > 0L) startedAtMs else System.currentTimeMillis()
+    }
+    var elapsedSeconds by remember(waiting.key, anchorStartedAt) {
+        mutableIntStateOf(tableElapsedSecondsSince(anchorStartedAt))
+    }
+    LaunchedEffect(waiting.key, anchorStartedAt) {
         while (true) {
-            elapsedSeconds = ((System.currentTimeMillis() - started) / 1000L).toInt()
+            elapsedSeconds = tableElapsedSecondsSince(anchorStartedAt)
             delay(500L)
         }
     }
 
+    val stressed = !waiting.maskedNight &&
+        waiting.limitSeconds > 0 &&
+        elapsedSeconds * 100 >= waiting.limitSeconds * 80
     val accent = if (night) UITableTokens.SelfBlueNight else UITableTokens.SelfBlue
+    val timerColor = when {
+        stressed && night -> Color(0xFFFFB4B0)
+        stressed -> UITableTokens.FateRed
+        else -> accent
+    }
+    val timerLabel = if (waiting.limitSeconds > 0 && !waiting.maskedNight) {
+        "${elapsedSeconds}s / ${waiting.limitSeconds}s"
+    } else {
+        "${elapsedSeconds}s"
+    }
     val fill = if (night) Color(0x881A2029) else Color(0xDDF4F7FC)
     val border = accent.copy(alpha = if (night) 0.45f else 0.25f)
     Column(
@@ -453,7 +480,7 @@ private fun ClocktowerWaitingCard(
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            if (waiting.seat != null && waiting.speakerName != null) {
+            if (waiting.seat != null && waiting.speakerName != null && !waiting.maskedNight) {
                 UIAvatar(
                     name = waiting.speakerName,
                     avatarPath = waiting.speakerAvatar,
@@ -466,7 +493,11 @@ private fun ClocktowerWaitingCard(
                 ClocktowerThinkingDot(color = accent)
                 Spacer(Modifier.width(8.dp))
             }
-            val title = waiting.seat?.let { "${it} 号 · ${waiting.actionLabel}" } ?: waiting.actionLabel
+            val title = when {
+                waiting.maskedNight -> waiting.actionLabel
+                waiting.seat != null -> "${waiting.seat} 号 · ${waiting.actionLabel}"
+                else -> waiting.actionLabel
+            }
             Text(
                 text = title,
                 modifier = Modifier.weight(1f),
@@ -476,15 +507,18 @@ private fun ClocktowerWaitingCard(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
+            Spacer(Modifier.width(6.dp))
             Text(
-                text = "${elapsedSeconds}s",
+                text = timerLabel,
                 fontSize = 11.sp,
                 fontWeight = FontWeight.SemiBold,
-                color = if (elapsedSeconds >= 30) UITableTokens.Amber else dimColor,
+                color = timerColor,
             )
         }
-        if (waiting.total > 1) {
-            val fraction = (waiting.done.toFloat() / waiting.total.toFloat()).coerceIn(0f, 1f)
+        if (!waiting.maskedNight && waiting.seat == null && (waiting.total > 1 || waiting.pendingSeats.isNotEmpty())) {
+            val fraction = if (waiting.total > 0) {
+                (waiting.done.toFloat() / waiting.total.toFloat()).coerceIn(0f, 1f)
+            } else 0f
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
@@ -511,6 +545,37 @@ private fun ClocktowerWaitingCard(
                     color = dimColor,
                 )
             }
+            if (waiting.pendingSeats.isNotEmpty()) {
+                val preview = if (waiting.pendingSeats.size <= 5) {
+                    waiting.pendingSeats.joinToString("、") { "${it}号" }
+                } else {
+                    waiting.pendingSeats.take(5).joinToString("、") { "${it}号" } + " 等 ${waiting.pendingSeats.size} 人"
+                }
+                Text(
+                    text = "思考中：$preview",
+                    fontSize = UITableTokens.FsMeta,
+                    color = dimColor,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        } else {
+            val micro = when {
+                waiting.maskedNight && elapsedSeconds < 8 -> "入夜闭眼，暗流正在涌动…"
+                waiting.maskedNight && elapsedSeconds < 20 -> "夜色沉静，说书人正在逐位唤醒…"
+                waiting.maskedNight -> "深思熟虑中，很快即将天亮…"
+                elapsedSeconds < 5 -> "正在梳理场上信息…"
+                elapsedSeconds < 12 -> "正在核对发言与线索…"
+                elapsedSeconds < 22 -> "正在推演恶魔与酒鬼分布…"
+                else -> "正在深度推演策略…"
+            }
+            Text(
+                text = micro,
+                fontSize = UITableTokens.FsMeta,
+                color = dimColor,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
         }
     }
 }

@@ -16,21 +16,28 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.ui.clocktower.data.UIClocktowerSeat
 import com.ui.clocktower.data.UIClocktowerTableState
 import com.ui.clocktower.data.UIClocktowerTeam
+import com.ui.clocktower.data.UIClocktowerTimeOfDay
 import com.ui.common.UIAvatar
 import com.ui.common.pageInsetsTop
 import com.ui.common.table.UITABLE_DAY_NIGHT_MS
 import com.ui.common.table.UITableBackdrop
-import com.ui.common.table.UITableDayNightTransition
+import com.ui.common.table.UITableThinkingBubble
+import com.ui.common.table.UITableTimeOfDay
+import com.ui.common.table.UITableTimeTransition
+import com.ui.common.table.UITableTokenUsage
 import com.ui.common.table.UITableTokens
 import com.ui.common.theme.UIDialogDismissButton
 import com.ui.common.theme.UIFriendBarItemSubtitleColor
@@ -46,6 +53,7 @@ fun UIClocktowerTableScreen(
     onBack: () -> Unit,
     onToggleAutoSpeak: () -> Unit,
     onToggleShowThinking: () -> Unit,
+    onHideThinkingBubble: ((seat: Int) -> Unit)? = null,
     onNudgeThinking: () -> Unit,
     onOpenReview: () -> Unit,
     onRetryDecision: (Boolean) -> Unit,
@@ -55,13 +63,25 @@ fun UIClocktowerTableScreen(
     onSubmitText: (String) -> Unit,
 ) {
     val appDark = UIIsDarkTheme
-    val isGameNight = state.isNight && !state.finished
-    val night = isGameNight || appDark
+    val tableTime = when {
+        state.finished -> UITableTimeOfDay.DAY
+        state.timeOfDay == UIClocktowerTimeOfDay.DUSK -> UITableTimeOfDay.DUSK
+        state.timeOfDay == UIClocktowerTimeOfDay.NIGHT -> UITableTimeOfDay.NIGHT
+        else -> UITableTimeOfDay.DAY
+    }
+    val isGameDusk = tableTime == UITableTimeOfDay.DUSK
+    val isGameNight = tableTime == UITableTimeOfDay.NIGHT
+    val night = isGameNight || isGameDusk || appDark
 
     val dayness by animateFloatAsState(
-        targetValue = if (isGameNight) 0f else 1f,
+        targetValue = if (tableTime == UITableTimeOfDay.DAY) 1f else 0f,
         animationSpec = tween(UITABLE_DAY_NIGHT_MS),
         label = "ct_dayness",
+    )
+    val duskness by animateFloatAsState(
+        targetValue = if (isGameDusk) 1f else 0f,
+        animationSpec = tween(UITABLE_DAY_NIGHT_MS),
+        label = "ct_duskness",
     )
     val textColor by animateColorAsState(
         targetValue = if (night) UITableTokens.NightText else UITableTokens.DayText,
@@ -74,16 +94,31 @@ fun UIClocktowerTableScreen(
         label = "ct_dim",
     )
     val glassSurface by animateColorAsState(
-        targetValue = if (night) UITableTokens.NightGlassSurface else UITableTokens.DayGlassSurface,
+        targetValue = when {
+            isGameDusk -> Color(0xEC241519)
+            night -> UITableTokens.NightGlassSurface
+            else -> UITableTokens.DayGlassSurface
+        },
         animationSpec = tween(UITABLE_DAY_NIGHT_MS),
         label = "ct_surface",
     )
+
+    val seatAnchors = remember { mutableStateMapOf<Int, Offset>() }
+    val rosterKey = remember(state.gameId, state.seats.size, state.selfSeat) {
+        state.gameId ?: (state.seats.map { it.seat } to state.selfSeat)
+    }
+    val hasAnySkin = remember(state.seats) { state.seats.any { !it.skinModelPath.isNullOrBlank() } }
+    var selectedCenterMode by remember(rosterKey, hasAnySkin) {
+        mutableStateOf(if (hasAnySkin) ClocktowerCenterMode.SKIN_STAGE else ClocktowerCenterMode.MESSAGE_LIST)
+    }
+    var showRoundSpeeches by remember(rosterKey) { mutableStateOf(false) }
+    val effectiveCenterMode = resolveClocktowerCenterMode(hasAnySkin, selectedCenterMode)
 
     var showGrimoire by remember { mutableStateOf(false) }
     var inspectingSeat by remember { mutableStateOf<UIClocktowerSeat?>(null) }
 
     Box(modifier = Modifier.fillMaxSize()) {
-        UITableBackdrop(dayness = dayness, darkTheme = appDark)
+        UITableBackdrop(dayness = dayness, duskness = duskness, darkTheme = appDark)
 
         Column(
             modifier = Modifier
@@ -103,7 +138,7 @@ fun UIClocktowerTableScreen(
                 speechReady = state.speechReady,
                 showThinking = state.showThinking,
                 onOpenGrimoire = if (canOpenGrimoire) ({ showGrimoire = true }) else null,
-                onToggleThinking = onToggleShowThinking,
+                onToggleThinking = if (!state.spectating && !state.finished) onToggleShowThinking else null,
                 onToggleSpeak = onToggleAutoSpeak,
                 onBack = onBack,
             )
@@ -122,6 +157,10 @@ fun UIClocktowerTableScreen(
                 textColor = textColor,
             )
 
+            if (state.showThinking && !state.spectating && state.running && !state.finished) {
+                ClocktowerCheatStrip(night = night)
+            }
+
             state.retryPrompt?.let { retry ->
                 ClocktowerRetryStrip(
                     retry = retry,
@@ -135,24 +174,24 @@ fun UIClocktowerTableScreen(
             }
 
             ClocktowerSeatColumns(
-                seats = state.seats,
+                state = state,
                 night = night,
                 textColor = textColor,
                 dimColor = dimColor,
+                surface = glassSurface,
+                anchors = seatAnchors,
                 onSeatClick = { inspectingSeat = it },
+                selectedCenterMode = effectiveCenterMode,
+                onCenterModeChange = { mode ->
+                    selectedCenterMode = mode
+                    if (mode == ClocktowerCenterMode.MESSAGE_LIST) showRoundSpeeches = false
+                },
+                showRoundSpeeches = showRoundSpeeches,
+                onToggleRoundSpeeches = { showRoundSpeeches = !showRoundSpeeches },
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth(),
-            ) {
-                ClocktowerMessageList(
-                    state = state,
-                    night = night,
-                    textColor = textColor,
-                    dimColor = dimColor,
-                    surface = glassSurface,
-                    modifier = Modifier.fillMaxSize(),
-                )
-            }
+            )
 
             if (state.finished) {
                 ClocktowerReviewDock(
@@ -181,10 +220,50 @@ fun UIClocktowerTableScreen(
             }
         }
 
-        UITableDayNightTransition(
-            night = isGameNight,
+        val live = state.live
+        val thinkingTimerKey = live?.let { it.seat to it.content.isNotEmpty() }
+        val thinkingStartedAtMs = remember(thinkingTimerKey) {
+            if (thinkingTimerKey != null) System.currentTimeMillis() else 0L
+        }
+        val anchor = live?.let { seatAnchors[it.seat] }
+        val handledBySkinBubbles = effectiveCenterMode == ClocktowerCenterMode.SKIN_STAGE &&
+            !showRoundSpeeches &&
+            state.seats.firstOrNull { it.seat == live?.seat }?.skinModelPath?.isNotBlank() == true
+        if (live != null &&
+            anchor != null &&
+            state.effectiveShowThinking &&
+            live.seat !in state.hiddenThinkingSeats &&
+            live.reasoning.isNotBlank() &&
+            !handledBySkinBubbles
+        ) {
+            val tokenUsage = if (live.inputTokens > 0 || live.outputTokens > 0) {
+                UITableTokenUsage(
+                    input = live.inputTokens,
+                    output = live.outputTokens,
+                    estimated = live.estimatedTokens,
+                )
+            } else {
+                null
+            }
+            val limitSec = if (live.content.isEmpty()) state.decisionSeconds else state.speechSeconds
+            UITableThinkingBubble(
+                reasoning = live.reasoning,
+                anchor = anchor,
+                night = night,
+                seat = live.seat,
+                speechStarted = live.content.isNotEmpty(),
+                startedAtMs = thinkingStartedAtMs,
+                limitSeconds = limitSec,
+                onHide = onHideThinkingBubble?.let { cb -> { cb(live.seat) } },
+                usage = tokenUsage,
+            )
+        }
+
+        UITableTimeTransition(
+            timeOfDay = tableTime,
             finished = state.finished,
             nightTitle = "入夜闭眼",
+            duskTitle = "黄昏降临",
             dayTitle = "黎明破晓",
         )
     }

@@ -11,6 +11,7 @@ android {
 
 dependencies {
     implementation(project(":core:ai"))
+    implementation(project(":core:avatar"))
     implementation(project(":core:table"))
     implementation(project(":core:tts"))
     implementation(project(":core:repository"))

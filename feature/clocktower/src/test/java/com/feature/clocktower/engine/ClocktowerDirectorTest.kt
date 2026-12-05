@@ -7,6 +7,7 @@ import com.core.table.TablePacing
 import com.core.table.TableTurnLimit
 import com.core.table.TableVisibility
 import com.feature.clocktower.game.ClocktowerGame
+import com.feature.clocktower.game.ClocktowerPhase
 import com.feature.clocktower.game.ClocktowerPlayer
 import com.feature.clocktower.game.ClocktowerRole
 import com.feature.clocktower.game.ClocktowerWinner
@@ -126,6 +127,7 @@ class ClocktowerDirectorTest {
             random = Random(7),
             pacing = TablePacing(TableTurnLimit.FAST),
             streamIntervalMs = 0L,
+            duskPauseMs = 0L,
         )
 
         val finalTable = director.play(initial)
@@ -146,5 +148,64 @@ class ClocktowerDirectorTest {
 
         val promptFor3 = ClocktowerPrompt.buildConversation(finalTable, 3, "轮到你").single().content
         assertFalse("3 号构造上下文里不能含私聊文本", promptFor3.contains("[私聊"))
+    }
+
+    @Test
+    fun `黄昏处决阶段在入夜前停驻并播报黄昏公告`() = runBlocking {
+        val players = listOf(
+            ClocktowerRole.WASHERWOMAN,
+            ClocktowerRole.EMPATH,
+            ClocktowerRole.SOLDIER,
+            ClocktowerRole.POISONER,
+            ClocktowerRole.IMP,
+        ).mapIndexed { idx, role ->
+            ClocktowerPlayer(
+                seat = idx + 1,
+                friendId = "f${idx + 1}",
+                name = "P${idx + 1}",
+                trueRole = role,
+                effectiveRole = role,
+                apparentRole = role,
+            )
+        }
+        // 直接从第 1 天黄昏结算开始（无人在处决台 -> 平安黄昏后入第 2 夜）
+        val duskStart = ClocktowerTable(
+            game = ClocktowerGame(
+                day = 1,
+                phase = ClocktowerPhase.DUSK_EXECUTION,
+                players = players,
+            ),
+        )
+        val seenPhases = mutableListOf<ClocktowerPhase>()
+        val transcriptSnapshots = mutableListOf<ClocktowerTable>()
+        val trace = mutableListOf<String>()
+        val agents = players.associate { p ->
+            p.seat to ClocktowerSeatAgent(
+                friendId = p.friendId,
+                model = "mock",
+                thinkingEnabled = false,
+                ai = ScriptedClocktowerAI(p.seat, trace),
+            )
+        }
+        val director = ClocktowerDirector(
+            agents = agents,
+            random = Random(3),
+            pacing = TablePacing(TableTurnLimit.FAST),
+            streamIntervalMs = 0L,
+            duskPauseMs = 0L,
+            onProgress = { p -> seenPhases += p.phase },
+            onTranscript = { t -> transcriptSnapshots += t },
+        )
+
+        val endTable = director.play(duskStart)
+        assertTrue(endTable.game.isFinished)
+        assertTrue("应当经历过黄昏处决阶段进度回调", ClocktowerPhase.DUSK_EXECUTION in seenPhases)
+        val duskAnnouncementSnapshot = transcriptSnapshots.firstOrNull { snap ->
+            snap.transcript.any { it.phase == ClocktowerPhase.DUSK_EXECUTION && it.text.contains("黄昏") }
+        }
+        assertTrue(
+            "黄昏公告应当在保持 DUSK_EXECUTION 阶段时先行上屏播报",
+            duskAnnouncementSnapshot != null && duskAnnouncementSnapshot.game.phase == ClocktowerPhase.DUSK_EXECUTION,
+        )
     }
 }

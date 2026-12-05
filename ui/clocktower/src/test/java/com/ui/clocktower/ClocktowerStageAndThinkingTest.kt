@@ -1,0 +1,160 @@
+package com.ui.clocktower
+
+import com.ui.clocktower.data.UIClocktowerBubble
+import com.ui.clocktower.data.UIClocktowerBubbleKind
+import com.ui.clocktower.data.UIClocktowerLiveBubble
+import com.ui.clocktower.data.UIClocktowerSeat
+import com.ui.clocktower.data.UIClocktowerTableState
+import com.ui.clocktower.data.UIClocktowerWaiting
+import com.ui.common.table.UITableThinkingTail
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class ClocktowerStageAndThinkingTest {
+
+    private fun seats(total: Int = 7, skinnedSeat: Int = 2): List<UIClocktowerSeat> =
+        (1..total).map { seat ->
+            UIClocktowerSeat(
+                seat = seat,
+                name = "${seat}号玩家",
+                skinModelPath = if (seat == skinnedSeat) "deepseek_fish/deepseek_fish.model3.json" else null,
+                alive = true,
+                isHuman = seat == 1,
+            )
+        }
+
+    private fun baseState(
+        seats: List<UIClocktowerSeat> = seats(),
+        bubbles: List<UIClocktowerBubble> = emptyList(),
+        live: UIClocktowerLiveBubble? = null,
+        waiting: UIClocktowerWaiting? = null,
+        speakingSeat: Int? = null,
+        finished: Boolean = false,
+    ) = UIClocktowerTableState(
+        gameId = "g1",
+        day = 1,
+        phaseLabel = "广场公聊",
+        progressLabel = "广场公聊",
+        seats = seats,
+        bubbles = bubbles,
+        live = live,
+        waiting = waiting,
+        humanAction = null,
+        winnerLabel = null,
+        winReason = null,
+        onTheBlockSeat = null,
+        onTheBlockVotes = 0,
+        requiredVotes = 4,
+        running = !finished,
+        finished = finished,
+        error = null,
+        autoSpeak = true,
+        speechReady = true,
+        showThinking = true,
+        speakingSeat = speakingSeat,
+        totalTokensText = "0 tokens",
+    )
+
+    @Test
+    fun `有皮套时支持形象模式与发言列表互斥，无皮套仅使用发言列表`() {
+        assertEquals(
+            ClocktowerCenterMode.SKIN_STAGE,
+            resolveClocktowerCenterMode(hasAnySkin = true, selected = ClocktowerCenterMode.SKIN_STAGE),
+        )
+        assertEquals(
+            ClocktowerCenterMode.MESSAGE_LIST,
+            resolveClocktowerCenterMode(hasAnySkin = true, selected = ClocktowerCenterMode.MESSAGE_LIST),
+        )
+        assertEquals(
+            ClocktowerCenterMode.MESSAGE_LIST,
+            resolveClocktowerCenterMode(hasAnySkin = false, selected = ClocktowerCenterMode.SKIN_STAGE),
+        )
+    }
+
+    @Test
+    fun `有皮套AI流式发言与思考态均正确聚光到Live舞台`() {
+        val thinkingLive = UIClocktowerLiveBubble(
+            seat = 2,
+            speakerName = "2号玩家",
+            content = "",
+            reasoning = "先核对共情者与厨师信息…",
+        )
+        val thinkingSpot = resolveClocktowerSpotlight(
+            state = baseState(
+                live = thinkingLive,
+                waiting = UIClocktowerWaiting(
+                    key = "w1",
+                    seat = 2,
+                    speakerName = "2号玩家",
+                    actionLabel = "广场公聊",
+                    done = 0,
+                    total = 1,
+                ),
+            ),
+        )
+        assertNotNull(thinkingSpot)
+        assertEquals(2, thinkingSpot!!.seat.seat)
+        assertTrue(thinkingSpot.hasSkin)
+        assertTrue(thinkingSpot.isThinking)
+        assertFalse(thinkingSpot.isActivelySpeaking)
+
+        val speakingLive = thinkingLive.copy(content = "我是洗衣妇，昨晚看到1号或3号里有一位共情者。")
+        val speakingSpot = resolveClocktowerSpotlight(
+            state = baseState(live = speakingLive),
+        )
+        assertNotNull(speakingSpot)
+        assertFalse(speakingSpot!!.isThinking)
+        assertTrue(speakingSpot.isActivelySpeaking)
+        assertTrue(speakingSpot.hideStreamingBubble)
+    }
+
+    @Test
+    fun `夜间遮罩与对局结束不触发Live舞台聚光`() {
+        val masked = baseState(
+            waiting = UIClocktowerWaiting(
+                key = "night-1",
+                seat = null,
+                speakerName = null,
+                actionLabel = "入夜闭眼，暗流涌动中…",
+                maskedNight = true,
+                done = 0,
+                total = 0,
+            ),
+            speakingSeat = 2,
+        )
+        assertNull(resolveClocktowerSpotlight(masked))
+        assertNull(resolveClocktowerSpotlight(baseState(finished = true, speakingSeat = 2)))
+    }
+
+    @Test
+    fun `舞台阅读队列按顺序逐条停留公聊与私聊`() {
+        val bubbles = listOf(
+            UIClocktowerBubble("0", 1, null, null, kind = UIClocktowerBubbleKind.STORYTELLER, text = "天亮了"),
+            UIClocktowerBubble("1", 1, 2, "2号", kind = UIClocktowerBubbleKind.SPEECH, text = "我是2号先报身份"),
+            UIClocktowerBubble("2", 1, 3, "3号", kind = UIClocktowerBubbleKind.WHISPER, text = "我和你私下对一下信息"),
+        )
+        val first = nextPendingClocktowerStageSpeech(
+            bubbles = bubbles,
+            consumedUpToIndex = 0,
+            speechBusy = false,
+            maskedNight = false,
+            finished = false,
+        )
+        assertNotNull(first)
+        assertEquals(1, first!!.index)
+        assertEquals(1, countTrailingClocktowerSpeeches(bubbles, first.index))
+        assertTrue(computeClocktowerHoldDurationMs(first.bubble.text) >= 7500L)
+    }
+
+    @Test
+    fun `共享思考气泡取尾保持在最新结尾`() {
+        val text = "先看一号和二号的发言矛盾，再对比昨晚死讯，基本可以锁定邪恶位置。"
+        val lines = UITableThinkingTail.lines(text)
+        assertTrue(lines.isNotEmpty())
+        assertTrue(text.endsWith(lines.last()))
+    }
+}

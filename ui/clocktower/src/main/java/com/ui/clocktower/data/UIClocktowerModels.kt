@@ -31,11 +31,14 @@ data class UIClocktowerOption(
 
 enum class UIClocktowerTeam { UNKNOWN, TOWNSFOLK, OUTSIDER, MINION, DEMON }
 
+enum class UIClocktowerTimeOfDay { DAY, DUSK, NIGHT }
+
 data class UIClocktowerSeat(
     val seat: Int,
     val name: String,
     val avatarPath: String? = null,
     val modelLabel: String = "",
+    val skinModelPath: String? = null,
     val alive: Boolean,
     val isHuman: Boolean,
     val isSpeaking: Boolean = false,
@@ -71,6 +74,9 @@ data class UIClocktowerLiveBubble(
     val content: String,
     val reasoning: String = "",
     val isDecision: Boolean = false,
+    val inputTokens: Int = 0,
+    val outputTokens: Int = 0,
+    val estimatedTokens: Boolean = false,
 )
 
 data class UIClocktowerRetryPrompt(
@@ -85,9 +91,11 @@ data class UIClocktowerWaiting(
     val speakerName: String?,
     val speakerAvatar: String? = null,
     val actionLabel: String,
+    val maskedNight: Boolean = false,
     val done: Int,
     val total: Int,
     val pendingSeats: List<Int> = emptyList(),
+    val limitSeconds: Int = 0,
 )
 
 sealed interface UIClocktowerHumanAction {
@@ -124,6 +132,7 @@ data class UIClocktowerTableState(
     val phaseLabel: String,
     val progressLabel: String,
     val isNight: Boolean = false,
+    val timeOfDay: UIClocktowerTimeOfDay = if (isNight) UIClocktowerTimeOfDay.NIGHT else UIClocktowerTimeOfDay.DAY,
     val spectating: Boolean = false,
     val selfSeat: Int? = null,
     val selfRoleLabel: String? = null,
@@ -149,6 +158,12 @@ data class UIClocktowerTableState(
     val autoSpeak: Boolean,
     val speechReady: Boolean,
     val showThinking: Boolean,
+    val effectiveShowThinking: Boolean = spectating || finished || showThinking,
+    val hiddenThinkingSeats: Set<Int> = emptySet(),
+    val speakingSeat: Int? = null,
+    val speechBusy: Boolean = false,
+    val decisionSeconds: Int = 0,
+    val speechSeconds: Int = 0,
     val totalTokensText: String,
 )
 

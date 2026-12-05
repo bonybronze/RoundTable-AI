@@ -1,5 +1,6 @@
 package com.ui.clocktower
 
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -10,10 +11,11 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
@@ -23,71 +25,373 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.ui.clocktower.data.UIClocktowerSeat
+import com.ui.clocktower.data.UIClocktowerTableState
 import com.ui.clocktower.data.UIClocktowerTeam
 import com.ui.common.UIAvatar
 import com.ui.common.table.UITableTokens
+import kotlin.math.roundToLong
 
 @Composable
 internal fun ClocktowerSeatColumns(
+    state: UIClocktowerTableState,
+    night: Boolean,
+    textColor: Color,
+    dimColor: Color,
+    surface: Color,
+    anchors: MutableMap<Int, Offset>,
+    onSeatClick: (UIClocktowerSeat) -> Unit,
+    selectedCenterMode: ClocktowerCenterMode,
+    onCenterModeChange: (ClocktowerCenterMode) -> Unit,
+    showRoundSpeeches: Boolean,
+    onToggleRoundSpeeches: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val ordered = remember(state.seats) { state.seats.sortedBy { it.seat } }
+    val split = (ordered.size + 1) / 2
+    val left = remember(ordered) { ordered.take(split) }
+    val right = remember(ordered) { ordered.drop(split) }
+    val hasAnySkin = remember(ordered) { ordered.any { !it.skinModelPath.isNullOrBlank() } }
+    val effectiveCenterMode = resolveClocktowerCenterMode(hasAnySkin, selectedCenterMode)
+    val roundBubbleCount = remember(state.bubbles, state.day) { countClocktowerRoundBubbles(state) }
+
+    val rosterKey = remember(ordered) { ordered.map { it.seat } }
+    val maskedNight = state.waiting?.maskedNight == true
+    var consumedUpToIndex by remember(rosterKey) {
+        mutableIntStateOf(state.bubbles.lastIndex)
+    }
+    var isReadingPaused by remember(rosterKey) { mutableStateOf(false) }
+    var postTtsHoldIndex by remember(rosterKey) { mutableStateOf<Int?>(null) }
+    var lastSpeakingSeat by remember(rosterKey) { mutableStateOf<Int?>(null) }
+
+    LaunchedEffect(effectiveCenterMode, maskedNight, state.finished, state.bubbles.lastIndex) {
+        if (effectiveCenterMode != ClocktowerCenterMode.SKIN_STAGE || maskedNight || state.finished) {
+            consumedUpToIndex = state.bubbles.lastIndex.coerceAtLeast(consumedUpToIndex)
+            postTtsHoldIndex = null
+            lastSpeakingSeat = null
+            isReadingPaused = false
+        }
+    }
+
+    val queuedSpeech = if (effectiveCenterMode == ClocktowerCenterMode.SKIN_STAGE) {
+        nextPendingClocktowerStageSpeech(
+            bubbles = state.bubbles,
+            consumedUpToIndex = consumedUpToIndex,
+            speechBusy = state.speechBusy,
+            maskedNight = maskedNight,
+            finished = state.finished,
+        )
+    } else {
+        null
+    }
+
+    LaunchedEffect(effectiveCenterMode, state.speakingSeat, state.speechBusy, state.bubbles.size, maskedNight, state.finished) {
+        if (effectiveCenterMode != ClocktowerCenterMode.SKIN_STAGE || maskedNight || state.finished) {
+            postTtsHoldIndex = null
+            lastSpeakingSeat = null
+            return@LaunchedEffect
+        }
+        val speaking = state.speakingSeat
+        if (speaking != null) {
+            lastSpeakingSeat = speaking
+            postTtsHoldIndex = null
+            val spokenIdx = state.bubbles.indexOfLast { it.seat == speaking && it.isStageSpeech() }
+            if (spokenIdx > consumedUpToIndex) {
+                consumedUpToIndex = spokenIdx
+            }
+        } else if (lastSpeakingSeat != null) {
+            val prevSeat = lastSpeakingSeat
+            lastSpeakingSeat = null
+            val spokenIdx = prevSeat?.let { s ->
+                state.bubbles.indexOfLast { it.seat == s && it.isStageSpeech() }
+            }?.takeIf { it >= 0 }
+            if (spokenIdx != null) {
+                postTtsHoldIndex = spokenIdx
+            }
+        }
+    }
+
+    val activeHoldIndex = when {
+        effectiveCenterMode != ClocktowerCenterMode.SKIN_STAGE -> null
+        state.speakingSeat != null || maskedNight || state.finished -> null
+        queuedSpeech != null -> queuedSpeech.index
+        else -> postTtsHoldIndex
+    }
+    val activeHoldBubble = activeHoldIndex?.let { state.bubbles.getOrNull(it) }
+    val isPostTtsHold = activeHoldIndex != null && queuedSpeech == null && postTtsHoldIndex == activeHoldIndex
+    val holdProgressAnim = remember(activeHoldIndex) { Animatable(1f) }
+
+    LaunchedEffect(activeHoldIndex) {
+        isReadingPaused = false
+    }
+    LaunchedEffect(activeHoldIndex, isPostTtsHold, isReadingPaused, showRoundSpeeches) {
+        val idx = activeHoldIndex ?: return@LaunchedEffect
+        val bubble = state.bubbles.getOrNull(idx) ?: return@LaunchedEffect
+        if (isReadingPaused || showRoundSpeeches) {
+            holdProgressAnim.stop()
+            return@LaunchedEffect
+        }
+        val totalMs = computeClocktowerHoldDurationMs(bubble.text, afterTts = isPostTtsHold).coerceAtLeast(1000L)
+        val remainingMs = (totalMs * holdProgressAnim.value.coerceIn(0f, 1f)).roundToLong().coerceAtLeast(400L)
+        holdProgressAnim.animateTo(
+            targetValue = 0f,
+            animationSpec = tween(durationMillis = remainingMs.toInt(), easing = LinearEasing),
+        )
+        if (isPostTtsHold) {
+            postTtsHoldIndex = null
+        } else if (idx > consumedUpToIndex) {
+            consumedUpToIndex = idx
+        }
+    }
+
+    val stageLiveOverride = if (activeHoldBubble != null) null else state.live
+    val spotlight = resolveClocktowerSpotlight(
+        state = state,
+        liveOverride = stageLiveOverride,
+        holdSeat = activeHoldBubble?.seat,
+        holdBubbleIndex = activeHoldIndex,
+    )
+    val spotlightSeatNum = spotlight?.seat?.seat
+
+    val stagePlayback = ClocktowerStagePlaybackState(
+        queuedAfterCount = activeHoldIndex?.let { countTrailingClocktowerSpeeches(state.bubbles, it) } ?: 0,
+        holdProgress = if (activeHoldIndex != null) holdProgressAnim.value else null,
+        isHolding = activeHoldIndex != null,
+        isPaused = isReadingPaused,
+        onTogglePause = if (activeHoldIndex != null) ({ isReadingPaused = !isReadingPaused }) else null,
+        onNextSpeech = if (activeHoldIndex != null) {
+            {
+                isReadingPaused = false
+                if (isPostTtsHold) {
+                    postTtsHoldIndex = null
+                } else if (activeHoldIndex > consumedUpToIndex) {
+                    consumedUpToIndex = activeHoldIndex
+                }
+            }
+        } else null,
+    )
+
+    if (effectiveCenterMode == ClocktowerCenterMode.SKIN_STAGE) {
+        Column(modifier = modifier.fillMaxWidth()) {
+            if (hasAnySkin) {
+                ClocktowerCenterControls(
+                    mode = effectiveCenterMode,
+                    bubbleCount = state.bubbles.size,
+                    roundBubbleCount = roundBubbleCount,
+                    showRoundSpeeches = showRoundSpeeches,
+                    hasActiveSkinSpeaker = spotlight?.hasSkin == true,
+                    night = night,
+                    textColor = textColor,
+                    dimColor = dimColor,
+                    onSelectMode = onCenterModeChange,
+                    onToggleRoundSpeeches = onToggleRoundSpeeches,
+                )
+            }
+
+            ClocktowerSeatStrip(
+                seats = ordered,
+                night = night,
+                textColor = textColor,
+                dimColor = dimColor,
+                anchors = anchors,
+                focusedSeat = spotlightSeatNum,
+                onSeatClick = onSeatClick,
+            )
+
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f),
+            ) {
+                ClocktowerStagePane(
+                    spotlight = spotlight,
+                    seats = ordered,
+                    live = state.live,
+                    waitingActionLabel = state.waiting?.actionLabel,
+                    allowThinkingBubble = state.effectiveShowThinking,
+                    hiddenThinkingSeats = state.hiddenThinkingSeats,
+                    playback = stagePlayback,
+                    hideBubbles = showRoundSpeeches,
+                    night = night,
+                    textColor = textColor,
+                    dimColor = dimColor,
+                    modifier = Modifier.fillMaxSize(),
+                )
+
+                if (showRoundSpeeches) {
+                    ClocktowerRoundSpeechOverlayCard(
+                        state = state,
+                        night = night,
+                        textColor = textColor,
+                        dimColor = dimColor,
+                        surface = surface,
+                        onClose = onToggleRoundSpeeches,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(horizontal = 16.dp, vertical = 10.dp),
+                    )
+                }
+            }
+        }
+    } else {
+        Row(modifier = modifier.fillMaxWidth()) {
+            ClocktowerSeatColumn(
+                seats = left,
+                night = night,
+                textColor = textColor,
+                dimColor = dimColor,
+                anchors = anchors,
+                focusedSeat = spotlightSeatNum,
+                onSeatClick = onSeatClick,
+                modifier = Modifier
+                    .width(UITableTokens.ColumnWidth)
+                    .fillMaxHeight(),
+            )
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxHeight(),
+            ) {
+                if (hasAnySkin) {
+                    ClocktowerCenterControls(
+                        mode = effectiveCenterMode,
+                        bubbleCount = state.bubbles.size,
+                        roundBubbleCount = roundBubbleCount,
+                        showRoundSpeeches = showRoundSpeeches,
+                        hasActiveSkinSpeaker = false,
+                        night = night,
+                        textColor = textColor,
+                        dimColor = dimColor,
+                        onSelectMode = onCenterModeChange,
+                        onToggleRoundSpeeches = onToggleRoundSpeeches,
+                    )
+                }
+                ClocktowerMessageList(
+                    state = state,
+                    night = night,
+                    textColor = textColor,
+                    dimColor = dimColor,
+                    surface = surface,
+                    hasActiveSpotlight = spotlight != null,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f),
+                )
+            }
+            ClocktowerSeatColumn(
+                seats = right,
+                night = night,
+                textColor = textColor,
+                dimColor = dimColor,
+                anchors = anchors,
+                focusedSeat = spotlightSeatNum,
+                onSeatClick = onSeatClick,
+                modifier = Modifier
+                    .width(UITableTokens.ColumnWidth)
+                    .fillMaxHeight(),
+            )
+        }
+    }
+}
+
+@Composable
+private fun ClocktowerSeatStrip(
     seats: List<UIClocktowerSeat>,
     night: Boolean,
     textColor: Color,
     dimColor: Color,
+    anchors: MutableMap<Int, Offset>,
+    focusedSeat: Int?,
     onSeatClick: (UIClocktowerSeat) -> Unit,
     modifier: Modifier = Modifier,
-    center: @Composable BoxScope.() -> Unit,
 ) {
-    val ordered = seats.sortedBy { it.seat }
-    val split = (ordered.size + 1) / 2
-    val left = ordered.take(split)
-    val right = ordered.drop(split)
+    if (seats.isEmpty()) return
+    val listState = rememberLazyListState()
+    LaunchedEffect(focusedSeat, seats.size) {
+        if (seats.size > 6 && focusedSeat != null) {
+            val idx = seats.indexOfFirst { it.seat == focusedSeat }
+            if (idx >= 0) {
+                listState.animateScrollToItem((idx - 2).coerceAtLeast(0))
+            }
+        }
+    }
 
-    Row(modifier = modifier.fillMaxWidth()) {
-        ClocktowerSeatColumn(
-            seats = left,
-            night = night,
-            textColor = textColor,
-            dimColor = dimColor,
-            onSeatClick = onSeatClick,
-            modifier = Modifier
-                .width(UITableTokens.ColumnWidth)
-                .fillMaxHeight(),
-        )
-        Box(
-            modifier = Modifier
-                .weight(1f)
-                .fillMaxHeight(),
-            content = center,
-        )
-        ClocktowerSeatColumn(
-            seats = right,
-            night = night,
-            textColor = textColor,
-            dimColor = dimColor,
-            onSeatClick = onSeatClick,
-            modifier = Modifier
-                .width(UITableTokens.ColumnWidth)
-                .fillMaxHeight(),
-        )
+    if (seats.size <= 6) {
+        Row(
+            modifier = modifier
+                .fillMaxWidth()
+                .padding(horizontal = 6.dp, vertical = 2.dp),
+            horizontalArrangement = Arrangement.SpaceEvenly,
+            verticalAlignment = Alignment.Top,
+        ) {
+            seats.forEach { seat ->
+                ClocktowerSeatTile(
+                    seat = seat,
+                    night = night,
+                    textColor = textColor,
+                    dimColor = dimColor,
+                    focused = focusedSeat == seat.seat,
+                    dimmedByCamera = focusedSeat != null && focusedSeat != seat.seat && seat.alive,
+                    tileWidth = 56.dp,
+                    onAnchor = { offset -> anchors[seat.seat] = offset },
+                    onClick = { onSeatClick(seat) },
+                )
+            }
+        }
+    } else {
+        LazyRow(
+            state = listState,
+            modifier = modifier
+                .fillMaxWidth()
+                .padding(vertical = 2.dp),
+            contentPadding = PaddingValues(horizontal = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            verticalAlignment = Alignment.Top,
+        ) {
+            items(seats, key = { it.seat }) { seat ->
+                ClocktowerSeatTile(
+                    seat = seat,
+                    night = night,
+                    textColor = textColor,
+                    dimColor = dimColor,
+                    focused = focusedSeat == seat.seat,
+                    dimmedByCamera = focusedSeat != null && focusedSeat != seat.seat && seat.alive,
+                    tileWidth = 58.dp,
+                    onAnchor = { offset -> anchors[seat.seat] = offset },
+                    onClick = { onSeatClick(seat) },
+                )
+            }
+        }
     }
 }
 
@@ -97,6 +401,8 @@ private fun ClocktowerSeatColumn(
     night: Boolean,
     textColor: Color,
     dimColor: Color,
+    anchors: MutableMap<Int, Offset>,
+    focusedSeat: Int?,
     onSeatClick: (UIClocktowerSeat) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -132,6 +438,9 @@ private fun ClocktowerSeatColumn(
                         night = night,
                         textColor = textColor,
                         dimColor = dimColor,
+                        focused = focusedSeat == seat.seat,
+                        dimmedByCamera = focusedSeat != null && focusedSeat != seat.seat && seat.alive,
+                        onAnchor = { offset -> anchors[seat.seat] = offset },
                         onClick = { onSeatClick(seat) },
                     )
                 }
@@ -146,20 +455,34 @@ private fun ClocktowerSeatTile(
     night: Boolean,
     textColor: Color,
     dimColor: Color,
+    focused: Boolean = false,
+    dimmedByCamera: Boolean = false,
+    tileWidth: Dp = UITableTokens.ColumnWidth,
+    onAnchor: (Offset) -> Unit,
     onClick: () -> Unit,
 ) {
     val camScale by animateFloatAsState(
-        targetValue = if (seat.isSpeaking) 1.07f else 1f,
+        targetValue = when {
+            focused || seat.isSpeaking -> 1.07f
+            dimmedByCamera -> 0.94f
+            else -> 1f
+        },
         animationSpec = tween(durationMillis = 320),
         label = "ct_seat_scale",
+    )
+    val camAlpha by animateFloatAsState(
+        targetValue = if (dimmedByCamera) 0.78f else 1f,
+        animationSpec = tween(durationMillis = 320),
+        label = "ct_seat_alpha",
     )
 
     Column(
         modifier = Modifier
-            .width(UITableTokens.ColumnWidth)
+            .width(tileWidth)
             .graphicsLayer {
                 scaleX = camScale
                 scaleY = camScale
+                alpha = camAlpha
             }
             .clip(RoundedCornerShape(10.dp))
             .clickable(onClick = onClick)
@@ -167,7 +490,16 @@ private fun ClocktowerSeatTile(
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Box(
-            modifier = Modifier.size(40.dp),
+            modifier = Modifier
+                .size(40.dp)
+                .onGloballyPositioned { coords ->
+                    onAnchor(
+                        Offset(
+                            coords.positionInRoot().x + coords.size.width / 2f,
+                            coords.positionInRoot().y + coords.size.height / 2f,
+                        ),
+                    )
+                },
             contentAlignment = Alignment.Center,
         ) {
             val activeGlow = if (night) Color(0xFFE5B869) else Color(0xFFC84B2A)
@@ -238,7 +570,6 @@ private fun ClocktowerSeatTile(
                     ),
             )
 
-            // 左上：处决台或天敌红鲱鱼
             if (seat.isOnTheBlock) {
                 Box(
                     modifier = Modifier
@@ -264,7 +595,6 @@ private fun ClocktowerSeatTile(
                 }
             }
 
-            // 右上：已知邪恶队友 / 幽灵票 / 中毒
             when {
                 seat.isKnownEvilMate -> Box(
                     modifier = Modifier

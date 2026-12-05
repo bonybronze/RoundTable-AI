@@ -38,6 +38,9 @@ internal class ClocktowerSpeechPlayer(
     private val _speakingSeat = MutableStateFlow<Int?>(null)
     val speakingSeat: StateFlow<Int?> = _speakingSeat.asStateFlow()
 
+    private val _speechBusy = MutableStateFlow(false)
+    val speechBusy: StateFlow<Boolean> = _speechBusy.asStateFlow()
+
     private var speakJob: Job? = null
     private var seatVoiceIds: Map<Int, String?> = emptyMap()
     private var seatTtsConfigIds: Map<Int, String?> = emptyMap()
@@ -88,6 +91,9 @@ internal class ClocktowerSpeechPlayer(
         }
         val added = queue.offer(candidates)
         if (added.isNotEmpty()) {
+            if (added.any { it.speakable }) {
+                _speechBusy.value = true
+            }
             startSpeakLoop()
         }
     }
@@ -106,11 +112,13 @@ internal class ClocktowerSpeechPlayer(
         queue.reset(fromIndex)
         _revealedIndex.value = fromIndex - 1
         _speakingSeat.value = null
+        _speechBusy.value = false
     }
 
     fun skipTo(index: Int) {
         queue.skipTo(index)
         _revealedIndex.value = queue.revealedIndex
+        _speechBusy.value = false
     }
 
     fun stop(clearQueue: Boolean) {
@@ -118,6 +126,7 @@ internal class ClocktowerSpeechPlayer(
         speakJob = null
         if (clearQueue) queue.clear()
         _speakingSeat.value = null
+        _speechBusy.value = false
         engine.stop()
     }
 
@@ -136,6 +145,7 @@ internal class ClocktowerSpeechPlayer(
                     val line = queue.poll() ?: break
                     _revealedIndex.value = queue.revealedIndex
                     if (!line.speakable) continue
+                    _speechBusy.value = true
                     _speakingSeat.value = line.seat
                     withTimeoutOrNull(lineTimeoutMs(line.text)) {
                         suspendCancellableCoroutine<Unit> { cont ->
@@ -155,6 +165,7 @@ internal class ClocktowerSpeechPlayer(
                 if (speakJob === self) {
                     speakJob = null
                     _speakingSeat.value = null
+                    _speechBusy.value = false
                 }
             }
         }

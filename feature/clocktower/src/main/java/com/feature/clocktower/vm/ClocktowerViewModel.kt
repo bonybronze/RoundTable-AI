@@ -59,10 +59,15 @@ class ClocktowerViewModel(application: Application) : AndroidViewModel(applicati
 
     val autoSpeak: StateFlow<Boolean> = speechPlayer.autoSpeak
     val speechReady: StateFlow<Boolean> = speechPlayer.speechReady
+    val revealedIndex: StateFlow<Int> = speechPlayer.revealedIndex
     val speakingSeat: StateFlow<Int?> = speechPlayer.speakingSeat
+    val speechBusy: StateFlow<Boolean> = speechPlayer.speechBusy
 
     private val _showThinking = MutableStateFlow(false)
     val showThinking: StateFlow<Boolean> = _showThinking.asStateFlow()
+
+    private val _hiddenThinkingSeats = MutableStateFlow<Set<Int>>(emptySet())
+    val hiddenThinkingSeats: StateFlow<Set<Int>> = _hiddenThinkingSeats.asStateFlow()
 
     private val _friends = MutableStateFlow<List<Friend>>(emptyList())
     val friends: StateFlow<List<Friend>> = _friends.asStateFlow()
@@ -100,6 +105,7 @@ class ClocktowerViewModel(application: Application) : AndroidViewModel(applicati
     )
     val state: StateFlow<ClocktowerUiState> = controller.state
     val retryPrompt: StateFlow<TableRetryPrompt?> = controller.retryCoordinator.prompt
+    val pacingLimit = controller.pacing.limit
 
     init {
         viewModelScope.launch {
@@ -197,6 +203,7 @@ class ClocktowerViewModel(application: Application) : AndroidViewModel(applicati
             }
             speechPlayer.stop(clearQueue = true)
             speechPlayer.reset(0)
+            _hiddenThinkingSeats.value = emptySet()
             configureSeatVoices(pickedFriends, humanPlays)
             try {
                 controller.startNew(
@@ -239,6 +246,7 @@ class ClocktowerViewModel(application: Application) : AndroidViewModel(applicati
             }
             speechPlayer.stop(clearQueue = true)
             speechPlayer.reset(snap.table.transcript.size)
+            _hiddenThinkingSeats.value = emptySet()
             configureSeatVoices(aiPlayers, snap.table.game.players.any { it.isHuman })
             try {
                 controller.resume(id)
@@ -295,6 +303,10 @@ class ClocktowerViewModel(application: Application) : AndroidViewModel(applicati
 
     fun toggleShowThinking() {
         _showThinking.value = !_showThinking.value
+    }
+
+    fun hideThinkingBubble(seat: Int) {
+        _hiddenThinkingSeats.value = _hiddenThinkingSeats.value + seat
     }
 
     fun nudgeThinking() = controller.nudgeThinking()
