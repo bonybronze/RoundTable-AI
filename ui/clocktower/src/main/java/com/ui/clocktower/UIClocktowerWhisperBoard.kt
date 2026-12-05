@@ -51,6 +51,7 @@ import com.ui.clocktower.data.UIClocktowerPlayerMark
 import com.ui.clocktower.data.UIClocktowerSeat
 import com.ui.clocktower.data.UIClocktowerTableState
 import com.ui.clocktower.data.UIClocktowerTeam
+import com.ui.clocktower.data.accentColor
 import com.ui.common.UIAvatar
 import com.ui.common.table.UITableTokens
 import com.ui.common.theme.UIRadiusCard
@@ -645,12 +646,7 @@ private fun WhisperRoomAvatar(
         )
         val roleHint = seat.trueRoleLabel.ifBlank { seat.apparentRoleLabel }
         if (roleHint.isNotBlank()) {
-            val teamColor = when (seat.team) {
-                UIClocktowerTeam.DEMON, UIClocktowerTeam.MINION -> UITableTokens.FateRed
-                UIClocktowerTeam.TOWNSFOLK -> accent
-                UIClocktowerTeam.OUTSIDER -> UITableTokens.Gold
-                UIClocktowerTeam.UNKNOWN -> dimColor
-            }
+            val teamColor = seat.team.accentColor(night, fallback = dimColor)
             Text(
                 text = roleHint,
                 fontSize = 8.5.sp,

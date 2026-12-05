@@ -47,6 +47,7 @@ import com.ui.clocktower.data.UIClocktowerScriptRole
 import com.ui.clocktower.data.UIClocktowerSeat
 import com.ui.clocktower.data.UIClocktowerTableState
 import com.ui.clocktower.data.UIClocktowerTeam
+import com.ui.clocktower.data.accentColor
 import com.ui.common.UIAvatar
 import com.ui.common.table.UITableTokens
 import com.ui.common.theme.UIRadiusCard
@@ -271,21 +272,22 @@ private fun ScriptRolesTabContent(
             )
             filters.forEach { (label, team) ->
                 val selected = teamFilter == team
+                val chipAccent = team?.accentColor(night) ?: accent
                 Text(
                     text = label,
                     modifier = Modifier
                         .clip(RoundedCornerShape(50))
-                        .background(if (selected) accent.copy(alpha = if (night) 0.30f else 0.16f) else ctrlFill)
+                        .background(if (selected) chipAccent.copy(alpha = if (night) 0.30f else 0.16f) else ctrlFill)
                         .border(
                             0.7.dp,
-                            if (selected) accent else Color.Transparent,
+                            if (selected) chipAccent else Color.Transparent,
                             RoundedCornerShape(50),
                         )
                         .clickable { teamFilter = team }
                         .padding(horizontal = 10.dp, vertical = 4.dp),
                     fontSize = 11.sp,
                     fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-                    color = if (selected) accent else dimColor,
+                    color = if (selected) chipAccent else dimColor,
                 )
             }
         }
@@ -608,9 +610,4 @@ private fun MiniPill(text: String, accent: Color, night: Boolean) {
     )
 }
 
-private fun teamColor(team: UIClocktowerTeam, night: Boolean): Color = when (team) {
-    UIClocktowerTeam.DEMON, UIClocktowerTeam.MINION -> UITableTokens.FateRed
-    UIClocktowerTeam.TOWNSFOLK -> if (night) UITableTokens.SelfBlueNight else UITableTokens.SelfBlue
-    UIClocktowerTeam.OUTSIDER -> UITableTokens.Gold
-    UIClocktowerTeam.UNKNOWN -> if (night) UITableTokens.NightDim else UITableTokens.DayDim
-}
+private fun teamColor(team: UIClocktowerTeam, night: Boolean): Color = team.accentColor(night)

@@ -59,6 +59,7 @@ import com.ui.clocktower.data.UIClocktowerPlayerMark
 import com.ui.clocktower.data.UIClocktowerSeat
 import com.ui.clocktower.data.UIClocktowerTableState
 import com.ui.clocktower.data.UIClocktowerTeam
+import com.ui.clocktower.data.accentColor
 import com.ui.common.UIAvatar
 import com.ui.common.table.UITableTokens
 import kotlin.math.roundToLong
@@ -728,15 +729,14 @@ private fun ClocktowerSeatTile(
             else -> null
         }
         if (badgeText != null) {
-            val badgeAccent = when (seat.team) {
-                UIClocktowerTeam.DEMON, UIClocktowerTeam.MINION -> UITableTokens.FateRed
-                UIClocktowerTeam.TOWNSFOLK -> if (night) UITableTokens.SelfBlueNight else UITableTokens.SelfBlue
-                UIClocktowerTeam.OUTSIDER -> UITableTokens.Gold
-                UIClocktowerTeam.UNKNOWN -> if (!seat.alive && seat.ghostVoteAvailable) {
+            val badgeAccent = if (seat.team == UIClocktowerTeam.UNKNOWN) {
+                if (!seat.alive && seat.ghostVoteAvailable) {
                     if (night) UITableTokens.TealNight else UITableTokens.Teal
                 } else {
                     UITableTokens.FateRed
                 }
+            } else {
+                seat.team.accentColor(night)
             }
             Text(
                 text = badgeText,

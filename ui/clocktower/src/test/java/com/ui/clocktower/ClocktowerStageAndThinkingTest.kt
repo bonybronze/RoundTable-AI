@@ -10,6 +10,7 @@ import com.ui.clocktower.data.UIClocktowerSeat
 import com.ui.clocktower.data.UIClocktowerTableState
 import com.ui.clocktower.data.UIClocktowerTeam
 import com.ui.clocktower.data.UIClocktowerWaiting
+import com.ui.clocktower.data.accentColor
 import com.ui.clocktower.data.filterClocktowerReviewRoles
 import com.ui.clocktower.data.formatClocktowerCountdown
 import com.ui.clocktower.data.formatClocktowerSpent
@@ -336,5 +337,19 @@ class ClocktowerStageAndThinkingTest {
         assertEquals(listOf("MONK", "WASHERWOMAN"), outOfPlay.map { it.key })
         assertTrue(outOfPlay.first().isDemonBluff)
         assertTrue(outOfPlay.last().isDrunkDisguise)
+    }
+
+    @Test
+    fun `镇民外来者爪牙恶魔四类身份均分配彼此独立的颜色`() {
+        val teams = listOf(
+            UIClocktowerTeam.TOWNSFOLK,
+            UIClocktowerTeam.OUTSIDER,
+            UIClocktowerTeam.MINION,
+            UIClocktowerTeam.DEMON,
+        )
+        val dayColors = teams.map { it.accentColor(night = false) }.toSet()
+        val nightColors = teams.map { it.accentColor(night = true) }.toSet()
+        assertEquals(4, dayColors.size)
+        assertEquals(4, nightColors.size)
     }
 }

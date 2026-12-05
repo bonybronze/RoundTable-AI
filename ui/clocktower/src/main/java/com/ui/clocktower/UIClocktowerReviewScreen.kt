@@ -55,7 +55,9 @@ import com.ui.clocktower.data.UIClocktowerReviewState
 import com.ui.clocktower.data.UIClocktowerScriptRole
 import com.ui.clocktower.data.UIClocktowerSeat
 import com.ui.clocktower.data.UIClocktowerTeam
+import com.ui.clocktower.data.accentColor
 import com.ui.clocktower.data.filterClocktowerReviewRoles
+import com.ui.clocktower.data.zhLabel
 import com.ui.common.UIAvatar
 import com.ui.common.UIMarkdownText
 import com.ui.common.pageInsetsBottom
@@ -478,12 +480,7 @@ private fun ReviewSeatRow(
     seat: UIClocktowerSeat,
     onClick: () -> Unit,
 ) {
-    val roleColor = when (seat.team) {
-        UIClocktowerTeam.DEMON, UIClocktowerTeam.MINION -> UIFriendBarRed
-        UIClocktowerTeam.TOWNSFOLK -> UITableTokens.SelfBlue
-        UIClocktowerTeam.OUTSIDER -> UITableTokens.Gold
-        UIClocktowerTeam.UNKNOWN -> UIFriendBarItemMetaColor
-    }
+    val roleColor = seat.team.accentColor(fallback = UIFriendBarItemMetaColor)
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -630,12 +627,7 @@ private fun ClocktowerReviewRoleAbilitiesCard(
                         .background(UISeparator),
                 )
             }
-            val roleColor = when (role.team) {
-                UIClocktowerTeam.DEMON, UIClocktowerTeam.MINION -> UIFriendBarRed
-                UIClocktowerTeam.TOWNSFOLK -> UITableTokens.SelfBlue
-                UIClocktowerTeam.OUTSIDER -> UITableTokens.Gold
-                UIClocktowerTeam.UNKNOWN -> UIFriendBarItemMetaColor
-            }
+            val roleColor = role.team.accentColor(fallback = UIFriendBarItemMetaColor)
             val (statusLabel, statusBg, statusFg) = when {
                 role.isInPlay -> Triple(
                     "对局中 · ${role.inGameSeats.joinToString("、") { "${it}号" }}",
@@ -681,6 +673,16 @@ private fun ClocktowerReviewRoleAbilitiesCard(
                         text = role.enName,
                         fontSize = 11.sp,
                         color = UIFriendBarItemMetaColor,
+                    )
+                    Text(
+                        text = role.team.zhLabel(),
+                        fontSize = 9.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = roleColor,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(50))
+                            .background(roleColor.copy(alpha = 0.13f))
+                            .padding(horizontal = 6.dp, vertical = 1.dp),
                     )
                     Text(
                         text = statusLabel,
@@ -751,12 +753,7 @@ private fun ClocktowerReviewSeatDialog(
     bubbles: List<UIClocktowerBubble>,
     onDismiss: () -> Unit,
 ) {
-    val roleColor = when (seat.team) {
-        UIClocktowerTeam.DEMON, UIClocktowerTeam.MINION -> UIFriendBarRed
-        UIClocktowerTeam.TOWNSFOLK -> UITableTokens.SelfBlue
-        UIClocktowerTeam.OUTSIDER -> UITableTokens.Gold
-        UIClocktowerTeam.UNKNOWN -> UIFriendBarItemMetaColor
-    }
+    val roleColor = seat.team.accentColor(fallback = UIFriendBarItemMetaColor)
     val roleTitle = if (seat.trueRoleLabel != seat.apparentRoleLabel && seat.apparentRoleLabel.isNotBlank()) {
         "${seat.trueRoleLabel}（自认：${seat.apparentRoleLabel}）"
     } else {
@@ -1042,12 +1039,8 @@ private fun ReviewBubbleHeader(
             s.trueRoleLabel.ifBlank { s.apparentRoleLabel }
         }
     }?.takeIf { it.isNotBlank() }
-    val roleBadgeColor = when (speakerSeat?.team) {
-        UIClocktowerTeam.DEMON, UIClocktowerTeam.MINION -> UIFriendBarRed
-        UIClocktowerTeam.TOWNSFOLK -> UITableTokens.SelfBlue
-        UIClocktowerTeam.OUTSIDER -> UITableTokens.Gold
-        else -> UIFriendBarItemMetaColor
-    }
+    val roleBadgeColor = speakerSeat?.team?.accentColor(fallback = UIFriendBarItemMetaColor)
+        ?: UIFriendBarItemMetaColor
     Row(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.spacedBy(7.dp),

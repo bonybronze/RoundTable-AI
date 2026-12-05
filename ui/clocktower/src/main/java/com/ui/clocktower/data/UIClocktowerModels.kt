@@ -1,5 +1,8 @@
 package com.ui.clocktower.data
 
+import androidx.compose.ui.graphics.Color
+import com.ui.common.table.UITableTokens
+
 enum class UIClocktowerApiState { UNCHECKED, CHECKING, OK, FAILED }
 
 data class UIClocktowerFriend(
@@ -166,6 +169,32 @@ fun filterClocktowerReviewRoles(
     ClocktowerReviewRoleScope.ALL -> roles.sortedBy { if (it.isInPlay) 0 else 1 }
     ClocktowerReviewRoleScope.IN_PLAY -> roles.filter { it.isInPlay }
     ClocktowerReviewRoleScope.OUT_OF_PLAY -> roles.filter { !it.isInPlay }
+}
+
+/**
+ * 统一区分四个身份类别颜色：
+ * - 镇民：蓝色
+ * - 外来者：琥珀金
+ * - 爪牙：紫色
+ * - 恶魔：猩红
+ */
+fun UIClocktowerTeam.accentColor(
+    night: Boolean = false,
+    fallback: Color = if (night) UITableTokens.NightDim else UITableTokens.DayDim,
+): Color = when (this) {
+    UIClocktowerTeam.TOWNSFOLK -> if (night) UITableTokens.SelfBlueNight else UITableTokens.SelfBlue
+    UIClocktowerTeam.OUTSIDER -> if (night) Color(0xFFE6B84C) else UITableTokens.Gold
+    UIClocktowerTeam.MINION -> if (night) Color(0xFFB88AF7) else UITableTokens.PoisonPurple
+    UIClocktowerTeam.DEMON -> if (night) Color(0xFFFF6B63) else UITableTokens.FateRed
+    UIClocktowerTeam.UNKNOWN -> fallback
+}
+
+fun UIClocktowerTeam.zhLabel(): String = when (this) {
+    UIClocktowerTeam.TOWNSFOLK -> "镇民"
+    UIClocktowerTeam.OUTSIDER -> "外来者"
+    UIClocktowerTeam.MINION -> "爪牙"
+    UIClocktowerTeam.DEMON -> "恶魔"
+    UIClocktowerTeam.UNKNOWN -> "未知"
 }
 
 data class UIClocktowerNominationEntry(

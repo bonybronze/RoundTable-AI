@@ -47,6 +47,7 @@ import com.ui.clocktower.data.UIClocktowerBubbleKind
 import com.ui.clocktower.data.UIClocktowerPlayerMark
 import com.ui.clocktower.data.UIClocktowerSeat
 import com.ui.clocktower.data.UIClocktowerTableState
+import com.ui.clocktower.data.accentColor
 import com.ui.common.UIAvatar
 import com.ui.common.table.UITableTokens
 import com.ui.common.theme.UIRadiusCard
@@ -140,9 +141,16 @@ internal fun ClocktowerSeatDossierDialog(
                             else -> null
                         }
                         roleLabel?.let { role ->
+                            val roleAccent = when {
+                                seat.team != com.ui.clocktower.data.UIClocktowerTeam.UNKNOWN ->
+                                    seat.team.accentColor(night)
+                                seat.isKnownEvilMate -> UITableTokens.FateRed
+                                night -> UITableTokens.SelfBlueNight
+                                else -> UITableTokens.SelfBlue
+                            }
                             ClocktowerDossierTag(
                                 text = role,
-                                accent = if (seat.isKnownEvilMate) UITableTokens.FateRed else if (night) UITableTokens.SelfBlueNight else UITableTokens.SelfBlue,
+                                accent = roleAccent,
                                 night = night,
                             )
                         }
