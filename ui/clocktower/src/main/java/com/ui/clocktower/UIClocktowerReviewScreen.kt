@@ -371,6 +371,14 @@ private fun ReviewSeatRow(seat: UIClocktowerSeat) {
                 fontSize = 12.sp,
                 color = roleColor,
             )
+            if (seat.roleAbilityLabel.isNotBlank()) {
+                Text(
+                    text = seat.roleAbilityLabel,
+                    fontSize = 11.5.sp,
+                    lineHeight = 16.sp,
+                    color = UIFriendBarItemSubtitleColor,
+                )
+            }
         }
         Spacer(Modifier.width(4.dp))
         Text(

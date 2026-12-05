@@ -50,6 +50,7 @@ data class UIClocktowerSeat(
     val isKnownEvilMate: Boolean = false,
     val apparentRoleLabel: String = "",
     val trueRoleLabel: String = "",
+    val roleAbilityLabel: String = "",
     val team: UIClocktowerTeam = UIClocktowerTeam.UNKNOWN,
 )
 

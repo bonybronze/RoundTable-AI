@@ -162,6 +162,20 @@ internal fun ClocktowerSeatDossierDialog(
                 }
             }
 
+            if (seat.roleAbilityLabel.isNotBlank()) {
+                Text(
+                    text = seat.roleAbilityLabel,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(if (night) UITableTokens.NightControlFill else UITableTokens.DayControlFill)
+                        .padding(horizontal = 10.dp, vertical = 8.dp),
+                    fontSize = 12.sp,
+                    lineHeight = 17.sp,
+                    color = textColor,
+                )
+            }
+
             if (canMark) {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {

@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
@@ -315,8 +316,10 @@ fun UIClocktowerTableScreen(
             },
         ) {
             Column(
-                modifier = Modifier.verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier
+                    .heightIn(max = 460.dp)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 state.seats.forEach { s ->
                     val roleInfo = if (s.trueRoleLabel != s.apparentRoleLabel && s.trueRoleLabel.isNotBlank()) {
@@ -335,7 +338,10 @@ fun UIClocktowerTableScreen(
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
                         UIAvatar(name = s.name, avatarPath = s.avatarPath, size = 28.dp)
-                        Column(modifier = Modifier.weight(1f)) {
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(2.dp),
+                        ) {
                             Text(
                                 text = "${s.seat}号 ${s.name}",
                                 fontSize = 13.sp,
@@ -345,12 +351,21 @@ fun UIClocktowerTableScreen(
                             Text(
                                 text = if (flags.isNotEmpty()) "$roleInfo · $flags" else roleInfo,
                                 fontSize = 12.sp,
+                                fontWeight = FontWeight.Medium,
                                 color = when (s.team) {
                                     UIClocktowerTeam.DEMON, UIClocktowerTeam.MINION -> UIFriendBarRed
                                     UIClocktowerTeam.TOWNSFOLK -> UIFriendBarTagTextBlue
                                     else -> UIFriendBarItemSubtitleColor
                                 },
                             )
+                            if (s.roleAbilityLabel.isNotBlank()) {
+                                Text(
+                                    text = s.roleAbilityLabel,
+                                    fontSize = 11.5.sp,
+                                    lineHeight = 16.sp,
+                                    color = UIFriendBarItemSubtitleColor,
+                                )
+                            }
                         }
                     }
                 }

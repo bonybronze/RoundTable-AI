@@ -463,6 +463,7 @@ private fun mapTableState(
             isKnownEvilMate = isKnownEvil,
             apparentRoleLabel = apparent,
             trueRoleLabel = trueRole,
+            roleAbilityLabel = roleAbilityForSeat(p, canSeeRole = canSeeRole, observerOrEnded = observerOrEnded),
             team = uiTeam,
         )
     }
@@ -678,6 +679,7 @@ private fun mapReviewState(
             isRedHerring = p.seat == game.redHerringSeat,
             apparentRoleLabel = p.apparentRole.zhName,
             trueRoleLabel = p.effectiveRole.zhName,
+            roleAbilityLabel = roleAbilityForSeat(p, canSeeRole = true, observerOrEnded = true),
             team = p.effectiveRole.team.toUiTeam(),
         )
     }
@@ -728,6 +730,21 @@ private fun ClocktowerMessage.toUiBubble(
         reasoning = reasoning,
         tokenText = tok,
     )
+}
+
+private fun roleAbilityForSeat(
+    player: com.feature.clocktower.game.ClocktowerPlayer,
+    canSeeRole: Boolean,
+    observerOrEnded: Boolean,
+): String {
+    if (!canSeeRole) return ""
+    return when {
+        observerOrEnded && player.effectiveRole != player.apparentRole ->
+            "真身【${player.effectiveRole.zhName}】：${player.effectiveRole.abilitySummary}\n" +
+                "自认【${player.apparentRole.zhName}】：${player.apparentRole.abilitySummary}"
+        observerOrEnded -> player.effectiveRole.abilitySummary
+        else -> player.apparentRole.abilitySummary
+    }
 }
 
 private fun ClocktowerTeam.toUiTeam(): UIClocktowerTeam = when (this) {
