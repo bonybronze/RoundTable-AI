@@ -1,8 +1,6 @@
 package com.ui.common.table
 
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -10,12 +8,12 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -27,13 +25,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
@@ -43,11 +41,154 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
-import kotlin.math.atan2
 
 internal val UITABLE_MIN_BUBBLE_TOP = 104.dp
-internal val UITABLE_BUBBLE_WIDTH = 196.dp
-internal val UITABLE_BUBBLE_HEIGHT = 104.dp
+internal val UITABLE_BUBBLE_WIDTH = 204.dp
+internal val UITABLE_BUBBLE_HEIGHT = 108.dp
+
+internal data class TableThinkingBubbleLayout(
+    val bubbleLeft: Float,
+    val bubbleTop: Float,
+    val placeBelow: Boolean,
+    val tailBaseLocalX: Float,
+    val tailTipLocalX: Float,
+)
+
+internal fun computeTableThinkingBubbleLayout(
+    anchorX: Float,
+    anchorY: Float,
+    screenWidthPx: Float,
+    bubbleWidthPx: Float,
+    bubbleHeightPx: Float,
+    minTopPx: Float,
+    aboveGapPx: Float,
+    belowGapPx: Float,
+    cornerRadiusPx: Float,
+    tailHalfPx: Float,
+    marginPx: Float,
+): TableThinkingBubbleLayout {
+    val onLeft = anchorX < screenWidthPx / 2f
+    val placeBelow = (anchorY - bubbleHeightPx - aboveGapPx) < minTopPx
+    val maxLeft = (screenWidthPx - bubbleWidthPx - marginPx).coerceAtLeast(marginPx)
+    val bubbleLeft = when {
+        placeBelow -> anchorX - bubbleWidthPx / 2f
+        onLeft -> screenWidthPx * 0.09f
+        else -> screenWidthPx * 0.91f - bubbleWidthPx
+    }.coerceIn(marginPx, maxLeft)
+    val bubbleTop = if (placeBelow) {
+        anchorY + belowGapPx
+    } else {
+        (anchorY - bubbleHeightPx - aboveGapPx).coerceAtLeast(minTopPx)
+    }
+    val basePad = cornerRadiusPx + tailHalfPx + marginPx * 0.5f
+    val minBaseX = basePad.coerceAtMost(bubbleWidthPx * 0.5f)
+    val maxBaseX = (bubbleWidthPx - basePad).coerceAtLeast(minBaseX)
+    val localAnchorX = anchorX - bubbleLeft
+    val tailBaseLocalX = localAnchorX.coerceIn(minBaseX, maxBaseX)
+    val maxSkew = tailHalfPx * 2.2f
+    val tailTipLocalX = localAnchorX.coerceIn(
+        (tailBaseLocalX - maxSkew).coerceAtLeast(4f),
+        (tailBaseLocalX + maxSkew).coerceAtMost(bubbleWidthPx - 4f),
+    )
+    return TableThinkingBubbleLayout(
+        bubbleLeft = bubbleLeft,
+        bubbleTop = bubbleTop,
+        placeBelow = placeBelow,
+        tailBaseLocalX = tailBaseLocalX,
+        tailTipLocalX = tailTipLocalX,
+    )
+}
+
+internal fun buildTableThinkingBalloonPath(
+    width: Float,
+    height: Float,
+    cornerRadius: Float,
+    placeBelow: Boolean,
+    tailBaseLocalX: Float,
+    tailTipLocalX: Float,
+    tailHalfWidth: Float,
+    tailReach: Float,
+): Path {
+    val path = Path()
+    if (width <= 4f || height <= 4f) return path
+    val r = cornerRadius.coerceAtMost(minOf(width, height) * 0.3f)
+    val minLeft = r + 2f
+    val maxRight = (width - r - 2f).coerceAtLeast(minLeft + 4f)
+    val tailLeftX = (tailBaseLocalX - tailHalfWidth).coerceIn(minLeft, (maxRight - 4f).coerceAtLeast(minLeft))
+    val tailRightX = (tailLeftX + tailHalfWidth * 2f).coerceAtMost(maxRight)
+    val tailSpan = (tailRightX - tailLeftX).coerceAtLeast(4f)
+
+    path.moveTo(r, 0f)
+    if (placeBelow) {
+        path.lineTo(tailLeftX, 0f)
+        path.quadraticTo(
+            tailLeftX + tailSpan * 0.25f,
+            -tailReach * 0.48f,
+            tailTipLocalX,
+            -tailReach,
+        )
+        path.quadraticTo(
+            tailRightX - tailSpan * 0.16f,
+            -tailReach * 0.36f,
+            tailRightX,
+            0f,
+        )
+    }
+    path.lineTo(width - r, 0f)
+    path.quadraticTo(width, 0f, width, r)
+    path.lineTo(width, height - r)
+    path.quadraticTo(width, height, width - r, height)
+    if (!placeBelow) {
+        path.lineTo(tailRightX, height)
+        path.quadraticTo(
+            tailRightX - tailSpan * 0.16f,
+            height + tailReach * 0.36f,
+            tailTipLocalX,
+            height + tailReach,
+        )
+        path.quadraticTo(
+            tailLeftX + tailSpan * 0.25f,
+            height + tailReach * 0.48f,
+            tailLeftX,
+            height,
+        )
+    }
+    path.lineTo(r, height)
+    path.quadraticTo(0f, height, 0f, height - r)
+    path.lineTo(0f, r)
+    path.quadraticTo(0f, 0f, r, 0f)
+    path.close()
+    return path
+}
+
+private fun buildPointerTipAccentPath(
+    width: Float,
+    height: Float,
+    cornerRadius: Float,
+    placeBelow: Boolean,
+    tailBaseLocalX: Float,
+    tailTipLocalX: Float,
+    tailHalfWidth: Float,
+    tailReach: Float,
+): Path {
+    val path = Path()
+    val r = cornerRadius.coerceAtMost(minOf(width, height) * 0.3f)
+    val minLeft = r + 2f
+    val maxRight = (width - r - 2f).coerceAtLeast(minLeft + 4f)
+    val tailLeftX = (tailBaseLocalX - tailHalfWidth).coerceIn(minLeft, (maxRight - 4f).coerceAtLeast(minLeft))
+    val tailRightX = (tailLeftX + tailHalfWidth * 2f).coerceAtMost(maxRight)
+    val tipY = if (placeBelow) -tailReach else height + tailReach
+    val baseY = if (placeBelow) 0f else height
+    val t = 0.56f
+    val midLeftX = tailLeftX + (tailTipLocalX - tailLeftX) * t
+    val midRightX = tailRightX + (tailTipLocalX - tailRightX) * t
+    val midY = baseY + (tipY - baseY) * 0.48f
+    path.moveTo(midLeftX, midY)
+    path.lineTo(tailTipLocalX, tipY)
+    path.lineTo(midRightX, midY)
+    path.close()
+    return path
+}
 
 /**
  * 牌桌思考气泡使用的轻量 Token 用量展示模型。
@@ -157,7 +298,8 @@ fun UITableThinkingBubble(
     val lines = remember(reasoning) { UITableThinkingTail.lines(reasoning) }
 
     val fill = if (night) Color(0xFF231D1A) else Color(0xFFFFFDF9)
-    val border = if (night) Color(0x59E5B869) else Color(0x45B87A1F)
+    val accent = if (night) Color(0xFFE5B869) else Color(0xFFC84B2A)
+    val border = accent.copy(alpha = if (night) 0.84f else 0.66f)
     val textColor = if (night) Color(0xFFF3ECE2) else Color(0xFF2A241E)
 
     val anchorStartedAt = remember(seat, speechStarted, startedAtMs) {
@@ -185,95 +327,63 @@ fun UITableThinkingBubble(
         val bubbleWidthPx = with(density) { UITABLE_BUBBLE_WIDTH.toPx() }
         val bubbleHeightPx = with(density) { UITABLE_BUBBLE_HEIGHT.toPx() }
         val screenWidthPx = with(density) { screenWidth.toPx() }
-        val onLeft = anchor.x < screenWidthPx / 2f
+        val cornerRadiusPx = with(density) { 14.dp.toPx() }
+        val tailHalfPx = with(density) { 9.dp.toPx() }
+        val tailReachPx = with(density) { 13.dp.toPx() }
+        val layout = computeTableThinkingBubbleLayout(
+            anchorX = anchor.x,
+            anchorY = anchor.y,
+            screenWidthPx = screenWidthPx,
+            bubbleWidthPx = bubbleWidthPx,
+            bubbleHeightPx = bubbleHeightPx,
+            minTopPx = with(density) { UITABLE_MIN_BUBBLE_TOP.toPx() },
+            aboveGapPx = with(density) { 30.dp.toPx() },
+            belowGapPx = with(density) { 36.dp.toPx() },
+            cornerRadiusPx = cornerRadiusPx,
+            tailHalfPx = tailHalfPx,
+            marginPx = with(density) { 8.dp.toPx() },
+        )
 
-        val gap = with(density) { 24.dp.toPx() }
-        val minTop = with(density) { UITABLE_MIN_BUBBLE_TOP.toPx() }
-        val placeBelow = (anchor.y - bubbleHeightPx - gap) < minTop
-
-        val bubbleLeft = if (placeBelow) {
-            (anchor.x - bubbleWidthPx / 2f)
-        } else if (onLeft) {
-            screenWidthPx * 0.09f
-        } else {
-            screenWidthPx * 0.91f - bubbleWidthPx
-        }.coerceIn(8f, (screenWidthPx - bubbleWidthPx - 8f).coerceAtLeast(8f))
-
-        val bubbleTop = if (placeBelow) {
-            anchor.y + with(density) { 28.dp.toPx() }
-        } else {
-            (anchor.y - bubbleHeightPx - gap).coerceAtLeast(minTop)
-        }
-
-        val tailHalf = with(density) { 6.dp.toPx() }
-        val tailBaseX = when {
-            placeBelow -> anchor.x.coerceIn(
-                bubbleLeft + with(density) { 18.dp.toPx() },
-                (bubbleLeft + bubbleWidthPx - with(density) { 18.dp.toPx() }).coerceAtLeast(bubbleLeft + 18f),
-            )
-            onLeft -> bubbleLeft + with(density) { 14.dp.toPx() }
-            else -> bubbleLeft + bubbleWidthPx - with(density) { 26.dp.toPx() }
-        }
-        val tailBaseY = if (placeBelow) {
-            bubbleTop + with(density) { 2.dp.toPx() }
-        } else {
-            bubbleTop + bubbleHeightPx - with(density) { 2.dp.toPx() }
-        }
-        val tailAngle = Math.toDegrees(
-            atan2(
-                (anchor.y - tailBaseY).toDouble(),
-                (anchor.x - tailBaseX).toDouble(),
-            ),
-        ).toFloat() - 90f
-
-        Canvas(
-            modifier = Modifier
-                .offset {
-                    val yOffset = if (placeBelow) {
-                        tailBaseY
-                    } else {
-                        tailBaseY - with(density) { 2.dp.toPx() }
-                    }
-                    IntOffset(
-                        (tailBaseX - tailHalf).toInt(),
-                        yOffset.toInt(),
-                    )
-                }
-                .graphicsLayer {
-                    rotationZ = tailAngle
-                    transformOrigin = TransformOrigin(tailHalf / size.width, 0f)
-                }
-                .size(12.dp, 8.dp),
-        ) {
-            val path = Path().apply {
-                moveTo(0f, 0f)
-                lineTo(size.width, 0f)
-                lineTo(size.width / 2f, size.height)
-                close()
-            }
-            drawPath(path, color = fill)
-            drawPath(
-                path,
-                color = border,
-                style = Stroke(width = 1.dp.toPx()),
-            )
-        }
-
-        val bubbleShape = RoundedCornerShape(14.dp)
         Box(
             modifier = Modifier
-                .offset { IntOffset(bubbleLeft.toInt(), bubbleTop.toInt()) }
+                .offset { IntOffset(layout.bubbleLeft.toInt(), layout.bubbleTop.toInt()) }
                 .size(UITABLE_BUBBLE_WIDTH, UITABLE_BUBBLE_HEIGHT)
-                .shadow(
-                    elevation = if (night) 12.dp else 10.dp,
-                    shape = bubbleShape,
-                    clip = false,
-                    ambientColor = if (night) Color(0x66000000) else Color(0x28C84B2A),
-                    spotColor = if (night) Color(0x66000000) else Color(0x28C84B2A),
-                )
-                .clip(bubbleShape)
-                .background(fill)
-                .border(1.dp, border, bubbleShape)
+                .drawBehind {
+                    val balloonPath = buildTableThinkingBalloonPath(
+                        width = size.width,
+                        height = size.height,
+                        cornerRadius = cornerRadiusPx,
+                        placeBelow = layout.placeBelow,
+                        tailBaseLocalX = layout.tailBaseLocalX,
+                        tailTipLocalX = layout.tailTipLocalX,
+                        tailHalfWidth = tailHalfPx,
+                        tailReach = tailReachPx,
+                    )
+                    val tipAccentPath = buildPointerTipAccentPath(
+                        width = size.width,
+                        height = size.height,
+                        cornerRadius = cornerRadiusPx,
+                        placeBelow = layout.placeBelow,
+                        tailBaseLocalX = layout.tailBaseLocalX,
+                        tailTipLocalX = layout.tailTipLocalX,
+                        tailHalfWidth = tailHalfPx,
+                        tailReach = tailReachPx,
+                    )
+                    val shadowColor = if (night) Color(0x52000000) else Color(0x22C84B2A)
+                    translate(left = 0f, top = 3.dp.toPx()) {
+                        drawPath(path = balloonPath, color = shadowColor)
+                    }
+                    translate(left = 0f, top = 1.5.dp.toPx()) {
+                        drawPath(path = balloonPath, color = shadowColor.copy(alpha = shadowColor.alpha * 0.55f))
+                    }
+                    drawPath(path = balloonPath, color = fill)
+                    drawPath(path = tipAccentPath, color = accent.copy(alpha = if (night) 0.92f else 0.85f))
+                    drawPath(
+                        path = balloonPath,
+                        color = border,
+                        style = Stroke(width = 1.4.dp.toPx(), join = StrokeJoin.Round),
+                    )
+                }
                 .let { m ->
                     val latestHide by rememberUpdatedState(onHide)
                     if (onHide != null) {
@@ -284,25 +394,24 @@ fun UITableThinkingBubble(
                         m
                     }
                 }
-                .padding(horizontal = 10.dp, vertical = 7.dp),
+                .padding(horizontal = 11.dp, vertical = 7.dp),
         ) {
             Column {
-                val accent = if (night) Color(0xFFE5B869) else Color(0xFFC84B2A)
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Box(
                         modifier = Modifier
-                            .size(5.dp)
+                            .size(5.5.dp)
                             .clip(CircleShape)
                             .background(accent),
                     )
-                    Spacer(Modifier.width(4.dp))
+                    Spacer(Modifier.width(5.dp))
                     Text(
-                        text = "思考中",
-                        fontSize = 9.sp,
-                        fontWeight = FontWeight.SemiBold,
+                        text = if (seat > 0) "${seat}号 · 思考中" else "思考中",
+                        fontSize = 9.5.sp,
+                        fontWeight = FontWeight.Bold,
                         color = accent,
                     )
                     Spacer(Modifier.weight(1f))
@@ -310,7 +419,7 @@ fun UITableThinkingBubble(
                         Text(
                             text = usage.shortLabel,
                             fontSize = 8.sp,
-                            color = accent.copy(alpha = 0.72f),
+                            color = accent.copy(alpha = 0.78f),
                         )
                         Spacer(Modifier.width(4.dp))
                     }
@@ -325,12 +434,18 @@ fun UITableThinkingBubble(
                         color = spentColor,
                     )
                 }
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 4.dp, bottom = 3.dp)
+                        .height(0.6.dp)
+                        .background(accent.copy(alpha = if (night) 0.24f else 0.16f)),
+                )
                 Text(
                     text = lines.joinToString("\n"),
-                    modifier = Modifier.padding(top = 3.dp),
                     fontSize = 11.sp,
                     lineHeight = 15.sp,
-                    color = textColor.copy(alpha = 0.88f),
+                    color = textColor.copy(alpha = 0.90f),
                     maxLines = 5,
                     overflow = TextOverflow.Ellipsis,
                 )
