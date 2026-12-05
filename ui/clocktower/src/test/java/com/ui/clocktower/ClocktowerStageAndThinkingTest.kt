@@ -376,4 +376,26 @@ class ClocktowerStageAndThinkingTest {
         val v3 = parseClocktowerVoteEntry(voteGroup.votes[2])
         assertFalse(v3.isYes)
     }
+
+    @Test
+    fun `玩家离开密室后分房视图即时隐藏对应密室并在全员离开后退回广场`() {
+        val base = baseState(seats = seats(total = 6, skinnedSeat = -1)).copy(
+            phaseLabel = "白天私聊",
+            deadlineMs = System.currentTimeMillis() + 60_000L,
+            whisperPairsToday = listOf(1 to 2, 3 to 4),
+            activeWhisperRooms = listOf(1 to 2, 3 to 4),
+        )
+        assertTrue(isClocktowerWhisperSplitActive(base))
+        assertEquals(listOf(1 to 2, 3 to 4), visibleClocktowerWhisperRooms(base))
+
+        // 1↔2 结束私聊回到广场，只剩 3↔4 仍在密室
+        val oneLeft = base.copy(activeWhisperRooms = listOf(3 to 4))
+        assertTrue(isClocktowerWhisperSplitActive(oneLeft))
+        assertEquals(listOf(3 to 4), visibleClocktowerWhisperRooms(oneLeft))
+
+        // 3↔4 也回到广场，分房密室全部收起
+        val allLeft = base.copy(activeWhisperRooms = emptyList())
+        assertFalse(isClocktowerWhisperSplitActive(allLeft))
+        assertTrue(visibleClocktowerWhisperRooms(allLeft).isEmpty())
+    }
 }

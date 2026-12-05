@@ -69,10 +69,17 @@ internal data class ClocktowerWhisperPartition(
     val unpaired: List<UIClocktowerSeat>,
 )
 
+internal fun visibleClocktowerWhisperRooms(state: UIClocktowerTableState): List<Pair<Int, Int>> {
+    if (state.phaseLabel != "白天私聊" || state.finished) return emptyList()
+    return if (state.deadlineMs != null) {
+        state.activeWhisperRooms
+    } else {
+        state.activeWhisperRooms.ifEmpty { state.whisperPairsToday }
+    }
+}
+
 internal fun isClocktowerWhisperSplitActive(state: UIClocktowerTableState): Boolean =
-    state.phaseLabel == "白天私聊" &&
-        !state.finished &&
-        state.whisperPairsToday.isNotEmpty()
+    visibleClocktowerWhisperRooms(state).isNotEmpty()
 
 internal fun partitionClocktowerWhisperRooms(
     pairs: List<Pair<Int, Int>>,
@@ -151,8 +158,17 @@ internal fun ClocktowerWhisperSplitBoard(
     onAdvancePhase: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
-    val partition = remember(state.whisperPairsToday, state.seats) {
-        partitionClocktowerWhisperRooms(state.whisperPairsToday, state.seats)
+    val visiblePairs = remember(
+        state.phaseLabel,
+        state.finished,
+        state.deadlineMs,
+        state.activeWhisperRooms,
+        state.whisperPairsToday,
+    ) {
+        visibleClocktowerWhisperRooms(state)
+    }
+    val partition = remember(visiblePairs, state.seats) {
+        partitionClocktowerWhisperRooms(visiblePairs, state.seats)
     }
     val accent = if (night) UITableTokens.SelfBlueNight else UITableTokens.SelfBlue
     val activePair = state.activeWhisperPair

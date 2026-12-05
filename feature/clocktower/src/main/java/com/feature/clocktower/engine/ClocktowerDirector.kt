@@ -650,8 +650,8 @@ class ClocktowerDirector(
                     onTranscript(table)
                 }
 
-                // 各私聊小窗并发交谈（受 tableMutex 串行落盘）
-                val activePairs = Collections.synchronizedSet(LinkedHashSet<Pair<Int, Int>>())
+                // 各私聊小窗并发交谈（受 tableMutex 串行落盘）；结束即移出 activePairs（冲出密室不再保留小窗）
+                val activePairs = Collections.synchronizedSet(LinkedHashSet(roundPairs))
                 val doneRooms = AtomicInteger(0)
 
                 suspend fun emitWhisperProgress(note: String, activeSeat: Int? = null, activeSeats: List<Int> = emptyList()) {
@@ -676,55 +676,58 @@ class ClocktowerDirector(
                     )
                 }
 
+                emitWhisperProgress("第 $round 轮私聊进行中")
+
                 windowedAsync(
                     items = roundPairs,
                     window = 3,
                     nudgeEpoch = pacing.nudgeEpoch.value,
                 ) { pair ->
-                    synchronized(activePairs) { activePairs.add(pair) }
                     val (a, b) = pair
-                    val visibility = TableVisibility.Participants(setOf(a, b))
-                    val snapshotA = tableMutex.withLock { table }
-                    val aName = snapshotA.game.player(a).name
-                    val bName = snapshotA.game.player(b).name
+                    try {
+                        val visibility = TableVisibility.Participants(setOf(a, b))
+                        val snapshotA = tableMutex.withLock { table }
+                        val aName = snapshotA.game.player(a).name
+                        val bName = snapshotA.game.player(b).name
 
-                    emitWhisperProgress("私聊 ${a}号↔${b}号", activeSeat = a, activeSeats = listOf(a, b))
-                    val msgA = askFreeText(
-                        snapshotA, a, isWhisper = true,
-                        prompt = "你正在和 $b 号「$bName」进行私密悄悄话（旁人听不到，但对方可能转述）。请说一句试探或交换信息的话（35–80字）。",
-                        humanRequest = ClocktowerHumanRequest.WhisperSay(a, day, ClocktowerPhase.DAY_WHISPER, b, bName),
-                    )
-                    val snapshotB = tableMutex.withLock {
-                        table = table.append(
-                            ClocktowerMessage(
-                                day = day, phase = ClocktowerPhase.DAY_WHISPER, seat = a,
-                                kind = ClocktowerMsgKind.WHISPER, visibility = visibility,
-                                text = msgA.text, reasoning = msgA.reasoning, usage = msgA.usage, createdAt = clock(),
-                            ),
+                        emitWhisperProgress("私聊 ${a}号↔${b}号", activeSeat = a, activeSeats = listOf(a, b))
+                        val msgA = askFreeText(
+                            snapshotA, a, isWhisper = true,
+                            prompt = "你正在和 $b 号「$bName」进行私密悄悄话（旁人听不到，但对方可能转述）。请说一句试探或交换信息的话（35–80字）。",
+                            humanRequest = ClocktowerHumanRequest.WhisperSay(a, day, ClocktowerPhase.DAY_WHISPER, b, bName),
                         )
-                        onTranscript(table)
-                        table
-                    }
+                        val snapshotB = tableMutex.withLock {
+                            table = table.append(
+                                ClocktowerMessage(
+                                    day = day, phase = ClocktowerPhase.DAY_WHISPER, seat = a,
+                                    kind = ClocktowerMsgKind.WHISPER, visibility = visibility,
+                                    text = msgA.text, reasoning = msgA.reasoning, usage = msgA.usage, createdAt = clock(),
+                                ),
+                            )
+                            onTranscript(table)
+                            table
+                        }
 
-                    emitWhisperProgress("私聊 ${b}号↔${a}号", activeSeat = b, activeSeats = listOf(a, b))
-                    val msgB = askFreeText(
-                        snapshotB, b, isWhisper = true,
-                        prompt = "$a 号「$aName」刚在私聊中对你说了上述内容（旁人听不到）。请简洁回应一句（35–80字）。",
-                        humanRequest = ClocktowerHumanRequest.WhisperSay(b, day, ClocktowerPhase.DAY_WHISPER, a, aName),
-                    )
-                    tableMutex.withLock {
-                        table = table.append(
-                            ClocktowerMessage(
-                                day = day, phase = ClocktowerPhase.DAY_WHISPER, seat = b,
-                                kind = ClocktowerMsgKind.WHISPER, visibility = visibility,
-                                text = msgB.text, reasoning = msgB.reasoning, usage = msgB.usage, createdAt = clock(),
-                            ),
+                        emitWhisperProgress("私聊 ${b}号↔${a}号", activeSeat = b, activeSeats = listOf(a, b))
+                        val msgB = askFreeText(
+                            snapshotB, b, isWhisper = true,
+                            prompt = "$a 号「$aName」刚在私聊中对你说了上述内容（旁人听不到）。请简洁回应一句（35–80字）。",
+                            humanRequest = ClocktowerHumanRequest.WhisperSay(b, day, ClocktowerPhase.DAY_WHISPER, a, aName),
                         )
-                        onTranscript(table)
+                        tableMutex.withLock {
+                            table = table.append(
+                                ClocktowerMessage(
+                                    day = day, phase = ClocktowerPhase.DAY_WHISPER, seat = b,
+                                    kind = ClocktowerMsgKind.WHISPER, visibility = visibility,
+                                    text = msgB.text, reasoning = msgB.reasoning, usage = msgB.usage, createdAt = clock(),
+                                ),
+                            )
+                            onTranscript(table)
+                        }
+                    } finally {
+                        synchronized(activePairs) { activePairs.remove(pair) }
+                        doneRooms.incrementAndGet()
                     }
-
-                    synchronized(activePairs) { activePairs.remove(pair) }
-                    doneRooms.incrementAndGet()
                     emitWhisperProgress("第 $round 轮私聊进行中")
                     pair
                 }

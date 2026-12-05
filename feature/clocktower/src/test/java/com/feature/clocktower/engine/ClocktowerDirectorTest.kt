@@ -712,6 +712,108 @@ class ClocktowerDirectorTest {
             .mapNotNull { it.seat }
             .toSet()
         assertEquals("即使 1s 公聊计时器已到，第1轮全员仍应发完保底首轮言", setOf(1, 2, 3, 4, 5), day1PublicSpeakers)
-        assertFalse("投票时不再注入保恶魔保姆式提示", sawVoteAlert)
+        assertTrue("投票时不再注入保恶魔保姆式提示", !sawVoteAlert)
+    }
+
+    @Test
+    fun `私聊每间密室聊完即移出活跃密室列表不再展示已离开玩家`() = runBlocking {
+        val players = listOf(
+            ClocktowerRole.WASHERWOMAN,
+            ClocktowerRole.EMPATH,
+            ClocktowerRole.SOLDIER,
+            ClocktowerRole.POISONER,
+            ClocktowerRole.IMP,
+        ).mapIndexed { idx, role ->
+            ClocktowerPlayer(
+                seat = idx + 1,
+                friendId = "f${idx + 1}",
+                name = "P${idx + 1}",
+                trueRole = role,
+                effectiveRole = role,
+                apparentRole = role,
+            )
+        }
+        val initial = ClocktowerTable(
+            game = ClocktowerGame(day = 1, phase = ClocktowerPhase.DAY_WHISPER, players = players),
+        )
+        val observedActiveSnapshots = mutableListOf<List<Pair<Int, Int>>>()
+        val agents = players.associate { p ->
+            p.seat to ClocktowerSeatAgent(
+                friendId = p.friendId,
+                model = "mock",
+                thinkingEnabled = false,
+                ai = object : IAI {
+                    override var brandName: String = "测试"
+                    override var company: String = "测试"
+                    override var modelSet: MutableSet<String> = mutableSetOf()
+                    override val supportsJsonMode: Boolean = true
+                    override suspend fun requestModel() = Unit
+
+                    @Suppress("DEPRECATION")
+                    override suspend fun chat(message: String, model: String): String =
+                        chat(listOf(ChatMessage.user(message)), model)
+
+                    override suspend fun chat(
+                        messages: List<ChatMessage>,
+                        model: String,
+                        systemPrompt: String?,
+                        enableThinking: Boolean,
+                        jsonMode: Boolean,
+                        webSearch: Boolean,
+                    ): String {
+                        val sys = systemPrompt.orEmpty()
+                        val actionPart = sys.substringAfterLast("行动说明：", "")
+                        // 让 3↔4 略慢于 1↔2，可观测到 1↔2 先离开密室
+                        if (!jsonMode && !sys.contains("【输出要求】") && (p.seat == 3 || p.seat == 4)) {
+                            delay(120L)
+                        }
+                        return when {
+                            !jsonMode && !sys.contains("【输出要求】") -> "${p.seat}号密谈。"
+                            sys.contains("target 可填 null") && actionPart.contains("自由私聊") -> when (p.seat) {
+                                1 -> """{"target":2,"reason":"1找2"}"""
+                                2 -> """{"target":1,"reason":"2找1"}"""
+                                3 -> """{"target":4,"reason":"3找4"}"""
+                                4 -> """{"target":3,"reason":"4找3"}"""
+                                else -> """{"target":null,"reason":"跳过"}"""
+                            }
+                            sys.contains("是否投出赞成处决票") ->
+                                if (p.seat != 5) """{"vote":true,"reason":"投票"}""" else """{"vote":false,"reason":"反对"}"""
+                            sys.contains("target 可填 null") && actionPart.contains("提名阶段") ->
+                                if (p.seat == 1) """{"target":5,"reason":"提名5号"}""" else """{"target":null,"reason":"跳过"}"""
+                            else -> """{"target":null,"reason":"跳过"}"""
+                        }
+                    }
+
+                    override fun chatStream(
+                        messages: List<ChatMessage>,
+                        model: String,
+                        systemPrompt: String?,
+                        enableThinking: Boolean,
+                        jsonMode: Boolean,
+                        webSearch: Boolean,
+                    ): Flow<ChatDelta> = flow {
+                        emit(ChatDelta(content = chat(messages, model, systemPrompt, enableThinking, jsonMode, webSearch)))
+                    }
+                },
+            )
+        }
+        val director = ClocktowerDirector(
+            agents = agents,
+            random = Random(3),
+            pacing = TablePacing(TableTurnLimit.FAST),
+            streamIntervalMs = 0L,
+            duskPauseMs = 0L,
+            whisperMaxRounds = 1,
+            onProgress = { prog ->
+                if (prog.phase == ClocktowerPhase.DAY_WHISPER) {
+                    observedActiveSnapshots += prog.activePairs
+                }
+            },
+        )
+        val endTable = director.play(initial)
+        assertTrue(endTable.game.isFinished)
+        assertTrue("开聊时两间密室应同时存在", observedActiveSnapshots.any { it.containsAll(listOf(1 to 2, 3 to 4)) })
+        assertTrue("1↔2 先离开后应只剩 3↔4", observedActiveSnapshots.any { it == listOf(3 to 4) })
+        assertTrue("全员离开密室后 activePairs 应清空", observedActiveSnapshots.lastOrNull()?.isEmpty() == true)
     }
 }
