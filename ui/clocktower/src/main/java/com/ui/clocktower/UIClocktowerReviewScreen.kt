@@ -142,28 +142,29 @@ internal fun groupClocktowerReviewBubbles(
     while (i < bubbles.size) {
         val current = bubbles[i]
         if (current.kind == UIClocktowerBubbleKind.WHISPER && current.scopeTag.isNotBlank()) {
-            val key = current.day to current.scopeTag
-            val idx = pairColorIndex.getOrPut(key) { pairColorIndex.size }
-            val grouped = mutableListOf(current)
-            var j = i + 1
+            val groupedByScope = linkedMapOf<String, MutableList<UIClocktowerBubble>>()
+            var j = i
             while (j < bubbles.size) {
                 val next = bubbles[j]
                 if (next.kind == UIClocktowerBubbleKind.WHISPER &&
                     next.day == current.day &&
-                    next.scopeTag == current.scopeTag
+                    next.scopeTag.isNotBlank()
                 ) {
-                    grouped += next
+                    groupedByScope.getOrPut(next.scopeTag) { mutableListOf() }.add(next)
                     j++
                 } else {
                     break
                 }
             }
-            result += ClocktowerReviewFeedItem.WhisperGroup(
-                day = current.day,
-                scopeTag = current.scopeTag,
-                pairIndex = idx,
-                messages = grouped,
-            )
+            groupedByScope.forEach { (scopeTag, msgs) ->
+                val idx = pairColorIndex.getOrPut(current.day to scopeTag) { pairColorIndex.size }
+                result += ClocktowerReviewFeedItem.WhisperGroup(
+                    day = current.day,
+                    scopeTag = scopeTag,
+                    pairIndex = idx,
+                    messages = msgs,
+                )
+            }
             i = j
         } else if (current.kind == UIClocktowerBubbleKind.VOTE) {
             val grouped = mutableListOf(current)

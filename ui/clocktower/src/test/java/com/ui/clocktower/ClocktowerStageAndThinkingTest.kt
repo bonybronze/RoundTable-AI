@@ -283,6 +283,34 @@ class ClocktowerStageAndThinkingTest {
     }
 
     @Test
+    fun `复盘私聊即使多间密室并发交错落盘也能各自收拢成完整单卡`() {
+        val bubbles = listOf(
+            UIClocktowerBubble("st0", 1, null, null, kind = UIClocktowerBubbleKind.STORYTELLER, scopeTag = "白天私聊", text = "私聊配对"),
+            UIClocktowerBubble("1a", 1, 1, "1号", kind = UIClocktowerBubbleKind.WHISPER, scopeTag = "私聊 1↔6", text = "1问6"),
+            UIClocktowerBubble("2a", 1, 3, "3号", kind = UIClocktowerBubbleKind.WHISPER, scopeTag = "私聊 3↔12", text = "3问12"),
+            UIClocktowerBubble("3a", 1, 5, "5号", kind = UIClocktowerBubbleKind.WHISPER, scopeTag = "私聊 5↔7", text = "5问7"),
+            UIClocktowerBubble("1b", 1, 6, "6号", kind = UIClocktowerBubbleKind.WHISPER, scopeTag = "私聊 1↔6", text = "6答1"),
+            UIClocktowerBubble("2b", 1, 12, "12号", kind = UIClocktowerBubbleKind.WHISPER, scopeTag = "私聊 3↔12", text = "12答3"),
+            UIClocktowerBubble("3b", 1, 7, "7号", kind = UIClocktowerBubbleKind.WHISPER, scopeTag = "私聊 5↔7", text = "7答5"),
+            UIClocktowerBubble("pub", 1, 1, "1号", kind = UIClocktowerBubbleKind.SPEECH, scopeTag = "广场公聊", text = "广场发言"),
+        )
+        val grouped = groupClocktowerReviewBubbles(bubbles)
+        assertEquals(5, grouped.size)
+        assertTrue(grouped[0] is ClocktowerReviewFeedItem.Single)
+        val r1 = grouped[1] as ClocktowerReviewFeedItem.WhisperGroup
+        val r2 = grouped[2] as ClocktowerReviewFeedItem.WhisperGroup
+        val r3 = grouped[3] as ClocktowerReviewFeedItem.WhisperGroup
+        assertEquals("私聊 1↔6", r1.scopeTag)
+        assertEquals(listOf("1a", "1b"), r1.messages.map { it.id })
+        assertEquals("私聊 3↔12", r2.scopeTag)
+        assertEquals(listOf("2a", "2b"), r2.messages.map { it.id })
+        assertEquals("私聊 5↔7", r3.scopeTag)
+        assertEquals(listOf("3a", "3b"), r3.messages.map { it.id })
+        assertEquals(3, setOf(r1.pairIndex, r2.pairIndex, r3.pairIndex).size)
+        assertTrue(grouped[4] is ClocktowerReviewFeedItem.Single)
+    }
+
+    @Test
     fun `阶段倒计时格式化正确处理毫秒进位与零边界`() {
         assertEquals("00:00", formatClocktowerCountdown(0L))
         assertEquals("00:00", formatClocktowerCountdown(-250L))
