@@ -384,6 +384,10 @@ class ClocktowerDirectorTest {
             it.phase == ClocktowerPhase.DAY_VOTE && it.kind == ClocktowerMsgKind.SPEECH
         }
         assertTrue("提名后应当包含提名陈词与被提名者辩护", voteSpeeches.any { it.seat == 2 } && voteSpeeches.any { it.seat == 5 })
+        assertTrue(
+            "提名陈词进度应当标注当前被提名对象 5 号",
+            trace.any { it.startsWith("prog:DAY_VOTE:d1:2:") && it.contains("5号") },
+        )
     }
 
     @Test
