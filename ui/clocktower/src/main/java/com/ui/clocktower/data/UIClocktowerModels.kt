@@ -297,5 +297,6 @@ data class UIClocktowerReviewState(
     val demonBluffsText: String,
     val totalTokensText: String,
     val seats: List<UIClocktowerSeat>,
+    val roleAbilities: List<UIClocktowerScriptRole> = emptyList(),
     val bubbles: List<UIClocktowerBubble>,
 )

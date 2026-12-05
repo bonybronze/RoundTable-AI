@@ -718,6 +718,28 @@ private fun mapReviewState(
             team = p.effectiveRole.team.toUiTeam(),
         )
     }
+    val tableRoles = game.players
+        .flatMap { listOf(it.effectiveRole, it.apparentRole) }
+        .distinct()
+        .sortedBy { r ->
+            when (r.team) {
+                ClocktowerTeam.TOWNSFOLK -> 0
+                ClocktowerTeam.OUTSIDER -> 1
+                ClocktowerTeam.MINION -> 2
+                ClocktowerTeam.DEMON -> 3
+            }
+        }
+        .map { r ->
+            UIClocktowerScriptRole(
+                key = r.name,
+                name = r.zhName,
+                enName = r.enName,
+                team = r.team.toUiTeam(),
+                abilitySummary = r.abilitySummary,
+                firstNightOrder = r.firstNightOrder,
+                otherNightOrder = r.otherNightOrder,
+            )
+        }
     return UIClocktowerReviewState(
         id = id,
         day = game.day,
@@ -729,6 +751,7 @@ private fun mapReviewState(
         } else "",
         totalTokensText = "${table.totalUsage.total} tokens",
         seats = seats,
+        roleAbilities = tableRoles,
         bubbles = table.transcript.mapIndexed { idx, m -> m.toUiBubble(idx, game, userAvatarPath) },
     )
 }

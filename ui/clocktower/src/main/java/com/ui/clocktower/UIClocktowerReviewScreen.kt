@@ -7,19 +7,24 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -40,8 +45,12 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import com.ui.clocktower.data.UIClocktowerBubble
 import com.ui.clocktower.data.UIClocktowerBubbleKind
 import com.ui.clocktower.data.UIClocktowerReviewState
+import com.ui.clocktower.data.UIClocktowerScriptRole
 import com.ui.clocktower.data.UIClocktowerSeat
 import com.ui.clocktower.data.UIClocktowerTeam
 import com.ui.common.UIAvatar
@@ -59,7 +68,9 @@ import com.ui.common.theme.UIFriendBarTitleColor
 import com.ui.common.theme.UIGlassStroke
 import com.ui.common.theme.UIGradientBackground
 import com.ui.common.theme.UIRadiusCard
+import com.ui.common.theme.UIRadiusControl
 import com.ui.common.theme.UISeparator
+import com.ui.common.theme.UIShadowSoft
 import com.ui.common.theme.UITopBar
 import com.ui.common.theme.UIUnderlineTabItem
 import com.ui.common.theme.UIUnderlineTabs
@@ -76,6 +87,8 @@ fun UIClocktowerReviewScreen(
     var reviewTab by rememberSaveable { mutableIntStateOf(0) }
     var scopeFilter by rememberSaveable { mutableIntStateOf(0) }
     var filterSeat by rememberSaveable { mutableStateOf<Int?>(null) }
+    var inspectingSeat by remember { mutableStateOf<UIClocktowerSeat?>(null) }
+    val seatByNum = remember(review.seats) { review.seats.associateBy { it.seat } }
 
     val filteredBubbles = remember(review.bubbles, scopeFilter, filterSeat) {
         review.bubbles.filter { b ->
@@ -124,13 +137,25 @@ fun UIClocktowerReviewScreen(
                         ClocktowerWinnerBanner(review = review)
                     }
                     item(key = "__seats_hdr__") {
-                        Text(
-                            text = "魔典底牌揭晓",
-                            fontSize = 15.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = UIFriendBarTitleColor,
-                            modifier = Modifier.padding(top = 4.dp),
-                        )
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = 4.dp),
+                            verticalAlignment = Alignment.Bottom,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Text(
+                                text = "魔典底牌揭晓",
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = UIFriendBarTitleColor,
+                            )
+                            Text(
+                                text = "点击头像看技能与全部发言",
+                                fontSize = 11.sp,
+                                color = UIFriendBarItemMetaColor,
+                            )
+                        }
                     }
                     item(key = "__seats_card__") {
                         Column(
@@ -149,8 +174,37 @@ fun UIClocktowerReviewScreen(
                                             .background(UISeparator),
                                     )
                                 }
-                                ReviewSeatRow(seat = seat)
+                                ReviewSeatRow(
+                                    seat = seat,
+                                    onClick = { inspectingSeat = seat },
+                                )
                             }
+                        }
+                    }
+                    if (review.roleAbilities.isNotEmpty()) {
+                        item(key = "__roles_hdr__") {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(top = 4.dp),
+                                verticalAlignment = Alignment.Bottom,
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                            ) {
+                                Text(
+                                    text = "本局全部角色技能介绍",
+                                    fontSize = 15.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = UIFriendBarTitleColor,
+                                )
+                                Text(
+                                    text = "共 ${review.roleAbilities.size} 个角色",
+                                    fontSize = 11.sp,
+                                    color = UIFriendBarItemMetaColor,
+                                )
+                            }
+                        }
+                        item(key = "__roles_card__") {
+                            ClocktowerReviewRoleAbilitiesCard(roles = review.roleAbilities)
                         }
                     }
                 } else {
@@ -189,6 +243,20 @@ fun UIClocktowerReviewScreen(
                     }
 
                     items(filteredBubbles, key = { it.id }) { b ->
+                        val speakerSeat = b.seat?.let { seatByNum[it] }
+                        val roleBadgeText = speakerSeat?.let { s ->
+                            if (s.trueRoleLabel != s.apparentRoleLabel && s.apparentRoleLabel.isNotBlank()) {
+                                "${s.trueRoleLabel}(自认:${s.apparentRoleLabel})"
+                            } else {
+                                s.trueRoleLabel.ifBlank { s.apparentRoleLabel }
+                            }
+                        }?.takeIf { it.isNotBlank() }
+                        val roleBadgeColor = when (speakerSeat?.team) {
+                            UIClocktowerTeam.DEMON, UIClocktowerTeam.MINION -> UIFriendBarRed
+                            UIClocktowerTeam.TOWNSFOLK -> UITableTokens.SelfBlue
+                            UIClocktowerTeam.OUTSIDER -> UITableTokens.Gold
+                            else -> UIFriendBarItemMetaColor
+                        }
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -198,13 +266,27 @@ fun UIClocktowerReviewScreen(
                         ) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
+                                horizontalArrangement = Arrangement.spacedBy(7.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
+                                if (speakerSeat != null) {
+                                    UIAvatar(
+                                        name = speakerSeat.name,
+                                        avatarPath = speakerSeat.avatarPath,
+                                        size = 22.dp,
+                                        shape = CircleShape,
+                                        modifier = Modifier
+                                            .clip(CircleShape)
+                                            .clickable { inspectingSeat = speakerSeat },
+                                    )
+                                }
                                 Text(
                                     text = "第 ${b.day} 天 · ${b.scopeTag} · ${b.speakerName ?: "说书人"}",
                                     fontSize = 11.5.sp,
                                     fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f, fill = false),
                                     color = when (b.kind) {
                                         UIClocktowerBubbleKind.WHISPER -> UITableTokens.SelfBlue
                                         UIClocktowerBubbleKind.SECRET -> UITableTokens.Teal
@@ -213,6 +295,20 @@ fun UIClocktowerReviewScreen(
                                         UIClocktowerBubbleKind.SPEECH -> UIFriendBarTagTextBlue
                                     },
                                 )
+                                if (roleBadgeText != null) {
+                                    Text(
+                                        text = roleBadgeText,
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = roleBadgeColor,
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(4.dp))
+                                            .background(roleBadgeColor.copy(alpha = 0.12f))
+                                            .padding(horizontal = 5.dp, vertical = 1.dp),
+                                        maxLines = 1,
+                                    )
+                                }
+                                Spacer(Modifier.weight(1f))
                                 if (b.tokenText.isNotBlank()) {
                                     Text(text = b.tokenText, fontSize = 10.sp, color = UIFriendBarItemMetaColor)
                                 }
@@ -239,6 +335,14 @@ fun UIClocktowerReviewScreen(
                     Spacer(modifier = Modifier.height(4.dp).pageInsetsBottom())
                 }
             }
+        }
+
+        inspectingSeat?.let { seat ->
+            ClocktowerReviewSeatDialog(
+                seat = seat,
+                bubbles = review.bubbles.filter { it.seat == seat.seat },
+                onDismiss = { inspectingSeat = null },
+            )
         }
     }
 }
@@ -317,7 +421,10 @@ private fun ClocktowerWinnerBanner(review: UIClocktowerReviewState) {
 }
 
 @Composable
-private fun ReviewSeatRow(seat: UIClocktowerSeat) {
+private fun ReviewSeatRow(
+    seat: UIClocktowerSeat,
+    onClick: () -> Unit,
+) {
     val roleColor = when (seat.team) {
         UIClocktowerTeam.DEMON, UIClocktowerTeam.MINION -> UIFriendBarRed
         UIClocktowerTeam.TOWNSFOLK -> UITableTokens.SelfBlue
@@ -327,6 +434,7 @@ private fun ReviewSeatRow(seat: UIClocktowerSeat) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
+            .clickable(onClick = onClick)
             .padding(horizontal = 14.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -419,4 +527,219 @@ private fun FilterPill(
             .clickable(onClick = onClick)
             .padding(horizontal = 11.dp, vertical = 5.dp),
     )
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun ClocktowerReviewRoleAbilitiesCard(roles: List<UIClocktowerScriptRole>) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .uiCard(shape = RoundedCornerShape(UIRadiusCard))
+            .padding(horizontal = 14.dp, vertical = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        roles.forEachIndexed { idx, role ->
+            if (idx > 0) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(0.6.dp)
+                        .background(UISeparator),
+                )
+            }
+            val roleColor = when (role.team) {
+                UIClocktowerTeam.DEMON, UIClocktowerTeam.MINION -> UIFriendBarRed
+                UIClocktowerTeam.TOWNSFOLK -> UITableTokens.SelfBlue
+                UIClocktowerTeam.OUTSIDER -> UITableTokens.Gold
+                UIClocktowerTeam.UNKNOWN -> UIFriendBarItemMetaColor
+            }
+            Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Text(
+                        text = role.name,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = roleColor,
+                    )
+                    Text(
+                        text = role.enName,
+                        fontSize = 11.sp,
+                        color = UIFriendBarItemMetaColor,
+                    )
+                    role.firstNightOrder?.let { order ->
+                        Text(
+                            text = "首夜 #$order",
+                            fontSize = 9.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = UITableTokens.SelfBlue,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(50))
+                                .background(UITableTokens.SelfBlue.copy(alpha = 0.12f))
+                                .padding(horizontal = 6.dp, vertical = 1.dp),
+                        )
+                    }
+                    role.otherNightOrder?.let { order ->
+                        Text(
+                            text = "他夜 #$order",
+                            fontSize = 9.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = UITableTokens.Teal,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(50))
+                                .background(UITableTokens.Teal.copy(alpha = 0.12f))
+                                .padding(horizontal = 6.dp, vertical = 1.dp),
+                        )
+                    }
+                }
+                Text(
+                    text = role.abilitySummary,
+                    fontSize = 12.sp,
+                    lineHeight = 17.sp,
+                    color = UIFriendBarItemSubtitleColor,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ClocktowerReviewSeatDialog(
+    seat: UIClocktowerSeat,
+    bubbles: List<UIClocktowerBubble>,
+    onDismiss: () -> Unit,
+) {
+    val roleColor = when (seat.team) {
+        UIClocktowerTeam.DEMON, UIClocktowerTeam.MINION -> UIFriendBarRed
+        UIClocktowerTeam.TOWNSFOLK -> UITableTokens.SelfBlue
+        UIClocktowerTeam.OUTSIDER -> UITableTokens.Gold
+        UIClocktowerTeam.UNKNOWN -> UIFriendBarItemMetaColor
+    }
+    val roleTitle = if (seat.trueRoleLabel != seat.apparentRoleLabel && seat.apparentRoleLabel.isNotBlank()) {
+        "${seat.trueRoleLabel}（自认：${seat.apparentRoleLabel}）"
+    } else {
+        seat.trueRoleLabel.ifBlank { seat.apparentRoleLabel }
+    }
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 18.dp)
+                .shadow(16.dp, RoundedCornerShape(UIRadiusCard), clip = false, UIShadowSoft, UIShadowSoft)
+                .clip(RoundedCornerShape(UIRadiusCard))
+                .background(Color.White)
+                .border(0.8.dp, UIGlassStroke, RoundedCornerShape(UIRadiusCard))
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                UIAvatar(name = seat.name, avatarPath = seat.avatarPath, size = 42.dp, shape = CircleShape)
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        text = "${seat.seat} 号 ${seat.name}",
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = UIFriendBarTitleColor,
+                    )
+                    Text(
+                        text = buildString {
+                            append(roleTitle)
+                            append(if (seat.alive) " · 存活" else " · 已亡")
+                            if (seat.modelLabel.isNotBlank()) append(" · ${seat.modelLabel.substringAfterLast('/')}")
+                        },
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = roleColor,
+                    )
+                }
+            }
+
+            if (seat.roleAbilityLabel.isNotBlank()) {
+                Text(
+                    text = seat.roleAbilityLabel,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(UIFieldFill)
+                        .padding(horizontal = 10.dp, vertical = 8.dp),
+                    fontSize = 12.sp,
+                    lineHeight = 17.sp,
+                    color = UIFriendBarTitleColor,
+                )
+            }
+
+            Text(
+                text = "对局发言与行动记录（${bubbles.size} 条）",
+                fontSize = 12.5.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = UIFriendBarTitleColor,
+            )
+
+            if (bubbles.isEmpty()) {
+                Text(
+                    text = "该玩家本局暂无发言或行动记录。",
+                    fontSize = 12.sp,
+                    color = UIFriendBarItemMetaColor,
+                )
+            } else {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 280.dp)
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    bubbles.forEach { b ->
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(UIFieldFill)
+                                .padding(horizontal = 10.dp, vertical = 8.dp),
+                            verticalArrangement = Arrangement.spacedBy(3.dp),
+                        ) {
+                            Text(
+                                text = "第 ${b.day} 天 · ${b.scopeTag}",
+                                fontSize = 10.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = roleColor,
+                            )
+                            if (b.reasoning.isNotBlank()) {
+                                Text(
+                                    text = "思考：${b.reasoning}",
+                                    fontSize = 10.5.sp,
+                                    lineHeight = 15.sp,
+                                    color = UIFriendBarItemMetaColor,
+                                )
+                            }
+                            Text(
+                                text = b.text,
+                                fontSize = 12.sp,
+                                lineHeight = 17.sp,
+                                color = UIFriendBarTitleColor,
+                            )
+                        }
+                    }
+                }
+            }
+
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(UIRadiusControl))
+                    .background(UIFieldFill)
+                    .clickable(onClick = onDismiss)
+                    .padding(vertical = 10.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(text = "关闭", fontSize = 13.5.sp, fontWeight = FontWeight.Medium, color = UIFriendBarTitleColor)
+            }
+        }
+    }
 }

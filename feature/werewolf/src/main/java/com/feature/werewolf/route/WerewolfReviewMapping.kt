@@ -24,6 +24,7 @@ import com.ui.werewolf.data.UIWerewolfNightReport
 import com.ui.werewolf.data.UIWerewolfNightDetail
 import com.ui.werewolf.data.UIWerewolfReview
 import com.ui.werewolf.data.UIWerewolfRevealedSeat
+import com.ui.werewolf.data.UIWerewolfRoleAbility
 import com.ui.werewolf.data.UIWerewolfRoleGroup
 import com.ui.werewolf.data.UIWerewolfSpeechLine
 import com.ui.werewolf.data.UITokenSeatTotal
@@ -99,6 +100,7 @@ internal fun WerewolfUiState.toReview(
                 name = player.name,
                 avatarPath = avatars[player.id],
                 roleLabel = player.role.displayName + if (player.seat in sheriffSeats) "·警长" else "",
+                roleAbility = player.role.abilitySummary,
                 isSelf = player.seat == humanSeat,
                 alive = player.alive,
                 fate = fateOf(player),
@@ -346,6 +348,28 @@ internal fun WerewolfUiState.toReview(
     }
     val tokenTotal = tokenBySeat.fold(UITokenUsage()) { acc, row -> acc + row.usage }
 
+    val roleAbilities = game.players
+        .map { it.role }
+        .distinct()
+        .sortedBy { role ->
+            when {
+                role.isWerewolf -> 0
+                role.isGod -> 1
+                else -> 2
+            }
+        }
+        .map { role ->
+            UIWerewolfRoleAbility(
+                roleLabel = role.displayName,
+                kind = when {
+                    role.isWerewolf -> UIWerewolfGroupKind.WOLF
+                    role.isGod -> UIWerewolfGroupKind.GOD
+                    else -> UIWerewolfGroupKind.VILLAGER
+                },
+                ability = role.abilitySummary,
+            )
+        }
+
     return UIWerewolfReview(
         winnerLabel = "${winner.displayName}胜",
         wolfWon = winner == Faction.WEREWOLF,
@@ -356,6 +380,7 @@ internal fun WerewolfUiState.toReview(
         customPrompt = customPrompt?.takeIf { it.isNotBlank() },
         wolfStyleCard = game.wolfStyleSeed?.takeIf { it.isNotBlank() },
         groups = groups,
+        roleAbilities = roleAbilities,
         days = days,
         nights = nights,
         nightDetails = nightDetails,
