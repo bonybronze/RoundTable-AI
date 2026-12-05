@@ -607,7 +607,7 @@ class ClocktowerDirectorTest {
     }
 
     @Test
-    fun `私聊与公聊限时到来时不截断首轮发言与已建密室并提示爪牙保恶魔`() = runBlocking {
+    fun `私聊与公聊限时到来时不截断首轮发言与已建密室并写明胜负规则`() = runBlocking {
         val players = listOf(
             ClocktowerRole.WASHERWOMAN,
             ClocktowerRole.EMPATH,
@@ -627,7 +627,10 @@ class ClocktowerDirectorTest {
         val initial = ClocktowerTable(
             game = ClocktowerGame(day = 1, phase = ClocktowerPhase.DAY_WHISPER, players = players),
         )
-        var seat4SawDemonAlert = false
+        val sysPrompt = ClocktowerPrompt.buildSystemPrompt(initial.game, seat = 4)
+        assertTrue(sysPrompt.contains("【胜负与核心规则】"))
+        assertTrue(sysPrompt.contains("小恶魔死亡") && sysPrompt.contains("不超过 2 人") && sysPrompt.contains("圣徒"))
+        var sawVoteAlert = false
         val agents = players.associate { p ->
             p.seat to ClocktowerSeatAgent(
                 friendId = p.friendId,
@@ -666,9 +669,7 @@ class ClocktowerDirectorTest {
                                 else -> """{"target":null,"reason":"跳过"}"""
                             }
                             sys.contains("是否投出赞成处决票") -> {
-                                if (p.seat == 4 && user.contains("阵营警报")) {
-                                    seat4SawDemonAlert = true
-                                }
+                                if (user.contains("阵营警报")) sawVoteAlert = true
                                 if (p.seat != 5) """{"vote":true,"reason":"投票"}""" else """{"vote":false,"reason":"反对"}"""
                             }
                             sys.contains("target 可填 null") && actionPart.contains("提名阶段") ->
@@ -711,6 +712,6 @@ class ClocktowerDirectorTest {
             .mapNotNull { it.seat }
             .toSet()
         assertEquals("即使 1s 公聊计时器已到，第1轮全员仍应发完保底首轮言", setOf(1, 2, 3, 4, 5), day1PublicSpeakers)
-        assertTrue("投票询问爪牙(4号)投自家小恶魔(5号)时应当注入阵营警报提示", seat4SawDemonAlert)
+        assertFalse("投票时不再注入保恶魔保姆式提示", sawVoteAlert)
     }
 }

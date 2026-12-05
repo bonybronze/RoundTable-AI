@@ -1231,21 +1231,9 @@ class ClocktowerDirector(
         mustAbstain: Boolean,
     ): VoteDecision {
         val agent = agents.getValue(seat)
-        val voterPlayer = table.game.player(seat)
-        val nomineePlayer = table.game.player(nominee)
-        val evilHint = when {
-            voterPlayer.isEvil && nomineePlayer.isDemon && nominee != seat ->
-                "【阵营警报】被提名的 $nominee 号是你方【小恶魔】核心队友！一旦被处决极可能直接判负，除非刻意战略献祭或确定有红唇女郎接位，否则请投弃权（vote=false）保人。"
-            voterPlayer.isEvil && nomineePlayer.isEvil && nominee != seat ->
-                "【阵营提示】被提名的 $nominee 号是你方邪恶队友，请优先考虑弃权（vote=false）或谨慎权衡。"
-            else -> ""
-        }
-        val desc = buildString {
-            append("$nominator 号提名 $nominee 号上处决台，顺时针投票轮到你。")
-            append("当前已有 $yesSoFar 票赞成（至少需 $requiredVotes 票）；")
-            append(if (isGhost) "你已死亡，本次投赞成票将消耗全场唯一幽灵票。" else "请决定是否投赞成票。")
-            if (evilHint.isNotEmpty()) append(" $evilHint")
-        }
+        val desc = "$nominator 号提名 $nominee 号上处决台，顺时针投票轮到你。" +
+            "当前已有 $yesSoFar 票赞成（至少需 $requiredVotes 票）；" +
+            if (isGhost) "你已死亡，本次投赞成票将消耗全场唯一幽灵票。" else "请决定是否投赞成票。"
         val systemPrompt = ClocktowerPrompt.buildSystemPrompt(table.game, seat, agent.personaPrompt, customPrompt)
         val conv = ClocktowerPrompt.buildConversation(table, seat, desc)
         val spec = ClocktowerDecisions.voteSpec(mustAbstain)
