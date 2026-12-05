@@ -581,6 +581,7 @@ internal fun ClocktowerWhisperBanner(
     night: Boolean,
     textColor: Color,
     dimColor: Color,
+    onEnterSplitView: (() -> Unit)? = null,
 ) {
     val pair = state.activeWhisperPair
     val isPairing = pair == null && state.phaseLabel == "白天私聊" && state.running && !state.finished
@@ -641,6 +642,19 @@ internal fun ClocktowerWhisperBanner(
                 modifier = Modifier.weight(1f),
             )
             UIAvatar(name = pair.nameB, avatarPath = pair.avatarB, size = 24.dp, shape = CircleShape)
+            if (onEnterSplitView != null) {
+                Text(
+                    text = "分房",
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(50))
+                        .background(accent.copy(alpha = if (night) 0.24f else 0.14f))
+                        .clickable(onClick = onEnterSplitView)
+                        .padding(horizontal = 8.dp, vertical = 3.dp),
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = accent,
+                )
+            }
         }
     } else {
         val waiting = state.waiting

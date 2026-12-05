@@ -119,7 +119,10 @@ fun UIClocktowerTableScreen(
         mutableStateOf(if (hasAnySkin) ClocktowerCenterMode.SKIN_STAGE else ClocktowerCenterMode.MESSAGE_LIST)
     }
     var showRoundSpeeches by remember(rosterKey) { mutableStateOf(false) }
+    var preferSplitWhisper by remember(rosterKey, state.day) { mutableStateOf(true) }
     val effectiveCenterMode = resolveClocktowerCenterMode(hasAnySkin, selectedCenterMode)
+    val canSplitWhisper = isClocktowerWhisperSplitActive(state)
+    val whisperSplitActive = canSplitWhisper && preferSplitWhisper
 
     var showGrimoire by remember { mutableStateOf(false) }
     var inspectingSeat by remember { mutableStateOf<UIClocktowerSeat?>(null) }
@@ -166,12 +169,15 @@ fun UIClocktowerTableScreen(
                 textColor = textColor,
             )
 
-            ClocktowerWhisperBanner(
-                state = state,
-                night = night,
-                textColor = textColor,
-                dimColor = dimColor,
-            )
+            if (!whisperSplitActive) {
+                ClocktowerWhisperBanner(
+                    state = state,
+                    night = night,
+                    textColor = textColor,
+                    dimColor = dimColor,
+                    onEnterSplitView = if (canSplitWhisper) ({ preferSplitWhisper = true }) else null,
+                )
+            }
 
             if (state.showThinking && !state.spectating && state.running && !state.finished) {
                 ClocktowerCheatStrip(night = night)
@@ -190,26 +196,43 @@ fun UIClocktowerTableScreen(
                 ClocktowerErrorStrip(message = state.error, night = night)
             }
 
-            ClocktowerSeatColumns(
-                state = state,
-                night = night,
-                textColor = textColor,
-                dimColor = dimColor,
-                surface = glassSurface,
-                anchors = seatAnchors,
-                manualMarks = manualMarks,
-                onSeatClick = { inspectingSeat = it },
-                selectedCenterMode = effectiveCenterMode,
-                onCenterModeChange = { mode ->
-                    selectedCenterMode = mode
-                    if (mode == ClocktowerCenterMode.MESSAGE_LIST) showRoundSpeeches = false
-                },
-                showRoundSpeeches = showRoundSpeeches,
-                onToggleRoundSpeeches = { showRoundSpeeches = !showRoundSpeeches },
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxWidth(),
-            )
+            if (whisperSplitActive) {
+                ClocktowerWhisperSplitBoard(
+                    state = state,
+                    night = night,
+                    textColor = textColor,
+                    dimColor = dimColor,
+                    surface = glassSurface,
+                    anchors = seatAnchors,
+                    manualMarks = manualMarks,
+                    onSeatClick = { inspectingSeat = it },
+                    onSwitchToFullTable = { preferSplitWhisper = false },
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth(),
+                )
+            } else {
+                ClocktowerSeatColumns(
+                    state = state,
+                    night = night,
+                    textColor = textColor,
+                    dimColor = dimColor,
+                    surface = glassSurface,
+                    anchors = seatAnchors,
+                    manualMarks = manualMarks,
+                    onSeatClick = { inspectingSeat = it },
+                    selectedCenterMode = effectiveCenterMode,
+                    onCenterModeChange = { mode ->
+                        selectedCenterMode = mode
+                        if (mode == ClocktowerCenterMode.MESSAGE_LIST) showRoundSpeeches = false
+                    },
+                    showRoundSpeeches = showRoundSpeeches,
+                    onToggleRoundSpeeches = { showRoundSpeeches = !showRoundSpeeches },
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth(),
+                )
+            }
 
             if (state.finished) {
                 ClocktowerReviewDock(

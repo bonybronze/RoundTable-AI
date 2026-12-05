@@ -196,4 +196,32 @@ class ClocktowerStageAndThinkingTest {
         val speech = UIClocktowerBubble("3", 2, 1, "1号", kind = UIClocktowerBubbleKind.SPEECH, text = "3号玩家倒下了，我要盘一下。")
         assertNull(parseClocktowerKeyEvent(speech))
     }
+
+    @Test
+    fun `私聊分房网格按配对拆分小窗并隔离旁人房间内容`() {
+        val state = baseState(seats = seats(total = 9, skinnedSeat = 2)).copy(
+            phaseLabel = "白天私聊",
+            spectating = false,
+            selfSeat = 1,
+            whisperPairsToday = listOf(1 to 5, 2 to 6, 3 to 7, 4 to 8),
+        )
+        assertTrue(isClocktowerWhisperSplitActive(state))
+        val partition = partitionClocktowerWhisperRooms(state.whisperPairsToday, state.seats)
+        assertEquals(4, partition.rooms.size)
+        assertEquals(2, partition.rows.size)
+        assertEquals(2, partition.rows[0].size)
+        assertEquals(2, partition.rows[1].size)
+        assertEquals(listOf(9), partition.unpaired.map { it.seat })
+
+        assertTrue(canSeeClocktowerWhisperRoom(state, partition.rooms[0]))
+        assertFalse(canSeeClocktowerWhisperRoom(state, partition.rooms[1]))
+        assertTrue(canSeeClocktowerWhisperRoom(state.copy(spectating = true), partition.rooms[1]))
+
+        val bubbles = listOf(
+            UIClocktowerBubble("w1", 1, 1, "1号", kind = UIClocktowerBubbleKind.WHISPER, scopeTag = "私聊 1↔5", text = "我是洗衣妇"),
+            UIClocktowerBubble("w2", 1, 2, "2号", kind = UIClocktowerBubbleKind.WHISPER, scopeTag = "私聊 2↔6", text = "我们悄悄对一下"),
+        )
+        val room1Msgs = filterClocktowerRoomWhispers(bubbles, day = 1, room = partition.rooms[0])
+        assertEquals(listOf("w1"), room1Msgs.map { it.id })
+    }
 }
