@@ -933,4 +933,153 @@ class ClocktowerDirectorTest {
         }
         assertEquals(1, seat3Whispers.size)
     }
+
+    @Test
+    fun `sanitizeClocktowerSpeech 正确剥离控制标签与系统历史前缀并保留真实发言`() {
+        assertEquals(
+            "1号守鸦人，白天没信息。",
+            sanitizeClocktowerSpeech(
+                raw = "<thinking_mode>extended</thinking_mode>\n\n1号守鸦人，白天没信息。",
+                seat = 8,
+                name = "小恬",
+            ),
+        )
+        assertEquals(
+            "8号已死，幽灵票只有一枚。",
+            sanitizeClocktowerSpeech(
+                raw = "说书人已结算你的发言。当前局面记录如下：\n\n第2天(广场公聊) [8号 小恬]：8号已死，幽灵票只有一枚。",
+                seat = 8,
+                name = "小恬",
+            ),
+        )
+        assertEquals(
+            "夜之魔女的账本从不落空。",
+            sanitizeClocktowerSpeech(
+                raw = "<think>内心盘算一下</think>\n**10号 夜澄·广场插话：** 夜之魔女的账本从不落空。",
+                seat = 10,
+                name = "夜澄",
+            ),
+        )
+    }
+
+    @Test
+    fun `自由发言超时准确记录到TablePacing并通过关思考收尾恢复真实发言`() = runBlocking {
+        val players = listOf(
+            ClocktowerRole.WASHERWOMAN,
+            ClocktowerRole.EMPATH,
+            ClocktowerRole.SOLDIER,
+            ClocktowerRole.POISONER,
+            ClocktowerRole.IMP,
+        ).mapIndexed { idx, role ->
+            ClocktowerPlayer(
+                seat = idx + 1,
+                friendId = "f${idx + 1}",
+                name = "P${idx + 1}",
+                trueRole = role,
+                effectiveRole = role,
+                apparentRole = role,
+            )
+        }
+        val initial = ClocktowerTable(
+            game = ClocktowerGame(
+                day = 1,
+                phase = ClocktowerPhase.FIRST_NIGHT,
+                players = players,
+                demonBluffs = listOf(ClocktowerRole.CHEF, ClocktowerRole.MONK, ClocktowerRole.MAYOR),
+            ),
+        )
+        var concludeCalled = false
+        val agents = players.associate { p ->
+            p.seat to ClocktowerSeatAgent(
+                friendId = p.friendId,
+                model = "mock",
+                thinkingEnabled = p.seat == 1,
+                ai = object : IAI {
+                    override var brandName = "测试"
+                    override var company = "测试"
+                    override var modelSet = mutableSetOf<String>()
+                    override val supportsJsonMode: Boolean = true
+                    override suspend fun requestModel() = Unit
+                    @Suppress("DEPRECATION")
+                    override suspend fun chat(message: String, model: String) =
+                        chat(listOf(ChatMessage.user(message)), model)
+
+                    override suspend fun chat(
+                        messages: List<ChatMessage>,
+                        model: String,
+                        systemPrompt: String?,
+                        enableThinking: Boolean,
+                        jsonMode: Boolean,
+                        webSearch: Boolean,
+                    ): String {
+                        val sys = systemPrompt.orEmpty()
+                        val lastUser = messages.lastOrNull()?.content.orEmpty()
+                        if (!jsonMode && lastUser.contains("思考时间到此为止")) {
+                            concludeCalled = true
+                            assertFalse("收尾请求必须关闭思考", enableThinking)
+                            return "我经过推理认为 5 号最可疑，建议今天优先处决 5 号。"
+                        }
+                        if (!jsonMode && !sys.contains("【输出要求】")) {
+                            return "我是 ${p.seat} 号，支持投 5 号。"
+                        }
+                        val actionPart = sys.substringAfterLast("行动说明：", "")
+                        return when {
+                            sys.contains("target 必须是整数") -> {
+                                val nums = Regex("""只能从以下座位号中选择：([0-9, ]+)""").find(sys)?.groupValues?.get(1)
+                                    ?.split(",")?.mapNotNull { it.trim().toIntOrNull() }.orEmpty()
+                                """{"target":${nums.firstOrNull { it != p.seat } ?: 1},"reason":"测试"}"""
+                            }
+                            sys.contains("target 可填 null") && actionPart.contains("自由私聊") ->
+                                """{"target":null,"reason":"直接公聊"}"""
+                            sys.contains("target 可填 null") && actionPart.contains("提名阶段") ->
+                                if (p.seat == 1) """{"target":5,"reason":"提名5号"}""" else """{"target":null,"reason":"弃权"}"""
+                            sys.contains("是否投出赞成处决票") ->
+                                if (p.seat != 5) """{"vote":true,"reason":"赞成"}""" else """{"vote":false,"reason":"反对"}"""
+                            else -> """{"target":null,"reason":"跳过"}"""
+                        }
+                    }
+
+                    override fun chatStream(
+                        messages: List<ChatMessage>,
+                        model: String,
+                        systemPrompt: String?,
+                        enableThinking: Boolean,
+                        jsonMode: Boolean,
+                        webSearch: Boolean,
+                    ): Flow<ChatDelta> = flow {
+                        val sys = systemPrompt.orEmpty()
+                        if (p.seat == 1 && !jsonMode && !sys.contains("【输出要求】") && enableThinking) {
+                            emit(ChatDelta(reasoning = "正在深度排查场上每位玩家的逻辑矛盾，怀疑5号可能是小恶魔……"))
+                            delay(500L)
+                            emit(ChatDelta(content = "太晚才出来的正文"))
+                        } else {
+                            emit(ChatDelta(content = chat(messages, model, systemPrompt, enableThinking, jsonMode, webSearch)))
+                        }
+                    }
+                },
+            )
+        }
+        val pacing = TablePacing(TableTurnLimit.FAST, disableAfterConsecutiveTimeouts = 1).apply {
+            overrideSpeechMs = 120L
+            overrideConcludeMs = 2_000L
+        }
+        val director = ClocktowerDirector(
+            agents = agents,
+            random = Random(9),
+            pacing = pacing,
+            streamIntervalMs = 0L,
+            duskPauseMs = 0L,
+            whisperDurationMs = 5_000L,
+        )
+        val endTable = director.play(initial)
+        assertTrue(endTable.game.isFinished)
+        assertTrue("应当触发思考收尾请求", concludeCalled)
+        assertTrue("自由发言超时应当记入 TablePacing", (pacing.timings.value[1]?.timeouts ?: 0) >= 1)
+        assertTrue("超时达阈值后应当自动关闭 1 号思考", 1 in pacing.allThinkingOff)
+        val seat1Speeches = endTable.transcript.filter { it.seat == 1 && it.kind == ClocktowerMsgKind.SPEECH }
+        assertTrue(
+            "收尾后的发言应当保留真实推理结论而非退化兜底句",
+            seat1Speeches.any { it.text.contains("5 号最可疑") },
+        )
+    }
 }

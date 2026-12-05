@@ -2,6 +2,8 @@ package com.feature.clocktower.engine
 
 import com.core.ai.isTimeoutLike
 import com.core.ai.model.ChatMessage
+import com.core.ai.model.ChatReply
+import com.core.ai.model.ThinkTagSplitter
 import com.core.ai.model.TokenCounter
 import com.core.ai.model.TokenUsage
 import com.core.ai.structured.StructuredOutcome
@@ -25,6 +27,7 @@ import com.feature.clocktower.prompt.ClocktowerPrompt
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
@@ -1308,9 +1311,13 @@ class ClocktowerDirector(
         val started = clock()
         var holdsBubble = false
         var lastPush = 0L
+        var latestReasoning = ""
+        var timedOut = false
+        var nudged = false
 
         val pushReasoning: (suspend (String) -> Unit)? = if (thinking) {
             { reasoning ->
+                latestReasoning = reasoning
                 if (!holdsBubble) holdsBubble = bubbleCoordinator.claim(seat)
                 if (holdsBubble) {
                     val now = System.currentTimeMillis()
@@ -1324,8 +1331,16 @@ class ClocktowerDirector(
             null
         }
 
-        val outcome: StructuredOutcome<T> = try {
-            val exec: suspend () -> StructuredOutcome<T> = {
+        val initialOutcome: StructuredOutcome<T>? = try {
+            runWithLimitAndNudge(
+                limitMs = limitMs,
+                startNudge = startNudge,
+                skipNudgeWatch = batchNudged,
+                onTimedOutOrNudged = { tOut, nOut ->
+                    timedOut = tOut
+                    nudged = nOut
+                },
+            ) {
                 agent.ai.decide(
                     messages = messages,
                     model = agent.model,
@@ -1336,15 +1351,11 @@ class ClocktowerDirector(
                     onReasoning = pushReasoning,
                 )
             }
-            if (limitMs > 0L) {
-                withTimeoutOrNull(limitMs) { exec() } ?: StructuredOutcome(fallback(), attempts = 1, usedFallback = true, timedOut = true)
-            } else {
-                exec()
-            }
         } catch (t: Throwable) {
             if (t is CancellationException) throw t
             if (t.isTimeoutLike()) {
-                StructuredOutcome(fallback(), attempts = 1, usedFallback = true, timedOut = true)
+                timedOut = true
+                null
             } else {
                 throw t
             }
@@ -1352,8 +1363,34 @@ class ClocktowerDirector(
             bubbleCoordinator.clearAndRelease(seat, holdsBubble) { onLive(null) }
         }
 
+        var outcome = initialOutcome ?: StructuredOutcome(
+            value = fallback(),
+            reasoning = latestReasoning.trim(),
+            attempts = 1,
+            usedFallback = true,
+            timedOut = timedOut || nudged,
+        )
+        val needConclude = (outcome.timedOut || nudged) &&
+            !batchNudged &&
+            thinking &&
+            latestReasoning.isNotBlank()
+        if (needConclude) {
+            concludeDecision(
+                agent = agent,
+                messages = messages,
+                systemPrompt = systemPrompt,
+                spec = spec,
+                fallback = fallback,
+                accumulatedReasoning = latestReasoning,
+                timedOut = outcome.timedOut,
+                nudged = nudged,
+            )?.let { concluded ->
+                outcome = concluded.copy(usage = outcome.usage.plus(concluded.usage))
+            }
+        }
+
         val elapsed = clock() - started
-        if (outcome.timedOut) {
+        if (outcome.timedOut || nudged) {
             pacing.recordTimeout(seat, elapsed, TurnKind.DECISION, hidden = table.game.phase.isNight)
         } else {
             pacing.record(seat, elapsed, TurnKind.DECISION, timedOut = false, hidden = table.game.phase.isNight)
@@ -1377,7 +1414,8 @@ class ClocktowerDirector(
             onHumanRequest(humanRequest)
             try {
                 val reply = agent.ai.chat(messages, agent.model, systemPrompt, false, false, false)
-                return SpeechReply(reply.trim().ifEmpty { "我先过一轮，继续听大家聊。" })
+                val clean = sanitizeClocktowerSpeech(reply, seat, player.name)
+                return SpeechReply(clean.ifEmpty { "我先过一轮，继续听大家聊。" })
             } finally {
                 onHumanRequest(null)
             }
@@ -1391,9 +1429,21 @@ class ClocktowerDirector(
         var holdsBubble = false
         var lastPush = 0L
         val speechMs = pacing.limitMs(TurnKind.SPEECH)
+        val startNudge = pacing.nudgeEpoch.value
+        val isHidden = isWhisper || table.game.phase.isNight
+        var timedOut = false
+        var nudged = false
+        var cutReasoningByDegeneration = false
 
         try {
-            val streamJob: suspend () -> Unit = {
+            runWithLimitAndNudge(
+                limitMs = speechMs,
+                startNudge = startNudge,
+                onTimedOutOrNudged = { tOut, nOut ->
+                    timedOut = tOut
+                    nudged = nOut
+                },
+            ) {
                 agent.ai.chatStream(messages, agent.model, systemPrompt, thinking, false, false)
                     .takeWhile { delta ->
                         if (delta.content.isNotEmpty()) content.append(delta.content)
@@ -1404,6 +1454,7 @@ class ClocktowerDirector(
                             return@takeWhile false
                         }
                         if (content.isEmpty() && SpeechDegeneration.cutReasoningIndex(reasoning) != null) {
+                            cutReasoningByDegeneration = true
                             return@takeWhile false
                         }
                         true
@@ -1430,18 +1481,10 @@ class ClocktowerDirector(
                         }
                     }
             }
-            if (speechMs > 0L) {
-                withTimeoutOrNull(speechMs) { streamJob() }
-            } else {
-                streamJob()
-            }
-            val isHidden = isWhisper || table.game.phase.isNight
-            pacing.record(seat, clock() - started, TurnKind.SPEECH, timedOut = false, hidden = isHidden)
         } catch (t: Throwable) {
             if (t is CancellationException) throw t
             if (t.isTimeoutLike()) {
-                val isHidden = isWhisper || table.game.phase.isNight
-                pacing.recordTimeout(seat, clock() - started, TurnKind.SPEECH, hidden = isHidden)
+                timedOut = true
             } else if (content.isEmpty()) {
                 throw t
             }
@@ -1449,7 +1492,33 @@ class ClocktowerDirector(
             bubbleCoordinator.clearAndRelease(seat, holdsBubble) { onLive(null) }
         }
 
-        val finalText = content.toString().trim().ifEmpty {
+        val elapsed = clock() - started
+        if (timedOut || nudged) {
+            pacing.recordTimeout(seat, elapsed, TurnKind.SPEECH, hidden = isHidden)
+        } else {
+            pacing.record(seat, elapsed, TurnKind.SPEECH, timedOut = false, hidden = isHidden)
+        }
+
+        val concluded = if (
+            content.isEmpty() &&
+            reasoning.isNotBlank() &&
+            (timedOut || nudged || cutReasoningByDegeneration)
+        ) {
+            concludeSpeech(agent, messages, systemPrompt, reasoning.toString())?.let { reply ->
+                usage = usage.plus(reply.usage)
+                reply.text
+            }
+        } else {
+            null
+        }
+
+        val raw = when {
+            content.isNotBlank() -> content.toString()
+            !concluded.isNullOrBlank() -> concluded
+            else -> ""
+        }
+        val cleaned = sanitizeClocktowerSpeech(raw, seat, player.name)
+        val finalText = cleaned.ifEmpty {
             if (isWhisper) "我先留意大家的发言节奏，晚点再聊。" else "我这轮先听大家怎么盘逻辑。"
         }
         val estUsage = if (usage.total > 0) {
@@ -1460,6 +1529,142 @@ class ClocktowerDirector(
             TableTokenUsage(input = inEst, output = outEst, estimated = true)
         }
         return SpeechReply(text = finalText, reasoning = reasoning.toString().trim(), usage = estUsage)
+    }
+
+    private suspend fun <T> runWithLimitAndNudge(
+        limitMs: Long,
+        startNudge: Long,
+        skipNudgeWatch: Boolean = false,
+        onTimedOutOrNudged: (timedOut: Boolean, nudged: Boolean) -> Unit,
+        block: suspend () -> T,
+    ): T? = coroutineScope {
+        var timedOut = false
+        var nudged = false
+        var workerDone = false
+        val worker = async {
+            try {
+                block()
+            } finally {
+                workerDone = true
+            }
+        }
+        val watcher = if (skipNudgeWatch) {
+            null
+        } else {
+            launch {
+                pacing.nudgeEpoch.first { it > startNudge }
+                if (!workerDone) {
+                    nudged = true
+                    worker.cancel()
+                }
+            }
+        }
+        try {
+            if (limitMs > 0L) {
+                val res = withTimeoutOrNull(limitMs) { worker.await() }
+                if (res == null && !nudged) {
+                    timedOut = true
+                    worker.cancel()
+                }
+                res
+            } else {
+                worker.await()
+            }
+        } catch (cancelled: CancellationException) {
+            if (!currentCoroutineContext().isActive) throw cancelled
+            if (nudged || timedOut) null else throw cancelled
+        } finally {
+            watcher?.cancel()
+            onTimedOutOrNudged(timedOut, nudged)
+        }
+    }
+
+    private suspend fun concludeSpeech(
+        agent: ClocktowerSeatAgent,
+        messages: List<ChatMessage>,
+        systemPrompt: String,
+        accumulatedReasoning: String,
+    ): ChatReply? {
+        val concludeMessages = buildConcludeMessages(
+            messages = messages,
+            accumulatedReasoning = accumulatedReasoning,
+            directive = "思考时间到此为止，不要再继续分析或纠结，请立刻直接说出你的最终发言。",
+        )
+        val concludeMs = pacing.overrideConcludeMs ?: CONCLUDE_TIMEOUT_MS
+        return runCatching {
+            withTimeoutOrNull(concludeMs) {
+                agent.ai.chatWithUsage(
+                    messages = concludeMessages,
+                    model = agent.model,
+                    systemPrompt = systemPrompt,
+                    enableThinking = false,
+                    jsonMode = false,
+                    webSearch = false,
+                )
+            }
+        }.getOrElse { error ->
+            if (error is CancellationException) throw error
+            null
+        }
+    }
+
+    private suspend fun <T> concludeDecision(
+        agent: ClocktowerSeatAgent,
+        messages: List<ChatMessage>,
+        systemPrompt: String,
+        spec: StructuredSpec<T>,
+        fallback: () -> T,
+        accumulatedReasoning: String,
+        timedOut: Boolean,
+        nudged: Boolean,
+    ): StructuredOutcome<T>? {
+        val concludeMessages = buildConcludeMessages(
+            messages = messages,
+            accumulatedReasoning = accumulatedReasoning,
+            directive = "思考到此为止，不要再继续分析，请立刻直接输出符合要求的 JSON 决定。",
+        )
+        val concludeMs = pacing.overrideConcludeMs ?: CONCLUDE_TIMEOUT_MS
+        return runCatching {
+            withTimeoutOrNull(concludeMs) {
+                agent.ai.decide(
+                    messages = concludeMessages,
+                    model = agent.model,
+                    spec = spec,
+                    fallback = fallback,
+                    systemPrompt = systemPrompt,
+                    enableThinking = false,
+                    maxAttempts = 2,
+                    onReasoning = null,
+                    webSearch = false,
+                )
+            }
+        }.getOrElse { error ->
+            if (error is CancellationException) throw error
+            null
+        }?.let { res ->
+            res.copy(
+                reasoning = res.reasoning.ifBlank { accumulatedReasoning },
+                timedOut = timedOut || nudged || res.timedOut,
+            )
+        }
+    }
+
+    private fun buildConcludeMessages(
+        messages: List<ChatMessage>,
+        accumulatedReasoning: String,
+        directive: String,
+    ): List<ChatMessage> = buildList {
+        addAll(messages)
+        val tail = accumulatedReasoning.trim().takeLast(CONCLUDE_REASONING_CHARS)
+        if (tail.isNotEmpty() && messages.lastOrNull()?.role != ChatMessage.ASSISTANT) {
+            add(ChatMessage.assistant(tail))
+        }
+        add(ChatMessage.user(directive))
+    }
+
+    private companion object {
+        private const val CONCLUDE_REASONING_CHARS = 1200
+        private const val CONCLUDE_TIMEOUT_MS = 18_000L
     }
 
     private fun ClocktowerTable.appendStoryteller(text: String): ClocktowerTable = append(
@@ -1504,4 +1709,34 @@ class ClocktowerDirector(
         }.decide(emptyList(), "", this, { error("parse") }, maxAttempts = 1)
         return outcome.value
     }
+}
+
+private val LEADING_THINKING_MODE_REGEX = Regex("""(?is)^\s*<thinking_mode>.*?(?:</thinking_mode>|\n|$)""")
+private val LEADING_SYSTEM_ECHO_REGEX = Regex(
+    """^(?:说书人已结算你的发言[。！!]?\s*|当前局面记录如下[：:]?\s*|第\s*\d+\s*天\([^)]*\)\s*(?:\[[^\]]+\]\s*[：:]\s*)?)""",
+)
+
+/**
+ * 清洗模型正文开头可能带出的控制标签、系统历史记录前缀与重复说话人前缀。
+ */
+internal fun sanitizeClocktowerSpeech(
+    raw: String,
+    seat: Int,
+    name: String,
+): String {
+    var text = ThinkTagSplitter.strip(raw.trim())
+    text = LEADING_THINKING_MODE_REGEX.replaceFirst(text, "")
+    text = ThinkTagSplitter.strip(text.trimStart())
+    val escapedSeat = Regex.escape(seat.toString())
+    val escapedName = Regex.escape(name.trim())
+    val speakerPrefixRegex = Regex(
+        """^(?:\*{0,2}\s*)?(?:\[?\s*${escapedSeat}\s*号(?:\s*[·•・\s]\s*${escapedName})?(?:\s*[·•・]\s*(?:广场公聊|广场插话|私聊|提名|投票))?\s*\]?|「${escapedName}」|${escapedName})\s*(?:\*{0,2}\s*[：:]\s*\*{0,2})\s*""",
+    )
+    repeat(4) {
+        val before = text
+        text = LEADING_SYSTEM_ECHO_REGEX.replaceFirst(text.trimStart(), "")
+        text = speakerPrefixRegex.replaceFirst(text.trimStart(), "")
+        if (text == before) return@repeat
+    }
+    return text.trim().removeSurrounding("\"")
 }

@@ -53,7 +53,7 @@ object ClocktowerPrompt {
                 if (game.demonBluffs.isNotEmpty()) {
                     appendLine("不在场的三个善良伪装身份（可安全对跳认领）：${game.demonBluffs.joinToString("、") { it.zhName }}")
                 }
-                appendLine("策略提示：白天积极在私聊与公聊中伪装成不在场的镇民身份，制造混乱并保护小恶魔（或适时传位给红唇女郎/爪牙）。")
+                appendLine("策略与保密硬规：白天无论私聊或公聊，严禁以任何形式（含唱歌、写诗、暗号）说出“保护小恶魔”或直接点名恶魔/爪牙队友；始终只用伪装好的善良身份与口吻暗中配合、制造混乱。")
             } else {
                 appendLine()
                 appendLine("【善良阵营策略】")
@@ -91,6 +91,7 @@ object ClocktowerPrompt {
      */
     fun buildConversation(table: ClocktowerTable, seat: Int, taskPrompt: String): List<ChatMessage> {
         val visible = table.transcriptFor(seat).takeLast(36)
+        val me = table.game.player(seat)
         val historyText = if (visible.isEmpty()) {
             "（暂无前序公开或私密对话记录）"
         } else {
@@ -103,6 +104,7 @@ object ClocktowerPrompt {
                 $historyText
 
                 【当前轮到你的行动要求】
+                你是 ${me.seat} 号「${me.name}」（自认身份：【${me.apparentRole.zhName}】）。请直接以你自己的第一人称回答，不要冒充他人身份，不要复述“说书人已结算”“第X天(…) [X号]：”等记录前缀，也不要输出思考标签。
                 $taskPrompt
                 """.trimIndent(),
             ),
