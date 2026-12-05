@@ -398,4 +398,34 @@ class ClocktowerStageAndThinkingTest {
         assertFalse(isClocktowerWhisperSplitActive(allLeft))
         assertTrue(visibleClocktowerWhisperRooms(allLeft).isEmpty())
     }
+
+    @Test
+    fun `对决消息流将连续投票聚合为紧凑卡片并提取被提名座位且隔离多次提名`() {
+        val bubbles = listOf(
+            UIClocktowerBubble("n1", 1, null, null, kind = UIClocktowerBubbleKind.NOMINATION, scopeTag = "提名投票", text = "1 号提名了 5 号上处决台（至少需要 3 票才能暂列处决席）。"),
+            UIClocktowerBubble("s1", 1, 1, "1号", kind = UIClocktowerBubbleKind.SPEECH, scopeTag = "提名投票", text = "5号像恶魔"),
+            UIClocktowerBubble("v1", 1, 2, "2号", kind = UIClocktowerBubbleKind.VOTE, scopeTag = "提名投票", text = "投赞成票（当前累计 1/3 票）"),
+            UIClocktowerBubble("v2", 1, 3, "3号", kind = UIClocktowerBubbleKind.VOTE, scopeTag = "提名投票", text = "弃权（当前累计 1/3 票）"),
+            UIClocktowerBubble("st1", 1, null, null, kind = UIClocktowerBubbleKind.STORYTELLER, scopeTag = "说书人", text = "未过半，无人登上处决台"),
+            UIClocktowerBubble("n2", 1, null, null, kind = UIClocktowerBubbleKind.NOMINATION, scopeTag = "提名投票", text = "2 号提名了 4 号上处决台（至少需要 3 票才能暂列处决席）。"),
+            UIClocktowerBubble("v3", 1, 5, "5号", kind = UIClocktowerBubbleKind.VOTE, scopeTag = "提名投票", text = "投出唯一幽灵赞成票（当前累计 1/3 票）"),
+            UIClocktowerBubble("v4", 2, 1, "1号", kind = UIClocktowerBubbleKind.VOTE, scopeTag = "提名投票", text = "投赞成票（当前累计 1/2 票）"),
+        )
+        val grouped = groupClocktowerTableBubbles(bubbles)
+        assertEquals(7, grouped.size)
+        assertTrue(grouped[0] is ClocktowerTableFeedItem.Single)
+        assertTrue(grouped[1] is ClocktowerTableFeedItem.Single)
+        val g1 = grouped[2] as ClocktowerTableFeedItem.VoteGroup
+        assertEquals(5, g1.nomineeSeat)
+        assertEquals(2, g1.votes.size)
+        assertTrue(grouped[3] is ClocktowerTableFeedItem.Single)
+        assertTrue(grouped[4] is ClocktowerTableFeedItem.Single)
+        val g2 = grouped[5] as ClocktowerTableFeedItem.VoteGroup
+        assertEquals(4, g2.nomineeSeat)
+        assertEquals(1, g2.votes.size)
+        val g3 = grouped[6] as ClocktowerTableFeedItem.VoteGroup
+        assertEquals(2, g3.day)
+        assertNull(g3.nomineeSeat)
+        assertEquals(1, g3.votes.size)
+    }
 }

@@ -6,6 +6,8 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -67,6 +69,70 @@ private data class ClocktowerBubbleStyle(
     val accent: Color,
 )
 
+internal sealed interface ClocktowerTableFeedItem {
+    val id: String
+
+    data class Single(val bubble: UIClocktowerBubble) : ClocktowerTableFeedItem {
+        override val id: String get() = bubble.id
+    }
+
+    data class VoteGroup(
+        val day: Int,
+        val nomineeSeat: Int?,
+        val votes: List<UIClocktowerBubble>,
+    ) : ClocktowerTableFeedItem {
+        override val id: String get() = "tvg-$day-${votes.first().id}"
+    }
+}
+
+private val NOMINATION_TARGET_REGEX = Regex("""提名了?\s*(\d+)\s*号""")
+
+internal fun groupClocktowerTableBubbles(
+    bubbles: List<UIClocktowerBubble>,
+): List<ClocktowerTableFeedItem> {
+    if (bubbles.isEmpty()) return emptyList()
+    val result = mutableListOf<ClocktowerTableFeedItem>()
+    var latestNomineeSeat: Int? = null
+    var latestNomineeDay = -1
+    var i = 0
+    while (i < bubbles.size) {
+        val current = bubbles[i]
+        if (current.kind == UIClocktowerBubbleKind.VOTE) {
+            val grouped = mutableListOf(current)
+            var j = i + 1
+            while (j < bubbles.size) {
+                val next = bubbles[j]
+                if (next.kind == UIClocktowerBubbleKind.VOTE && next.day == current.day) {
+                    grouped += next
+                    j++
+                } else {
+                    break
+                }
+            }
+            result += ClocktowerTableFeedItem.VoteGroup(
+                day = current.day,
+                nomineeSeat = latestNomineeSeat.takeIf { latestNomineeDay == current.day },
+                votes = grouped,
+            )
+            latestNomineeSeat = null
+            i = j
+        } else {
+            if (current.kind == UIClocktowerBubbleKind.NOMINATION) {
+                val parsed = NOMINATION_TARGET_REGEX.find(current.text)?.groupValues?.get(1)?.toIntOrNull()
+                if (parsed != null) {
+                    latestNomineeSeat = parsed
+                    latestNomineeDay = current.day
+                }
+            } else if (current.day != latestNomineeDay) {
+                latestNomineeSeat = null
+            }
+            result += ClocktowerTableFeedItem.Single(current)
+            i++
+        }
+    }
+    return result
+}
+
 @Composable
 internal fun ClocktowerMessageList(
     state: UIClocktowerTableState,
@@ -103,17 +169,20 @@ internal fun ClocktowerMessageList(
     val visibleBubbles = remember(roundFiltered, hiddenBubbleId) {
         if (hiddenBubbleId == null) roundFiltered else roundFiltered.filterNot { it.id == hiddenBubbleId }
     }
+    val feedItems = remember(visibleBubbles) {
+        groupClocktowerTableBubbles(visibleBubbles)
+    }
     val streamBucket = (visibleLive?.content?.length ?: 0) / 60
 
-    LaunchedEffect(visibleBubbles.size, visibleLive?.seat, visibleLive?.content?.isNotBlank(), visibleWaiting?.key, visibleWaiting?.done, streamBucket) {
+    LaunchedEffect(visibleBubbles.size, feedItems.size, visibleLive?.seat, visibleLive?.content?.isNotBlank(), visibleWaiting?.key, visibleWaiting?.done, streamBucket) {
         val extra = if (visibleLive != null || visibleWaiting != null) 1 else 0
-        val last = visibleBubbles.lastIndex + extra
+        val last = feedItems.lastIndex + extra
         if (last >= 0) {
             listState.scrollToItem(last)
         }
     }
 
-    if (visibleBubbles.isEmpty() && visibleLive == null && visibleWaiting == null) {
+    if (feedItems.isEmpty() && visibleLive == null && visibleWaiting == null) {
         if (!hasActiveSpotlight) {
             Box(modifier = modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
                 Text(
@@ -137,14 +206,26 @@ internal fun ClocktowerMessageList(
         contentPadding = PaddingValues(horizontal = 9.dp, vertical = 9.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        items(visibleBubbles, key = { it.id }) { bubble ->
-            ClocktowerBubbleRow(
-                bubble = bubble,
-                night = night,
-                textColor = textColor,
-                dimColor = dimColor,
-                surface = surface,
-            )
+        items(feedItems, key = { it.id }) { item ->
+            when (item) {
+                is ClocktowerTableFeedItem.VoteGroup -> {
+                    ClocktowerVoteGroupCard(
+                        group = item,
+                        night = night,
+                        textColor = textColor,
+                        dimColor = dimColor,
+                    )
+                }
+                is ClocktowerTableFeedItem.Single -> {
+                    ClocktowerBubbleRow(
+                        bubble = item.bubble,
+                        night = night,
+                        textColor = textColor,
+                        dimColor = dimColor,
+                        surface = surface,
+                    )
+                }
+            }
         }
         if (visibleLive != null) {
             item(key = "__ct_live__") {
@@ -576,6 +657,135 @@ private fun ClocktowerWaitingCard(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun ClocktowerVoteGroupCard(
+    group: ClocktowerTableFeedItem.VoteGroup,
+    night: Boolean,
+    textColor: Color,
+    dimColor: Color,
+) {
+    val parsed = remember(group.votes) {
+        group.votes.map { it to parseClocktowerVoteEntry(it) }
+    }
+    val yesCount = parsed.count { it.second.isYes }
+    val abstainCount = parsed.size - yesCount
+    val reqVotes = parsed.firstNotNullOfOrNull { it.second.requiredVotes }
+    val reachedLine = reqVotes != null && yesCount >= reqVotes
+    val accent = if (reachedLine) {
+        UITableTokens.VoteRed
+    } else if (night) {
+        Color(0xFFE5B869)
+    } else {
+        Color(0xFFB36219)
+    }
+    val cardShape = RoundedCornerShape(12.dp)
+    val cardBg = if (night) Color(0xD92B1918) else Color(0xF2FFF5F3)
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(cardShape)
+            .background(cardBg)
+            .border(0.7.dp, accent.copy(alpha = if (night) 0.42f else 0.28f), cardShape)
+            .padding(horizontal = 10.dp, vertical = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            val titlePrefix = group.nomineeSeat?.let { "投${it}号" } ?: "处决投票"
+            val lineSuffix = if (reachedLine) {
+                "（达${reqVotes}票线）"
+            } else {
+                reqVotes?.let { "（需${it}票）" }.orEmpty()
+            }
+            Text(
+                text = "$titlePrefix · ${yesCount}赞/${abstainCount}弃$lineSuffix",
+                modifier = Modifier
+                    .weight(1f, fill = false)
+                    .clip(RoundedCornerShape(50))
+                    .background(accent.copy(alpha = if (night) 0.24f else 0.12f))
+                    .border(0.6.dp, accent.copy(alpha = if (night) 0.45f else 0.28f), RoundedCornerShape(50))
+                    .padding(horizontal = 8.dp, vertical = 2.dp),
+                fontSize = 10.5.sp,
+                fontWeight = FontWeight.Bold,
+                color = accent,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Spacer(Modifier.width(6.dp))
+            Text(
+                text = "${group.votes.size}人",
+                fontSize = 10.sp,
+                color = dimColor,
+                maxLines = 1,
+            )
+        }
+
+        FlowRow(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(5.dp),
+            verticalArrangement = Arrangement.spacedBy(5.dp),
+        ) {
+            parsed.forEach { (b, summary) ->
+                val seatText = b.seat?.let { "${it}号" } ?: b.speakerName?.take(4).orEmpty()
+                val chipFg = when {
+                    summary.isYes && summary.isGhost -> UITableTokens.PoisonPurple
+                    summary.isYes -> UITableTokens.VoteRed
+                    else -> dimColor
+                }
+                val chipBg = chipFg.copy(
+                    alpha = when {
+                        summary.isYes && night -> 0.24f
+                        summary.isYes -> 0.13f
+                        night -> 0.14f
+                        else -> 0.08f
+                    },
+                )
+                val chipBorder = chipFg.copy(
+                    alpha = if (summary.isYes) {
+                        if (night) 0.52f else 0.36f
+                    } else {
+                        if (night) 0.26f else 0.18f
+                    },
+                )
+                val badge = when {
+                    summary.isYes && summary.isGhost -> "✓幽"
+                    summary.isYes -> "✓赞"
+                    else -> "弃"
+                }
+                Row(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(50))
+                        .background(chipBg)
+                        .border(0.6.dp, chipBorder, RoundedCornerShape(50))
+                        .padding(horizontal = 7.dp, vertical = 3.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(3.dp),
+                ) {
+                    Text(
+                        text = seatText,
+                        fontSize = 11.sp,
+                        fontWeight = if (summary.isYes) FontWeight.SemiBold else FontWeight.Normal,
+                        color = if (summary.isYes) textColor else dimColor,
+                        maxLines = 1,
+                    )
+                    Text(
+                        text = badge,
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = chipFg,
+                        maxLines = 1,
+                    )
+                }
+            }
         }
     }
 }
