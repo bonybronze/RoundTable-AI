@@ -41,11 +41,13 @@ class ClocktowerController(
     val state: StateFlow<ClocktowerUiState> = _state.asStateFlow()
 
     val retryCoordinator = TableRetryCoordinator()
+    val liveControls = ClocktowerLiveControls()
 
     private var createdAt: Long = 0L
 
     fun closeTable() {
         retryCoordinator.cancelAll()
+        liveControls.reset()
         _state.value = ClocktowerUiState()
     }
 
@@ -64,6 +66,7 @@ class ClocktowerController(
         val table = ClocktowerTable(game = game)
         val id = UUID.randomUUID().toString()
         createdAt = clock()
+        liveControls.reset()
         pacing.reset(limitFromName(limitName))
         store.save(id, table, createdAt, customPrompt, limitName, pacing.allThinkingOff)
         _state.value = ClocktowerUiState(
@@ -81,6 +84,7 @@ class ClocktowerController(
         val snap = store.load(id) ?: return false
         val summary = store.summaries().firstOrNull { it.id == id }
         createdAt = summary?.createdAt ?: clock()
+        liveControls.reset()
         pacing.restore(limitFromName(snap.limitName), snap.thinkingOff)
         _state.value = ClocktowerUiState(
             gameId = id,
@@ -121,6 +125,7 @@ class ClocktowerController(
         val cur = _state.value
         val id = cur.gameId ?: return
         if (newTable.game.isFinished) return
+        liveControls.reset()
         store.save(id, newTable, createdAt, cur.customPrompt, cur.limitName, pacing.allThinkingOff)
         _state.update {
             it.copy(
@@ -151,6 +156,7 @@ class ClocktowerController(
             clock = clock,
             pacing = pacing,
             customPrompt = customPrompt,
+            controls = liveControls,
             onProgress = { progress ->
                 _state.update { it.copy(progress = progress) }
             },

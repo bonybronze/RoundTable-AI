@@ -30,11 +30,17 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.takeWhile
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
+import java.util.Collections
+import java.util.LinkedHashSet
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 import kotlin.random.Random
 
@@ -87,6 +93,7 @@ sealed interface ClocktowerHumanRequest {
         override val seat: Int,
         override val day: Int,
         override val phase: ClocktowerPhase,
+        val promptHint: String? = null,
     ) : ClocktowerHumanRequest
 
     data class Nomination(
@@ -117,6 +124,10 @@ class ClocktowerDirector(
     private val customPrompt: String? = null,
     private val streamIntervalMs: Long = 80L,
     private val duskPauseMs: Long = 2_000L,
+    private val controls: ClocktowerLiveControls? = null,
+    private val whisperDurationMs: Long = 90_000L,
+    private val whisperMaxRounds: Int = 2,
+    private val publicDurationMs: Long = 120_000L,
     private val onProgress: suspend (ClocktowerProgress) -> Unit = {},
     private val onTranscript: suspend (ClocktowerTable) -> Unit = {},
     private val onLive: suspend (ClocktowerLive?) -> Unit = {},
@@ -124,6 +135,38 @@ class ClocktowerDirector(
     private val awaitSpeechCatchUp: suspend (ClocktowerTable) -> Unit = {},
 ) {
     private val bubbleCoordinator = ThinkingBubbleCoordinator()
+
+    private suspend fun runPhaseInterruptible(
+        deadlineMs: Long,
+        block: suspend () -> Unit,
+    ) {
+        val startEpoch = controls?.advanceEpoch?.value
+        try {
+            coroutineScope {
+                val workJob = launch { block() }
+                val watcherJob = launch {
+                    val timerJob = launch {
+                        val remaining = (deadlineMs - System.currentTimeMillis()).coerceAtLeast(1L)
+                        delay(remaining)
+                        workJob.cancel()
+                    }
+                    val advanceJob = controls?.let { ctrl ->
+                        launch {
+                            ctrl.advanceEpoch.first { it != startEpoch }
+                            workJob.cancel()
+                        }
+                    }
+                    workJob.join()
+                    timerJob.cancel()
+                    advanceJob?.cancel()
+                }
+                workJob.join()
+                watcherJob.cancel()
+            }
+        } catch (ce: CancellationException) {
+            if (!currentCoroutineContext().isActive) throw ce
+        }
+    }
 
     suspend fun play(
         initial: ClocktowerTable,
@@ -376,111 +419,196 @@ class ClocktowerDirector(
     ): ClocktowerTable {
         var table = initial
         val day = table.game.day
-        val alive = table.game.alivePlayers.map { it.seat }
-        onProgress(ClocktowerProgress(day, ClocktowerPhase.DAY_WHISPER, 0, alive.size, seats = alive, note = "选择私聊对象"))
+        val deadlineMs = System.currentTimeMillis() + whisperDurationMs.coerceAtLeast(1_000L)
+        val totalRounds = whisperMaxRounds.coerceAtLeast(1)
+        val pastPartners = mutableMapOf<Int, MutableSet<Int>>()
+        val allPairsToday = mutableListOf<Pair<Int, Int>>()
+        val tableMutex = Mutex()
 
-        // 并发决定每名存活玩家想找谁私聊（允许 pass）
-        val invites = windowedAsync(
-            items = alive,
-            window = 3,
-            nudgeEpoch = pacing.nudgeEpoch.value,
-            onTick = { done, total, pending ->
-                onProgress(ClocktowerProgress(day, ClocktowerPhase.DAY_WHISPER, done, total, seats = pending, note = "选择私聊对象"))
-            },
-        ) { seat ->
-            val candidates = alive.filter { it != seat }
-            val chosen = askSeatTarget(
-                table, seat, candidates, allowPass = true,
-                actionDesc = "第 $day 天进入自由私聊阶段。你希望和哪位玩家单独私聊一句？（可填 null 跳过）",
-            ) {
-                ClocktowerHumanRequest.WhisperPick(seat, day, ClocktowerPhase.DAY_WHISPER, candidates)
+        runPhaseInterruptible(deadlineMs) {
+            for (round in 1..totalRounds) {
+                if (System.currentTimeMillis() >= deadlineMs) break
+                val alive = table.game.alivePlayers.map { it.seat }
+                val roundLabel = if (totalRounds > 1) "第 $round/$totalRounds 轮私聊 · 选择对象" else "选择私聊对象"
+                onProgress(
+                    ClocktowerProgress(
+                        day = day,
+                        phase = ClocktowerPhase.DAY_WHISPER,
+                        step = 0,
+                        total = alive.size,
+                        seats = alive,
+                        note = roundLabel,
+                        deadlineMs = deadlineMs,
+                    ),
+                )
+
+                val invites = windowedAsync(
+                    items = alive,
+                    window = 3,
+                    nudgeEpoch = pacing.nudgeEpoch.value,
+                    onTick = { done, total, pending ->
+                        onProgress(
+                            ClocktowerProgress(
+                                day = day,
+                                phase = ClocktowerPhase.DAY_WHISPER,
+                                step = done,
+                                total = total,
+                                seats = pending,
+                                note = roundLabel,
+                                deadlineMs = deadlineMs,
+                            ),
+                        )
+                    },
+                ) { seat ->
+                    val excluded = pastPartners[seat].orEmpty()
+                    val candidates = alive.filter { it != seat && it !in excluded }
+                    if (candidates.isEmpty()) {
+                        seat to null
+                    } else {
+                        val roundPrompt = if (round == 1) {
+                            "第 $day 天进入自由私聊阶段。你希望和哪位玩家单独私聊一句？（可填 null 跳过）"
+                        } else {
+                            "第 $day 天自由私聊时间尚未结束（第 $round 轮）。可再约一名新玩家私聊，也可填 null 回广场。"
+                        }
+                        val chosen = askSeatTarget(
+                            table, seat, candidates, allowPass = true,
+                            actionDesc = roundPrompt,
+                        ) {
+                            ClocktowerHumanRequest.WhisperPick(seat, day, ClocktowerPhase.DAY_WHISPER, candidates)
+                        }
+                        seat to chosen.value
+                    }
+                }
+
+                // 配对去重：最多同时 4 间私聊房，不重复本天已聊过的对象
+                val roundPairs = mutableListOf<Pair<Int, Int>>()
+                val busy = mutableSetOf<Int>()
+                for ((from, to) in invites) {
+                    if (to != null && from !in busy && to !in busy && from != to && to !in pastPartners[from].orEmpty()) {
+                        busy += from
+                        busy += to
+                        roundPairs += (from to to)
+                        if (roundPairs.size >= 4) break
+                    }
+                }
+
+                if (roundPairs.isEmpty()) {
+                    tableMutex.withLock {
+                        val msg = if (round == 1) {
+                            "第 $day 天自由私聊：无人发起私聊，直接进入广场公聊。"
+                        } else {
+                            "第 $day 天第 $round 轮私聊：众人未再发起新私聊，提前结束私聊回广场。"
+                        }
+                        table = table.appendStoryteller(msg)
+                        onTranscript(table)
+                    }
+                    break
+                }
+
+                for ((a, b) in roundPairs) {
+                    pastPartners.getOrPut(a) { mutableSetOf() }.add(b)
+                    pastPartners.getOrPut(b) { mutableSetOf() }.add(a)
+                    allPairsToday += (a to b)
+                }
+
+                tableMutex.withLock {
+                    table = table.copy(game = table.game.copy(whisperPairsToday = allPairsToday.toList()))
+                    val pairSummary = roundPairs.joinToString("、") { (x, y) -> "${x}号↔${y}号" }
+                    val roundPrefix = if (totalRounds > 1) {
+                        "第 $day 天自由私聊配对（第 $round 轮）"
+                    } else {
+                        "第 $day 天自由私聊配对"
+                    }
+                    table = table.appendStoryteller("$roundPrefix：$pairSummary 各自走到一旁低声交谈。")
+                    onTranscript(table)
+                }
+
+                // 各私聊小窗并发交谈（受 tableMutex 串行落盘）
+                val activePairs = Collections.synchronizedSet(LinkedHashSet<Pair<Int, Int>>())
+                val doneRooms = AtomicInteger(0)
+
+                suspend fun emitWhisperProgress(note: String, activeSeat: Int? = null, activeSeats: List<Int> = emptyList()) {
+                    val snapshotPairs = synchronized(activePairs) { activePairs.toList() }
+                    val seatsToHighlight = if (activeSeats.isNotEmpty()) {
+                        activeSeats
+                    } else {
+                        snapshotPairs.flatMap { listOf(it.first, it.second) }.distinct()
+                    }
+                    onProgress(
+                        ClocktowerProgress(
+                            day = day,
+                            phase = ClocktowerPhase.DAY_WHISPER,
+                            step = doneRooms.get(),
+                            total = roundPairs.size,
+                            seat = activeSeat,
+                            seats = seatsToHighlight,
+                            note = note,
+                            deadlineMs = deadlineMs,
+                            activePairs = snapshotPairs,
+                        ),
+                    )
+                }
+
+                windowedAsync(
+                    items = roundPairs,
+                    window = 3,
+                    nudgeEpoch = pacing.nudgeEpoch.value,
+                ) { pair ->
+                    synchronized(activePairs) { activePairs.add(pair) }
+                    val (a, b) = pair
+                    val visibility = TableVisibility.Participants(setOf(a, b))
+                    val snapshotA = tableMutex.withLock { table }
+                    val aName = snapshotA.game.player(a).name
+                    val bName = snapshotA.game.player(b).name
+
+                    emitWhisperProgress("私聊 ${a}号↔${b}号", activeSeat = a, activeSeats = listOf(a, b))
+                    val msgA = askFreeText(
+                        snapshotA, a, isWhisper = true,
+                        prompt = "你正在和 $b 号「$bName」进行私密悄悄话（旁人听不到，但对方可能转述）。请说一句试探或交换信息的话（35–80字）。",
+                        humanRequest = ClocktowerHumanRequest.WhisperSay(a, day, ClocktowerPhase.DAY_WHISPER, b, bName),
+                    )
+                    val snapshotB = tableMutex.withLock {
+                        table = table.append(
+                            ClocktowerMessage(
+                                day = day, phase = ClocktowerPhase.DAY_WHISPER, seat = a,
+                                kind = ClocktowerMsgKind.WHISPER, visibility = visibility,
+                                text = msgA.text, reasoning = msgA.reasoning, usage = msgA.usage, createdAt = clock(),
+                            ),
+                        )
+                        onTranscript(table)
+                        table
+                    }
+
+                    emitWhisperProgress("私聊 ${b}号↔${a}号", activeSeat = b, activeSeats = listOf(a, b))
+                    val msgB = askFreeText(
+                        snapshotB, b, isWhisper = true,
+                        prompt = "$a 号「$aName」刚在私聊中对你说了上述内容（旁人听不到）。请简洁回应一句（35–80字）。",
+                        humanRequest = ClocktowerHumanRequest.WhisperSay(b, day, ClocktowerPhase.DAY_WHISPER, a, aName),
+                    )
+                    tableMutex.withLock {
+                        table = table.append(
+                            ClocktowerMessage(
+                                day = day, phase = ClocktowerPhase.DAY_WHISPER, seat = b,
+                                kind = ClocktowerMsgKind.WHISPER, visibility = visibility,
+                                text = msgB.text, reasoning = msgB.reasoning, usage = msgB.usage, createdAt = clock(),
+                            ),
+                        )
+                        onTranscript(table)
+                    }
+
+                    synchronized(activePairs) { activePairs.remove(pair) }
+                    doneRooms.incrementAndGet()
+                    emitWhisperProgress("第 $round 轮私聊进行中")
+                    pair
+                }
             }
-            seat to chosen.value
         }
 
-        // 配对去重，最多进行 4 组双人短私聊，控制耗时与 token
-        val pairs = mutableListOf<Pair<Int, Int>>()
-        val busy = mutableSetOf<Int>()
-        for ((from, to) in invites) {
-            if (to != null && from !in busy && to !in busy && from != to) {
-                busy += from
-                busy += to
-                pairs += (from to to)
-                if (pairs.size >= 4) break
-            }
-        }
-
-        table = table.copy(game = table.game.copy(whisperPairsToday = pairs))
-        if (pairs.isEmpty()) {
-            table = table.appendStoryteller("第 $day 天自由私聊：无人发起私聊，直接进入广场公聊。")
-            onTranscript(table)
-        } else {
-            val pairSummary = pairs.joinToString("、") { (x, y) -> "${x}号↔${y}号" }
-            table = table.appendStoryteller("第 $day 天自由私聊配对：$pairSummary 各自走到一旁低声交谈。")
-            onTranscript(table)
-        }
-
-        for ((idx, pair) in pairs.withIndex()) {
-            val (a, b) = pair
-            val visibility = TableVisibility.Participants(setOf(a, b))
-            val bName = table.game.player(b).name
-            val aName = table.game.player(a).name
-
-            onProgress(
-                ClocktowerProgress(
-                    day = day,
-                    phase = ClocktowerPhase.DAY_WHISPER,
-                    step = idx + 1,
-                    total = pairs.size,
-                    seat = a,
-                    seats = listOf(a, b),
-                    note = "私聊 ${a}号↔${b}号",
-                ),
-            )
-            val msgA = askFreeText(
-                table, a, isWhisper = true,
-                prompt = "你正在和 $b 号「$bName」进行私密悄悄话（旁人听不到，但对方可能转述）。请说一句试探或交换信息的话（35–80字）。",
-                humanRequest = ClocktowerHumanRequest.WhisperSay(a, day, ClocktowerPhase.DAY_WHISPER, b, bName),
-            )
-            table = table.append(
-                ClocktowerMessage(
-                    day = day, phase = ClocktowerPhase.DAY_WHISPER, seat = a,
-                    kind = ClocktowerMsgKind.WHISPER, visibility = visibility,
-                    text = msgA.text, reasoning = msgA.reasoning, usage = msgA.usage, createdAt = clock(),
-                ),
-            )
-            onTranscript(table)
-
-            onProgress(
-                ClocktowerProgress(
-                    day = day,
-                    phase = ClocktowerPhase.DAY_WHISPER,
-                    step = idx + 1,
-                    total = pairs.size,
-                    seat = b,
-                    seats = listOf(a, b),
-                    note = "私聊 ${b}号↔${a}号",
-                ),
-            )
-            val msgB = askFreeText(
-                table, b, isWhisper = true,
-                prompt = "$a 号「$aName」刚在私聊中对你说了上述内容（旁人听不到）。请简洁回应一句（35–80字）。",
-                humanRequest = ClocktowerHumanRequest.WhisperSay(b, day, ClocktowerPhase.DAY_WHISPER, a, aName),
-            )
-            table = table.append(
-                ClocktowerMessage(
-                    day = day, phase = ClocktowerPhase.DAY_WHISPER, seat = b,
-                    kind = ClocktowerMsgKind.WHISPER, visibility = visibility,
-                    text = msgB.text, reasoning = msgB.reasoning, usage = msgB.usage, createdAt = clock(),
-                ),
-            )
-            onTranscript(table)
-        }
-
+        onHumanRequest(null)
         table = table.copy(
             game = table.game.copy(
                 phase = ClocktowerPhase.DAY_PUBLIC,
-                whisperPairsToday = pairs,
+                whisperPairsToday = allPairsToday.distinct(),
             ),
         )
         onUpdate(table)
@@ -493,54 +621,191 @@ class ClocktowerDirector(
     ): ClocktowerTable {
         var table = initial
         val day = table.game.day
+        val deadlineMs = System.currentTimeMillis() + publicDurationMs.coerceAtLeast(1_000L)
+        val spokenCounts = mutableMapOf<Int, Int>()
+        val pendingMentions = ArrayDeque<Int>()
+        var lastSpeaker: Int? = null
+        var slayerShotTriggered = false
 
-        // 1. 猎手白天开枪时机
-        val slayer = table.game.alivePlayers.firstOrNull { it.apparentRole == ClocktowerRole.SLAYER && !it.slayerUsed }
-        if (slayer != null) {
-            val targets = table.game.alivePlayers.filter { it.seat != slayer.seat }.map { it.seat }
-            val shot = askSeatTarget(
-                table, slayer.seat, targets, allowPass = true,
-                actionDesc = "你是【猎手】（全局限一次）。是否现在公开指定一名玩家开枪？若不确定可填 null 保留。",
-            ) {
-                ClocktowerHumanRequest.SlayerShot(slayer.seat, day, ClocktowerPhase.DAY_PUBLIC, targets)
+        suspend fun applyLiveSlayerShot(targetSeat: Int): Boolean {
+            val slayer = table.game.alivePlayers.firstOrNull { it.apparentRole == ClocktowerRole.SLAYER && !it.slayerUsed }
+                ?: return false
+            val validTargets = table.game.alivePlayers.filter { it.seat != slayer.seat }.map { it.seat }
+            if (targetSeat !in validTargets) return false
+            val res = table.game.applySlayerShot(slayer.seat, targetSeat, random)
+            table = table.copy(game = res.game)
+                .appendStoryteller(res.game.publicHistory.last())
+            if (res.scarletSuccessionSeat != null) {
+                table = table.appendSecret(res.scarletSuccessionSeat, "【紧急密信】小恶魔白天被猎手射杀，你已继承成为新的【小恶魔】！")
             }
-            val chosenTarget = shot.value
-            if (chosenTarget != null) {
-                val res = table.game.applySlayerShot(slayer.seat, chosenTarget, random)
-                table = table.copy(game = res.game)
-                    .appendStoryteller(res.game.publicHistory.last())
-                if (res.scarletSuccessionSeat != null) {
-                    table = table.appendSecret(res.scarletSuccessionSeat, "【紧急密信】小恶魔白天被猎手射杀，你已继承成为新的【小恶魔】！")
-                }
-                onTranscript(table)
-                if (table.game.isFinished) {
-                    table = table.appendStoryteller(table.game.winReason ?: table.game.winner!!.label)
-                    onTranscript(table)
-                    onUpdate(table)
-                    return table
-                }
-            }
-        }
-
-        // 2. 广场顺时针轮流公聊
-        val ordered = table.game.clockwiseSeatsStartingAfter((day - 1) % table.game.players.size + 1)
-        for ((idx, seat) in ordered.withIndex()) {
-            onProgress(ClocktowerProgress(day, ClocktowerPhase.DAY_PUBLIC, idx + 1, ordered.size, seat = seat))
-            val reply = askFreeText(
-                table, seat, isWhisper = false,
-                prompt = "第 $day 天广场公开发言轮到你了！结合你收到的信息或刚刚私聊内容（邪恶方请打好伪装），发表 50–120 字广场发言，指出可疑对象或报出身份。",
-                humanRequest = ClocktowerHumanRequest.PublicSpeech(seat, day, ClocktowerPhase.DAY_PUBLIC),
-            )
-            table = table.append(
-                ClocktowerMessage(
-                    day = day, phase = ClocktowerPhase.DAY_PUBLIC, seat = seat,
-                    kind = ClocktowerMsgKind.SPEECH, visibility = TableVisibility.Public,
-                    text = reply.text, reasoning = reply.reasoning, usage = reply.usage, createdAt = clock(),
-                ),
-            )
             onTranscript(table)
+            if (table.game.isFinished) {
+                table = table.appendStoryteller(table.game.winReason ?: table.game.winner!!.label)
+                onTranscript(table)
+                return true
+            }
+            return false
         }
 
+        suspend fun drainLiveActions(): Boolean {
+            val ctrl = controls ?: return false
+            while (true) {
+                val target = ctrl.pollSlayerShot() ?: break
+                if (applyLiveSlayerShot(target)) return true
+            }
+            val humanSeat = table.game.alivePlayers.firstOrNull { it.isHuman }?.seat
+            if (humanSeat != null) {
+                val aliveSet = table.game.players.map { it.seat }.toSet()
+                for (speech in ctrl.pollPublicSpeeches()) {
+                    spokenCounts[humanSeat] = (spokenCounts[humanSeat] ?: 0) + 1
+                    lastSpeaker = humanSeat
+                    extractMentionedSeats(speech, aliveSet, humanSeat).forEach { mentioned ->
+                        pendingMentions.addLast(mentioned)
+                    }
+                    table = table.append(
+                        ClocktowerMessage(
+                            day = day, phase = ClocktowerPhase.DAY_PUBLIC, seat = humanSeat,
+                            kind = ClocktowerMsgKind.SPEECH, visibility = TableVisibility.Public,
+                            text = speech, createdAt = clock(),
+                        ),
+                    )
+                    onTranscript(table)
+                }
+            }
+            return false
+        }
+
+        runPhaseInterruptible(deadlineMs) {
+            val phaseStartEpoch = controls?.advanceEpoch?.value
+            // 1. 猎手白天开枪时机：若为 AI 或无实时控制通道则主动询问一次；人类玩家在直播自由公聊模式下可直接点击“猎手开枪”
+            val slayer = table.game.alivePlayers.firstOrNull { it.apparentRole == ClocktowerRole.SLAYER && !it.slayerUsed }
+            if (slayer != null && (controls == null || !slayer.isHuman)) {
+                val targets = table.game.alivePlayers.filter { it.seat != slayer.seat }.map { it.seat }
+                val shot = askSeatTarget(
+                    table, slayer.seat, targets, allowPass = true,
+                    actionDesc = "你是【猎手】（全局限一次）。是否现在公开指定一名玩家开枪？若不确定可填 null 保留。",
+                ) {
+                    ClocktowerHumanRequest.SlayerShot(slayer.seat, day, ClocktowerPhase.DAY_PUBLIC, targets)
+                }
+                val chosenTarget = shot.value
+                if (chosenTarget != null && applyLiveSlayerShot(chosenTarget)) {
+                    slayerShotTriggered = true
+                }
+            }
+            if (slayerShotTriggered || table.game.isFinished) return@runPhaseInterruptible
+
+            // 2. 广场自由抢麦与点名回击循环
+            val hasHuman = table.game.alivePlayers.any { it.isHuman }
+            while (currentCoroutineContext().isActive &&
+                (controls == null || controls.advanceEpoch.value == phaseStartEpoch) &&
+                System.currentTimeMillis() < deadlineMs &&
+                !table.game.isFinished
+            ) {
+                if (drainLiveActions()) {
+                    slayerShotTriggered = true
+                    break
+                }
+
+                val totalSeats = table.game.players.size
+                val nextSeat = pickNextPublicSpeaker(
+                    players = table.game.players,
+                    spokenCounts = spokenCounts,
+                    pendingMentions = pendingMentions.toList(),
+                    lastSpeaker = lastSpeaker,
+                    maxSpeechesPerSeat = 2,
+                    includeHumans = controls == null,
+                )
+
+                if (nextSeat != null) {
+                    pendingMentions.removeAll { it == nextSeat }
+                    val doneCount = spokenCounts.values.sum()
+                    val isRebuttal = (spokenCounts[nextSeat] ?: 0) > 0
+                    val prompt = if (isRebuttal) {
+                        "第 $day 天自由公聊中刚才有玩家提到了你！请立即简洁回应或反驳（40–90字）。"
+                    } else {
+                        "第 $day 天广场自由公开发言轮到你插话！结合你收到的信息或刚刚私聊内容（邪恶方请打好伪装），发表 50–120 字广场发言，指出可疑对象或报出身份。"
+                    }
+                    onProgress(
+                        ClocktowerProgress(
+                            day = day,
+                            phase = ClocktowerPhase.DAY_PUBLIC,
+                            step = (doneCount + 1).coerceAtMost(totalSeats * 2),
+                            total = totalSeats,
+                            seat = nextSeat,
+                            note = if (isRebuttal) "${nextSeat}号接麦回应" else "广场自由讨论",
+                            deadlineMs = deadlineMs,
+                        ),
+                    )
+                    val reply = askFreeText(
+                        table, nextSeat, isWhisper = false,
+                        prompt = prompt,
+                        humanRequest = ClocktowerHumanRequest.PublicSpeech(nextSeat, day, ClocktowerPhase.DAY_PUBLIC),
+                    )
+                    spokenCounts[nextSeat] = (spokenCounts[nextSeat] ?: 0) + 1
+                    lastSpeaker = nextSeat
+                    val validSeats = table.game.players.map { it.seat }.toSet()
+                    extractMentionedSeats(reply.text, validSeats, nextSeat).forEach { mentioned ->
+                        pendingMentions.addLast(mentioned)
+                    }
+                    table = table.append(
+                        ClocktowerMessage(
+                            day = day, phase = ClocktowerPhase.DAY_PUBLIC, seat = nextSeat,
+                            kind = ClocktowerMsgKind.SPEECH, visibility = TableVisibility.Public,
+                            text = reply.text, reasoning = reply.reasoning, usage = reply.usage, createdAt = clock(),
+                        ),
+                    )
+                    onTranscript(table)
+                } else if (controls != null && hasHuman && System.currentTimeMillis() < deadlineMs) {
+                    // AI 本轮已说完且无人被点名，等待人类随时插话、开枪或点击“敲钟进提名”或倒计时结束
+                    val humanSeat = table.game.alivePlayers.firstOrNull { it.isHuman }?.seat
+                    onProgress(
+                        ClocktowerProgress(
+                            day = day,
+                            phase = ClocktowerPhase.DAY_PUBLIC,
+                            step = spokenCounts.size,
+                            total = totalSeats,
+                            seat = humanSeat,
+                            note = "自由讨论中 · 可随时发言或敲钟进提名",
+                            deadlineMs = deadlineMs,
+                        ),
+                    )
+                    when (val act = controls.awaitAction()) {
+                        is ClocktowerLiveAction.PublicSpeech -> {
+                            if (humanSeat != null) {
+                                val aliveSet = table.game.players.map { it.seat }.toSet()
+                                spokenCounts[humanSeat] = (spokenCounts[humanSeat] ?: 0) + 1
+                                lastSpeaker = humanSeat
+                                extractMentionedSeats(act.text, aliveSet, humanSeat).forEach { mentioned ->
+                                    pendingMentions.addLast(mentioned)
+                                }
+                                table = table.append(
+                                    ClocktowerMessage(
+                                        day = day, phase = ClocktowerPhase.DAY_PUBLIC, seat = humanSeat,
+                                        kind = ClocktowerMsgKind.SPEECH, visibility = TableVisibility.Public,
+                                        text = act.text, createdAt = clock(),
+                                    ),
+                                )
+                                onTranscript(table)
+                            }
+                        }
+                        is ClocktowerLiveAction.SlayerShot -> {
+                            if (applyLiveSlayerShot(act.targetSeat)) {
+                                slayerShotTriggered = true
+                                break
+                            }
+                        }
+                    }
+                } else {
+                    break
+                }
+            }
+        }
+
+        onHumanRequest(null)
+        if (table.game.isFinished) {
+            onUpdate(table)
+            return table
+        }
         awaitSpeechCatchUp(table)
         table = table.copy(game = table.game.copy(phase = ClocktowerPhase.DAY_NOMINATION))
         onUpdate(table)
@@ -588,7 +853,7 @@ class ClocktowerDirector(
                 }
             }
 
-            // 宣布提名并开始顺时针公开投票
+            // 宣布提名 -> 提名陈词 & 被提名者辩护 -> 顺时针公开投票
             val reqVotes = table.game.requiredVotesToExecute
             table = table.append(
                 ClocktowerMessage(
@@ -599,6 +864,66 @@ class ClocktowerDirector(
                 ),
             )
             onTranscript(table)
+
+            onProgress(
+                ClocktowerProgress(
+                    day = day,
+                    phase = ClocktowerPhase.DAY_VOTE,
+                    step = 0,
+                    total = aliveSeats.size,
+                    seat = nominator,
+                    note = "${nominator}号提名陈词",
+                ),
+            )
+            val prosecution = askFreeText(
+                table, nominator, isWhisper = false,
+                prompt = "你刚刚提名了 $nominee 号上处决台，请简短陈述你的提名理由与核心疑点（25–70字）。",
+                humanRequest = ClocktowerHumanRequest.PublicSpeech(
+                    seat = nominator,
+                    day = day,
+                    phase = ClocktowerPhase.DAY_VOTE,
+                    promptHint = "提名陈词：陈述你提名 ${nominee}号的理由",
+                ),
+            )
+            table = table.append(
+                ClocktowerMessage(
+                    day = day, phase = ClocktowerPhase.DAY_VOTE, seat = nominator,
+                    kind = ClocktowerMsgKind.SPEECH, visibility = TableVisibility.Public,
+                    text = prosecution.text, reasoning = prosecution.reasoning, usage = prosecution.usage, createdAt = clock(),
+                ),
+            )
+            onTranscript(table)
+
+            if (nominee != nominator) {
+                onProgress(
+                    ClocktowerProgress(
+                        day = day,
+                        phase = ClocktowerPhase.DAY_VOTE,
+                        step = 0,
+                        total = aliveSeats.size,
+                        seat = nominee,
+                        note = "${nominee}号辩护发言",
+                    ),
+                )
+                val defense = askFreeText(
+                    table, nominee, isWhisper = false,
+                    prompt = "你已被 $nominator 号提名上处决台，请做简短辩护与表明立场（30–80字）。",
+                    humanRequest = ClocktowerHumanRequest.PublicSpeech(
+                        seat = nominee,
+                        day = day,
+                        phase = ClocktowerPhase.DAY_VOTE,
+                        promptHint = "上台辩护：回应 ${nominator}号的提名",
+                    ),
+                )
+                table = table.append(
+                    ClocktowerMessage(
+                        day = day, phase = ClocktowerPhase.DAY_VOTE, seat = nominee,
+                        kind = ClocktowerMsgKind.SPEECH, visibility = TableVisibility.Public,
+                        text = defense.text, reasoning = defense.reasoning, usage = defense.usage, createdAt = clock(),
+                    ),
+                )
+                onTranscript(table)
+            }
 
             val clockOrder = table.game.clockwiseSeatsStartingAfter(nominee)
             val eligibleVoters = clockOrder.filter { table.game.player(it).canVote }

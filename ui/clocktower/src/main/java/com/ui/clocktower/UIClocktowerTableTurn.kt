@@ -41,6 +41,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.ui.clocktower.data.UIClocktowerHumanAction
+import com.ui.clocktower.data.UIClocktowerSeat
+import com.ui.clocktower.data.UIClocktowerTableState
 import com.ui.common.UIAvatar
 import com.ui.common.pageInsetsBottom
 import com.ui.common.table.UITableTokens
@@ -438,6 +440,199 @@ internal fun ClocktowerDraftDock(
                 maxLines = 2,
                 modifier = Modifier.fillMaxWidth(),
             )
+        }
+    }
+}
+
+/**
+ * 白天广场自由发言与实时控制底栏：
+ * - 展示公聊剩余倒计时与“敲钟进提名”提前结束按钮；
+ * - 人类猎手未开枪时提供内联“猎手开枪”选人面板；
+ * - 存活人类玩家无需等待轮次，可随时发送公聊插话（点名如「5号」将触发对应座位优先反驳）。
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+internal fun ClocktowerFreePublicDock(
+    state: UIClocktowerTableState,
+    night: Boolean,
+    textColor: Color,
+    dimColor: Color,
+    surface: Color,
+    draft: String,
+    onDraftChange: ((String) -> Unit)?,
+    onSendPublicSpeech: (String) -> Unit,
+    onFireSlayerShot: (Int) -> Unit,
+    onAdvancePhase: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val dockShape = RoundedCornerShape(topStart = UIRadiusCard, topEnd = UIRadiusCard)
+    val ctrlFill = if (night) UITableTokens.NightControlFill else UITableTokens.DayControlFill
+    val ctrlBorder = if (night) UITableTokens.NightControlBorder else UITableTokens.DayControlBorder
+    val accent = if (night) UITableTokens.SelfBlueNight else UITableTokens.SelfBlue
+    val selfAlive = state.seats.firstOrNull { it.seat == state.selfSeat }?.alive == true
+    val canType = !state.spectating && selfAlive
+    val countdown = rememberClocktowerCountdownText(state.deadlineMs)
+    var showSlayerPicker by remember { mutableStateOf(false) }
+    var text by rememberSaveable { mutableStateOf(draft) }
+
+    LaunchedEffect(draft) {
+        if (draft != text && text.isEmpty() && draft.isNotEmpty()) {
+            text = draft
+        }
+    }
+
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .shadow(10.dp, dockShape, ambientColor = UIShadowSoft, spotColor = UIShadowSoft)
+            .clip(dockShape)
+            .background(surface)
+            .pageInsetsBottom()
+            .padding(horizontal = 14.dp, vertical = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text(
+                text = if (canType) "广场自由讨论 · 随时可插话" else "广场自由讨论进行中",
+                fontSize = 11.5.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = textColor,
+                modifier = Modifier.weight(1f),
+            )
+            if (countdown != null) {
+                Text(
+                    text = "⏱ $countdown",
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(50))
+                        .background(accent.copy(alpha = 0.14f))
+                        .padding(horizontal = 8.dp, vertical = 3.dp),
+                    fontSize = 10.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = accent,
+                )
+            }
+            if (state.canSlayerShootInPublic && state.slayerTargets.isNotEmpty()) {
+                Text(
+                    text = if (showSlayerPicker) "收起开枪" else "猎手开枪",
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(50))
+                        .background(UITableTokens.VoteRed.copy(alpha = if (showSlayerPicker) 0.24f else 0.14f))
+                        .border(0.7.dp, UITableTokens.VoteRed.copy(alpha = 0.45f), RoundedCornerShape(50))
+                        .clickable { showSlayerPicker = !showSlayerPicker }
+                        .padding(horizontal = 9.dp, vertical = 4.dp),
+                    fontSize = 10.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = UITableTokens.VoteRed,
+                )
+            }
+            if (state.canAdvancePhase) {
+                Text(
+                    text = "敲钟进提名",
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(50))
+                        .background(accent.copy(alpha = 0.15f))
+                        .border(0.7.dp, accent.copy(alpha = 0.45f), RoundedCornerShape(50))
+                        .clickable(onClick = onAdvancePhase)
+                        .padding(horizontal = 9.dp, vertical = 4.dp),
+                    fontSize = 10.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = accent,
+                )
+            }
+        }
+
+        if (showSlayerPicker && state.canSlayerShootInPublic && state.slayerTargets.isNotEmpty()) {
+            FlowRow(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                state.slayerTargets.forEach { target ->
+                    Row(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(50))
+                            .background(ctrlFill)
+                            .border(0.75.dp, UITableTokens.VoteRed.copy(alpha = 0.45f), RoundedCornerShape(50))
+                            .clickable {
+                                showSlayerPicker = false
+                                onFireSlayerShot(target.seat)
+                            }
+                            .padding(horizontal = 9.dp, vertical = 5.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        Text(
+                            text = "${target.seat}号 ${target.name}",
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = textColor,
+                        )
+                    }
+                }
+            }
+        }
+
+        if (canType) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(50))
+                        .background(ctrlFill)
+                        .border(0.75.dp, ctrlBorder, RoundedCornerShape(50))
+                        .padding(horizontal = 14.dp, vertical = 9.dp),
+                ) {
+                    if (text.isEmpty()) {
+                        Text(
+                            text = "随时发言插话（如「5号解释下昨晚…」）",
+                            fontSize = 12.5.sp,
+                            color = dimColor.copy(alpha = 0.68f),
+                        )
+                    }
+                    BasicTextField(
+                        value = text,
+                        onValueChange = {
+                            text = it
+                            onDraftChange?.invoke(it)
+                        },
+                        textStyle = TextStyle(fontSize = 13.sp, color = textColor),
+                        cursorBrush = SolidColor(accent),
+                        maxLines = 3,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+                val canSend = text.isNotBlank()
+                Box(
+                    modifier = Modifier
+                        .size(36.dp)
+                        .clip(CircleShape)
+                        .background(if (canSend) accent else ctrlFill)
+                        .clickable(enabled = canSend) {
+                            val clean = text.trim()
+                            if (clean.isNotEmpty()) {
+                                text = ""
+                                onDraftChange?.invoke("")
+                                onSendPublicSpeech(clean)
+                            }
+                        },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.Send,
+                        contentDescription = "发送公聊",
+                        tint = if (canSend) Color.White else dimColor,
+                        modifier = Modifier.size(16.dp),
+                    )
+                }
+            }
         }
     }
 }

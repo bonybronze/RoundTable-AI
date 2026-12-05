@@ -423,6 +423,18 @@ class ClocktowerViewModel(application: Application) : AndroidViewModel(applicati
         humanSeatAi.submit(text)
     }
 
+    fun sendOpenPublicSpeech(text: String) {
+        controller.liveControls.sendPublicSpeech(text)
+    }
+
+    fun firePublicSlayerShot(targetSeat: Int) {
+        controller.liveControls.fireSlayerShot(targetSeat)
+    }
+
+    fun advancePhaseEarly() {
+        controller.liveControls.advancePhase()
+    }
+
     fun clearHistoryError() {
         _historyError.value = null
     }

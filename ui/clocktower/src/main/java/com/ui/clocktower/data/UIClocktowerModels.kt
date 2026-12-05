@@ -178,6 +178,11 @@ data class UIClocktowerTableState(
     val requiredVotes: Int,
     val activeWhisperPair: UIClocktowerWhisperPair? = null,
     val whisperPairsToday: List<Pair<Int, Int>> = emptyList(),
+    val deadlineMs: Long? = null,
+    val activeWhisperRooms: List<Pair<Int, Int>> = emptyList(),
+    val canAdvancePhase: Boolean = false,
+    val canSlayerShootInPublic: Boolean = false,
+    val slayerTargets: List<UIClocktowerSeat> = emptyList(),
     val seats: List<UIClocktowerSeat>,
     val bubbles: List<UIClocktowerBubble>,
     val live: UIClocktowerLiveBubble?,
@@ -207,6 +212,13 @@ data class UIClocktowerTableState(
 ) {
     fun isBubbleVisibleForSeat(seat: Int): Boolean =
         bubbleVisible[seat] ?: (effectiveShowThinking && seat !in hiddenThinkingSeats)
+}
+
+internal fun formatClocktowerCountdown(remainingMs: Long): String {
+    val totalSec = ((remainingMs.coerceAtLeast(0L) + 999L) / 1000L).toInt()
+    val m = totalSec / 60
+    val s = totalSec % 60
+    return "%02d:%02d".format(m, s)
 }
 
 enum class UIClocktowerTurnLimit(val label: String, val hint: String) {

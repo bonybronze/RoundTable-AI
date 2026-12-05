@@ -52,6 +52,9 @@ fun UIClocktowerTableScreen(
     onSubmitPair: (Int, Int) -> Unit,
     onSubmitVote: (Boolean) -> Unit,
     onSubmitText: (String) -> Unit,
+    onAdvancePhase: (() -> Unit)? = null,
+    onSendOpenPublicSpeech: ((String) -> Unit)? = null,
+    onFirePublicSlayerShot: ((Int) -> Unit)? = null,
 ) {
     val appDark = UIIsDarkTheme
     val tableTime = when {
@@ -190,6 +193,7 @@ fun UIClocktowerTableScreen(
                     manualMarks = manualMarks,
                     onSeatClick = { inspectingSeat = it },
                     onSwitchToFullTable = { preferSplitWhisper = false },
+                    onAdvancePhase = onAdvancePhase,
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxWidth(),
@@ -244,6 +248,20 @@ fun UIClocktowerTableScreen(
                             onSubmitPair = onSubmitPair,
                             onSubmitVote = onSubmitVote,
                             onSubmitText = onSubmitText,
+                        )
+                    }
+                    state.phaseLabel == "广场公聊" && state.running && onAdvancePhase != null -> {
+                        ClocktowerFreePublicDock(
+                            state = state,
+                            night = night,
+                            textColor = textColor,
+                            dimColor = dimColor,
+                            surface = glassSurface,
+                            draft = dayDraft,
+                            onDraftChange = onDayDraftChange,
+                            onSendPublicSpeech = onSendOpenPublicSpeech ?: {},
+                            onFireSlayerShot = onFirePublicSlayerShot ?: {},
+                            onAdvancePhase = onAdvancePhase,
                         )
                     }
                     !state.spectating && selfAlive && state.running && onDayDraftChange != null -> {

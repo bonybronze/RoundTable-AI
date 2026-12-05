@@ -24,8 +24,13 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import com.ui.clocktower.data.formatClocktowerCountdown
+import kotlinx.coroutines.delay
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
@@ -114,6 +119,19 @@ internal fun filterClocktowerRoomWhispers(
     }
 }
 
+@Composable
+internal fun rememberClocktowerCountdownText(deadlineMs: Long?): String? {
+    if (deadlineMs == null) return null
+    var nowMs by remember(deadlineMs) { mutableStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(deadlineMs) {
+        while (nowMs < deadlineMs) {
+            delay(500L)
+            nowMs = System.currentTimeMillis()
+        }
+    }
+    return formatClocktowerCountdown(deadlineMs - nowMs)
+}
+
 /**
  * 白天自由私聊分房小窗视图：把本轮配对的每对玩家分割成独立私聊小窗，
  * 放入双方头像、状态与可见密谈内容；旁人视角对他人房间做内容加密遮罩。
@@ -129,6 +147,7 @@ internal fun ClocktowerWhisperSplitBoard(
     manualMarks: Map<Int, UIClocktowerPlayerMark>,
     onSeatClick: (UIClocktowerSeat) -> Unit,
     onSwitchToFullTable: () -> Unit,
+    onAdvancePhase: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val partition = remember(state.whisperPairsToday, state.seats) {
@@ -136,6 +155,7 @@ internal fun ClocktowerWhisperSplitBoard(
     }
     val accent = if (night) UITableTokens.SelfBlueNight else UITableTokens.SelfBlue
     val activePair = state.activeWhisperPair
+    val countdown = rememberClocktowerCountdownText(state.deadlineMs)
 
     Column(
         modifier = modifier
@@ -160,11 +180,32 @@ internal fun ClocktowerWhisperSplitBoard(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
-            Text(
-                text = if (state.spectating) "上帝全可见" else "他人密室保密",
-                fontSize = 10.5.sp,
-                color = dimColor,
-            )
+            if (countdown != null) {
+                Text(
+                    text = "⏱ $countdown",
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(50))
+                        .background(accent.copy(alpha = 0.14f))
+                        .padding(horizontal = 8.dp, vertical = 3.dp),
+                    fontSize = 10.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = accent,
+                )
+            }
+            if (state.canAdvancePhase && onAdvancePhase != null) {
+                Text(
+                    text = "回广场",
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(50))
+                        .background(UITableTokens.VoteRed.copy(alpha = 0.14f))
+                        .border(0.7.dp, UITableTokens.VoteRed.copy(alpha = 0.45f), RoundedCornerShape(50))
+                        .clickable(onClick = onAdvancePhase)
+                        .padding(horizontal = 9.dp, vertical = 4.dp),
+                    fontSize = 10.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = UITableTokens.VoteRed,
+                )
+            }
             Text(
                 text = "全桌视图",
                 modifier = Modifier
@@ -198,9 +239,15 @@ internal fun ClocktowerWhisperSplitBoard(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     rowRooms.forEach { room ->
-                        val isActive = activePair != null && (
-                            (activePair.seatA == room.seatA.seat && activePair.seatB == room.seatB.seat) ||
-                                (activePair.seatA == room.seatB.seat && activePair.seatB == room.seatA.seat)
+                        val a = room.seatA.seat
+                        val b = room.seatB.seat
+                        val isActive = state.activeWhisperRooms.any { (x, y) ->
+                            (x == a && y == b) || (x == b && y == a)
+                        } || (
+                            activePair != null && (
+                                (activePair.seatA == a && activePair.seatB == b) ||
+                                    (activePair.seatA == b && activePair.seatB == a)
+                                )
                             )
                         val canSee = canSeeClocktowerWhisperRoom(state, room)
                         val roomMessages = remember(state.bubbles, state.day, room, canSee) {

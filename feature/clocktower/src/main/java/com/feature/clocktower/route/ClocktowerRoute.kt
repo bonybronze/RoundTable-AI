@@ -284,6 +284,9 @@ fun ClocktowerRoute(
                     onSubmitPair = viewModel::submitHumanPair,
                     onSubmitVote = viewModel::submitHumanVote,
                     onSubmitText = viewModel::submitHumanText,
+                    onAdvancePhase = viewModel::advancePhaseEarly,
+                    onSendOpenPublicSpeech = viewModel::sendOpenPublicSpeech,
+                    onFirePublicSlayerShot = viewModel::firePublicSlayerShot,
                 )
                 if (showPaceSheet) {
                     val pace = buildClocktowerPace(
@@ -565,8 +568,8 @@ private fun mapTableState(
                 targets = req.candidates.mapNotNull { seatMap[it] },
             )
             is ClocktowerHumanRequest.PublicSpeech -> UIClocktowerHumanAction.Speak(
-                title = "第 ${req.day} 天广场公开发言",
-                hint = "发表你的信息、怀疑或对跳逻辑",
+                title = if (req.phase == ClocktowerPhase.DAY_VOTE) "处决台陈词与辩护" else "第 ${req.day} 天广场公开发言",
+                hint = req.promptHint ?: "发表你的信息、怀疑或对跳逻辑",
             )
             is ClocktowerHumanRequest.Nomination -> UIClocktowerHumanAction.PickTarget(
                 title = "提名阶段：是否提名一名玩家上处决台？",
@@ -646,6 +649,20 @@ private fun mapTableState(
         else -> UIClocktowerTimeOfDay.DAY
     }
 
+    val canAdvancePhase = running && !finished &&
+        (game.phase == ClocktowerPhase.DAY_WHISPER || game.phase == ClocktowerPhase.DAY_PUBLIC)
+    val canSlayerShootInPublic = running && !finished &&
+        game.phase == ClocktowerPhase.DAY_PUBLIC &&
+        humanPlayer != null &&
+        humanPlayer.alive &&
+        humanPlayer.apparentRole == ClocktowerRole.SLAYER &&
+        !humanPlayer.slayerUsed
+    val slayerTargets = if (canSlayerShootInPublic) {
+        uiSeats.filter { it.alive && it.seat != humanSeat }
+    } else {
+        emptyList()
+    }
+
     return UIClocktowerTableState(
         gameId = gameId,
         day = game.day,
@@ -666,6 +683,11 @@ private fun mapTableState(
         requiredVotes = game.requiredVotesToExecute,
         activeWhisperPair = activeWhisperPair,
         whisperPairsToday = game.whisperPairsToday,
+        deadlineMs = progress?.deadlineMs,
+        activeWhisperRooms = progress?.activePairs ?: emptyList(),
+        canAdvancePhase = canAdvancePhase,
+        canSlayerShootInPublic = canSlayerShootInPublic,
+        slayerTargets = slayerTargets,
         seats = uiSeats,
         bubbles = uiBubbles,
         live = liveBubble,

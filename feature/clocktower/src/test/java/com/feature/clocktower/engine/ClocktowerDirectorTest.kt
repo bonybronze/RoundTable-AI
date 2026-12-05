@@ -15,10 +15,13 @@ import com.feature.clocktower.prompt.ClocktowerPrompt
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.random.Random
 
 class ClocktowerDirectorTest {
@@ -213,5 +216,170 @@ class ClocktowerDirectorTest {
             "黄昏公告应当在保持 DUSK_EXECUTION 阶段时先行上屏播报",
             duskAnnouncementSnapshot != null && duskAnnouncementSnapshot.game.phase == ClocktowerPhase.DUSK_EXECUTION,
         )
+    }
+
+    @Test
+    fun `自由公聊接麦调度优先让被点名玩家反驳且保证每人至少发言一次`() {
+        val players = listOf(
+            ClocktowerRole.WASHERWOMAN,
+            ClocktowerRole.EMPATH,
+            ClocktowerRole.SOLDIER,
+            ClocktowerRole.POISONER,
+            ClocktowerRole.IMP,
+        ).mapIndexed { idx, role ->
+            ClocktowerPlayer(
+                seat = idx + 1,
+                friendId = "f${idx + 1}",
+                name = "P${idx + 1}",
+                trueRole = role,
+                effectiveRole = role,
+                apparentRole = role,
+                isHuman = idx == 0,
+            )
+        }
+
+        val mentions = extractMentionedSeats("1号点名 5号 和 3 号，也说说1号自己", setOf(1, 2, 3, 4, 5), excludeSeat = 1)
+        assertEquals(listOf(5, 3), mentions)
+
+        val spoken = mutableMapOf(2 to 1)
+        assertEquals(5, pickNextPublicSpeaker(players, spoken, pendingMentions = listOf(5), lastSpeaker = 2))
+        assertEquals(3, pickNextPublicSpeaker(players, spoken, pendingMentions = mentions, lastSpeaker = 2))
+
+        val allOnce = mapOf(2 to 1, 3 to 1, 4 to 1, 5 to 1)
+        assertNull(pickNextPublicSpeaker(players, allOnce, pendingMentions = emptyList(), lastSpeaker = 5))
+        assertEquals(4, pickNextPublicSpeaker(players, allOnce, pendingMentions = listOf(4), lastSpeaker = 5))
+    }
+
+    @Test
+    fun `人类可在自由公聊随时插话并提前敲钟进提名且产生陈词辩护`() = runBlocking {
+        val players = listOf(
+            ClocktowerRole.WASHERWOMAN,
+            ClocktowerRole.EMPATH,
+            ClocktowerRole.SOLDIER,
+            ClocktowerRole.POISONER,
+            ClocktowerRole.IMP,
+        ).mapIndexed { idx, role ->
+            ClocktowerPlayer(
+                seat = idx + 1,
+                friendId = "f${idx + 1}",
+                name = "P${idx + 1}",
+                trueRole = role,
+                effectiveRole = role,
+                apparentRole = role,
+                isHuman = idx == 0,
+            )
+        }
+        val initial = ClocktowerTable(
+            game = ClocktowerGame(
+                day = 1,
+                phase = ClocktowerPhase.DAY_PUBLIC,
+                players = players,
+            ),
+        )
+        val controls = ClocktowerLiveControls()
+        val sentHuman = AtomicBoolean(false)
+        val advanced = AtomicBoolean(false)
+        val trace = mutableListOf<String>()
+        val agents = players.associate { p ->
+            p.seat to ClocktowerSeatAgent(
+                friendId = p.friendId,
+                model = "mock",
+                thinkingEnabled = false,
+                ai = object : IAI {
+                    override var brandName: String = "测试"
+                    override var company: String = "测试"
+                    override var modelSet: MutableSet<String> = mutableSetOf()
+                    override val supportsJsonMode: Boolean = true
+                    override suspend fun requestModel() = Unit
+
+                    @Suppress("DEPRECATION")
+                    override suspend fun chat(message: String, model: String): String =
+                        chat(listOf(ChatMessage.user(message)), model)
+
+                    override suspend fun chat(
+                        messages: List<ChatMessage>,
+                        model: String,
+                        systemPrompt: String?,
+                        enableThinking: Boolean,
+                        jsonMode: Boolean,
+                        webSearch: Boolean,
+                    ): String {
+                        val sys = systemPrompt.orEmpty()
+                        val user = messages.lastOrNull()?.content.orEmpty()
+                        return when {
+                            !jsonMode && !sys.contains("【输出要求】") ->
+                                "${p.seat}号回应：我立场干净。"
+                            sys.contains("是否投出赞成处决票") || user.contains("是否投赞成票") ->
+                                if (p.seat != 5) """{"vote":true,"reason":"处决5号"}""" else """{"vote":false,"reason":"反对"}"""
+                            user.contains("提名阶段") ->
+                                if (p.seat == 2) """{"target":5,"reason":"2号提名5号"}""" else """{"target":null,"reason":"跳过"}"""
+                            else -> """{"target":null,"reason":"跳过"}"""
+                        }
+                    }
+
+                    override fun chatStream(
+                        messages: List<ChatMessage>,
+                        model: String,
+                        systemPrompt: String?,
+                        enableThinking: Boolean,
+                        jsonMode: Boolean,
+                        webSearch: Boolean,
+                    ): Flow<ChatDelta> = flow {
+                        emit(ChatDelta(content = chat(messages, model, systemPrompt, enableThinking, jsonMode, webSearch)))
+                    }
+                }.also { if (p.seat == 1) trace += "human_seat_mock_unused_for_open_floor" },
+            )
+        }
+        val director = ClocktowerDirector(
+            agents = agents,
+            random = Random(11),
+            pacing = TablePacing(TableTurnLimit.FAST),
+            streamIntervalMs = 0L,
+            duskPauseMs = 0L,
+            controls = controls,
+            publicDurationMs = 15_000L,
+            onProgress = { prog ->
+                trace += "prog:${prog.phase}:d${prog.day}:${prog.seat}:${prog.note}"
+                if (prog.phase == ClocktowerPhase.DAY_PUBLIC &&
+                    prog.note?.contains("自由讨论中") == true &&
+                    sentHuman.compareAndSet(false, true)
+                ) {
+                    controls.sendPublicSpeech("请 5号 解释一下你的夜晚行动！")
+                }
+            },
+            onTranscript = { t ->
+                val last = t.transcript.lastOrNull()
+                trace += "msg:${last?.phase}:d${last?.day}:s${last?.seat}:${last?.kind}"
+                val publicMsgs = t.transcript.filter { it.phase == ClocktowerPhase.DAY_PUBLIC && it.kind == ClocktowerMsgKind.SPEECH }
+                val idxHuman = publicMsgs.indexOfFirst { it.seat == 1 }
+                if (idxHuman >= 0 &&
+                    publicMsgs.drop(idxHuman + 1).any { it.seat == 5 } &&
+                    advanced.compareAndSet(false, true)
+                ) {
+                    trace += "advancePhase_called"
+                    controls.advancePhase()
+                }
+            },
+        )
+
+        val finalTable = try {
+            withTimeout(5_000L) {
+                director.play(initial)
+            }
+        } catch (t: Throwable) {
+            throw AssertionError("Timeout/Fail with trace=${trace.joinToString(" | ")}", t)
+        }
+        assertTrue(finalTable.game.isFinished)
+        val dayPublicSpeeches = finalTable.transcript.filter {
+            it.phase == ClocktowerPhase.DAY_PUBLIC && it.kind == ClocktowerMsgKind.SPEECH
+        }
+        val idxHuman = dayPublicSpeeches.indexOfFirst { it.seat == 1 }
+        assertTrue("人类公聊插话应当入录", idxHuman >= 0)
+        assertTrue("被人类点名的 5 号应当在之后立即反驳", dayPublicSpeeches.drop(idxHuman + 1).any { it.seat == 5 })
+
+        val voteSpeeches = finalTable.transcript.filter {
+            it.phase == ClocktowerPhase.DAY_VOTE && it.kind == ClocktowerMsgKind.SPEECH
+        }
+        assertTrue("提名后应当包含提名陈词与被提名者辩护", voteSpeeches.any { it.seat == 2 } && voteSpeeches.any { it.seat == 5 })
     }
 }

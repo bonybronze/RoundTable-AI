@@ -9,6 +9,7 @@ import com.ui.clocktower.data.UIClocktowerSeat
 import com.ui.clocktower.data.UIClocktowerTableState
 import com.ui.clocktower.data.UIClocktowerTeam
 import com.ui.clocktower.data.UIClocktowerWaiting
+import com.ui.clocktower.data.formatClocktowerCountdown
 import com.ui.clocktower.data.formatClocktowerSpent
 import com.ui.common.table.UITableThinkingTail
 import com.ui.common.table.UITableTokens
@@ -276,5 +277,14 @@ class ClocktowerStageAndThinkingTest {
         assertEquals(2, g2.messages.size)
         assertTrue(g1.pairIndex != g2.pairIndex)
         assertTrue(grouped[3] is ClocktowerReviewFeedItem.Single)
+    }
+
+    @Test
+    fun `阶段倒计时格式化正确处理毫秒进位与零边界`() {
+        assertEquals("00:00", formatClocktowerCountdown(0L))
+        assertEquals("00:00", formatClocktowerCountdown(-250L))
+        assertEquals("00:01", formatClocktowerCountdown(1L))
+        assertEquals("01:30", formatClocktowerCountdown(90_000L))
+        assertEquals("02:05", formatClocktowerCountdown(125_000L))
     }
 }
