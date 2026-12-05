@@ -1101,7 +1101,7 @@ private fun NightDetailCard(detail: UIWerewolfNightDetail) {
                 color = GodBlue
             )
             if (expanded) {
-                detail.lines.forEach { line ->
+                detail.lines.forEachIndexed { idx, line ->
                     val style = bubbleStyle(line.kind, night = UIIsDarkTheme)
                     UIWerewolfBubble(
                         style = style,
@@ -1132,6 +1132,13 @@ private fun NightDetailCard(detail: UIWerewolfNightDetail) {
                             lineHeight = 16.sp,
                             color = ReviewBody
                         )
+                        if (line.reasoning.isNotBlank()) {
+                            Spacer(Modifier.height(4.dp))
+                            ReviewThought(
+                                reasoning = line.reasoning,
+                                stateKey = "night-${detail.day}-$idx-${line.seat ?: 0}",
+                            )
+                        }
                     }
                 }
             }
@@ -1378,7 +1385,13 @@ private fun DialogueDayCard(
 
         if (expanded) {
             Spacer(Modifier.height(4.dp))
-            lines.forEach { line -> DialogueLine(line = line, onSeatClick = onSeatClick) }
+            lines.forEachIndexed { idx, line ->
+                DialogueLine(
+                    line = line,
+                    thoughtKey = "day-${day.day}-$idx-${line.seat ?: 0}-${line.label}",
+                    onSeatClick = onSeatClick,
+                )
+            }
         }
     }
 }
@@ -1484,6 +1497,7 @@ private fun SeatFilterPill(
 @Composable
 private fun DialogueLine(
     line: UIWerewolfSpeechLine,
+    thoughtKey: Any = line.speaker + line.label + line.text.hashCode(),
     onSeatClick: ((Int) -> Unit)? = null,
 ) {
     val kind = line.kind
@@ -1563,7 +1577,7 @@ private fun DialogueLine(
         }
         if (line.reasoning.isNotBlank()) {
             Spacer(Modifier.height(5.dp))
-            ReviewThought(reasoning = line.reasoning)
+            ReviewThought(reasoning = line.reasoning, stateKey = thoughtKey)
         }
     }
 }
@@ -1576,8 +1590,11 @@ private fun DialogueLine(
  * 想看的人自己点开——多半是想验证「他嘴上说一套、心里想的是另一套」。
  */
 @Composable
-private fun ReviewThought(reasoning: String) {
-    var expanded by rememberSaveable { mutableStateOf(false) }
+private fun ReviewThought(
+    reasoning: String,
+    stateKey: Any = reasoning.hashCode(),
+) {
+    var expanded by rememberSaveable(stateKey) { mutableStateOf(false) }
     val style = bubbleStyle(UIWerewolfBubbleKind.THOUGHT, night = UIIsDarkTheme)
 
     // 虚线框：这是「他说出口的话之外的东西」，实线框会和发言气泡混在一起
@@ -1597,7 +1614,7 @@ private fun ReviewThought(reasoning: String) {
             BubbleTag(text = style.tag, accent = style.accent)
             Spacer(Modifier.width(6.dp))
             Text(
-                text = if (expanded) "收起" else "展开",
+                text = if (expanded) "隐藏" else "展开",
                 modifier = Modifier.weight(1f),
                 fontSize = 9.sp,
                 color = ReviewDim
@@ -1783,7 +1800,7 @@ private fun WerewolfReviewSeatDialog(
                         .verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    seatEntries.forEach { (dayNum, entry) ->
+                    seatEntries.forEachIndexed { idx, (dayNum, entry) ->
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -1799,11 +1816,9 @@ private fun WerewolfReviewSeatDialog(
                                 color = accent,
                             )
                             if (entry.reasoning.isNotBlank()) {
-                                Text(
-                                    text = "思考：${entry.reasoning}",
-                                    fontSize = 10.5.sp,
-                                    lineHeight = 15.sp,
-                                    color = ReviewDim,
+                                ReviewThought(
+                                    reasoning = entry.reasoning,
+                                    stateKey = "ww-seat-${seat.seat}-$dayNum-$idx",
                                 )
                             }
                             Text(

@@ -314,11 +314,9 @@ fun UIClocktowerReviewScreen(
                                 }
                             }
                             if (b.reasoning.isNotBlank()) {
-                                Text(
-                                    text = "思考：${b.reasoning}",
-                                    fontSize = 11.sp,
-                                    lineHeight = 16.sp,
-                                    color = UIFriendBarItemMetaColor,
+                                ClocktowerReviewThought(
+                                    reasoning = b.reasoning,
+                                    stateKey = b.id,
                                 )
                             }
                             UIMarkdownText(
@@ -711,11 +709,9 @@ private fun ClocktowerReviewSeatDialog(
                                 color = roleColor,
                             )
                             if (b.reasoning.isNotBlank()) {
-                                Text(
-                                    text = "思考：${b.reasoning}",
-                                    fontSize = 10.5.sp,
-                                    lineHeight = 15.sp,
-                                    color = UIFriendBarItemMetaColor,
+                                ClocktowerReviewThought(
+                                    reasoning = b.reasoning,
+                                    stateKey = "dlg-${b.id}",
                                 )
                             }
                             Text(
@@ -740,6 +736,58 @@ private fun ClocktowerReviewSeatDialog(
             ) {
                 Text(text = "关闭", fontSize = 13.5.sp, fontWeight = FontWeight.Medium, color = UIFriendBarTitleColor)
             }
+        }
+    }
+}
+
+@Composable
+private fun ClocktowerReviewThought(
+    reasoning: String,
+    stateKey: Any,
+) {
+    var expanded by rememberSaveable(stateKey) { mutableStateOf(false) }
+    val shape = RoundedCornerShape(8.dp)
+    val accent = UITableTokens.SelfBlue
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .background(accent.copy(alpha = 0.06f))
+            .border(0.6.dp, accent.copy(alpha = 0.24f), shape)
+            .padding(horizontal = 9.dp, vertical = 6.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable { expanded = !expanded },
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = "思考",
+                fontSize = 10.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = accent,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(4.dp))
+                    .background(accent.copy(alpha = 0.12f))
+                    .padding(horizontal = 5.dp, vertical = 1.dp),
+            )
+            Spacer(Modifier.weight(1f))
+            Text(
+                text = if (expanded) "隐藏" else "展开",
+                fontSize = 10.5.sp,
+                fontWeight = FontWeight.Medium,
+                color = if (expanded) UIFriendBarItemMetaColor else accent,
+            )
+        }
+        if (expanded) {
+            Text(
+                text = reasoning,
+                fontSize = 11.sp,
+                lineHeight = 16.sp,
+                color = UIFriendBarItemSubtitleColor,
+            )
         }
     }
 }
