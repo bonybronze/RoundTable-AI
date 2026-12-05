@@ -200,8 +200,8 @@ flowchart LR
 1. **导出要求**：使用 **Live2D Cubism 3 / 4 / 5** 导出的模型包（含 `.model3.json`、`.moc3` 与贴图文件夹；不支持老版 Cubism 2 `.moc`）。仅支持编译期随 APK 打包内置，**不提供运行期 App 内本地导入 Live2D 模型的入口**（遵循 Live2D 专有许可边界）。
 2. **路径与命名支持**：支持中文、日文、空格及常规字符的文件夹名与文件名（仅禁止 `..`、前导 `/`、`\`、`://`、`?`、`#` 等不安全路径片段）。
 3. **放入模型目录（二选一，直接打包即可生效）**：
-   - **方式 A（推荐，直接放到仓库根目录的 `art/live2d/`）**：将导出的完整模型文件夹直接放入 `art/live2d/`（例如 `art/live2d/椿/`、`art/live2d/March 7th/`）。Gradle 构建任务 `syncArtLive2dModels` 会自动识别同时包含 `*.model3.json` 与 `*.moc3` 的目录，并仅提取运行期文件（`.model3.json`、`.moc3`、贴图、`.physics3.json`、`.cdi3.json`、`.exp3.json`、`.motion3.json`、`skin.json`）打入 APK，自动过滤 `.cmo3`、`.psd`、`Thumbs.db`、`.vtube.json` 等无关或工程源文件。
-   - **方式 B（放入模块内置资产目录）**：将模型文件夹复制到 `core/live2d/src/main/assets/live2d/` 下（深度 1–3 层，避开 `core/` 与 `lib/`），例如：
+   - **方式 A（推荐，直接放到仓库根目录的 `art/live2d/`）**：将导出的完整模型文件夹直接放入 `art/live2d/`（例如 `art/live2d/椿/`、`art/live2d/March 7th/`）。Gradle 构建任务 `syncArtLive2dModels` 会自动识别同时包含 `*.model3.json` 与 `*.moc3` 的目录（支持最多 5 层嵌套目录），仅提取运行期文件（`.model3.json`、`.moc3`、贴图、`.physics3.json`、`.cdi3.json`、`.exp3.json`、`.motion3.json`、`skin.json`），自动过滤 `.cmo3`、`.psd`、`Thumbs.db`、`.vtube.json` 等无关或工程源文件，并**自动将超过 2048px（4K/8K）的 PNG/JPG 贴图等比降至 2K（≤ 2048px）**，大幅降低手机 WebGL 显存占用与 APK 体积。
+   - **方式 B（放入模块内置资产目录）**：将模型文件夹复制到 `core/live2d/src/main/assets/live2d/` 下（深度 1–5 层，避开 `core/` 与 `lib/`），例如：
    ```text
    art/live2d/mychar/   # 或 core/live2d/src/main/assets/live2d/model_mychar/
    ├── mychar.model3.json
