@@ -57,6 +57,7 @@ import com.ui.common.theme.UIGlassStroke
 import com.ui.common.theme.UIGlassSurfaceStrong
 import com.ui.common.theme.UIGradientBackground
 import com.ui.common.theme.UIIsDarkTheme
+import com.ui.common.theme.UIIsStarryTheme
 import com.ui.common.theme.UIRadiusCard
 import com.ui.common.theme.UIRadiusControl
 import com.ui.common.theme.UISeparator
@@ -1726,7 +1727,12 @@ private fun WerewolfReviewSeatDialog(
             day.lines.filter { it.seat == seat.seat }.map { day.day to it }
         }
     }
-    val surfaceColor = if (UIIsDarkTheme) Color(0xFF1E1B18) else Color.White
+    val surfaceColor = when {
+        UIIsStarryTheme -> Color(0xF2121638)
+        UIIsDarkTheme -> UIGlassSurfaceStrong
+        else -> UIGlassSurfaceStrong
+    }
+    val borderColor = if (UIIsStarryTheme) UIGlassStroke else UISeparator
 
     Dialog(
         onDismissRequest = onDismiss,
@@ -1739,7 +1745,7 @@ private fun WerewolfReviewSeatDialog(
                 .shadow(16.dp, RoundedCornerShape(UIRadiusCard), clip = false, UIShadowSoft, UIShadowSoft)
                 .clip(RoundedCornerShape(UIRadiusCard))
                 .background(surfaceColor)
-                .border(0.8.dp, UISeparator, RoundedCornerShape(UIRadiusCard))
+                .border(0.8.dp, borderColor, RoundedCornerShape(UIRadiusCard))
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {

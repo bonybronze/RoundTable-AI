@@ -75,9 +75,10 @@ import com.ui.common.theme.UIFriendBarTabUnselectedBg
 import com.ui.common.theme.UIFriendBarTabUnselectedText
 import com.ui.common.theme.UIFriendBarTagTextBlue
 import com.ui.common.theme.UIFriendBarTitleColor
-import com.ui.common.theme.UIGlassStroke
+import com.ui.common.theme.UIGlassSurfaceStrong
 import com.ui.common.theme.UIGradientBackground
 import com.ui.common.theme.UIIsDarkTheme
+import com.ui.common.theme.UIIsStarryTheme
 import com.ui.common.theme.UIRadiusCard
 import com.ui.common.theme.UIRadiusControl
 import com.ui.common.theme.UISeparator
@@ -812,6 +813,7 @@ private fun ClocktowerReviewSeatDialog(
     } else {
         seat.trueRoleLabel.ifBlank { seat.apparentRoleLabel }
     }
+    val dialogBg = if (UIIsStarryTheme) Color(0xF2121638) else UIGlassSurfaceStrong
     Dialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false),
@@ -820,10 +822,11 @@ private fun ClocktowerReviewSeatDialog(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 18.dp)
-                .shadow(16.dp, RoundedCornerShape(UIRadiusCard), clip = false, UIShadowSoft, UIShadowSoft)
-                .clip(RoundedCornerShape(UIRadiusCard))
-                .background(Color.White)
-                .border(0.8.dp, UIGlassStroke, RoundedCornerShape(UIRadiusCard))
+                .uiCard(
+                    shape = RoundedCornerShape(UIRadiusCard),
+                    color = dialogBg,
+                    elevation = 16.dp,
+                )
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
