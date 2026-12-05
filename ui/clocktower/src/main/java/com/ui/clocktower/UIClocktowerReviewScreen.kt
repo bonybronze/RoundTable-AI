@@ -64,10 +64,15 @@ import com.ui.common.pageInsetsBottom
 import com.ui.common.pageInsetsTop
 import com.ui.common.table.UITableTokens
 import com.ui.common.theme.UIFieldFill
+import com.ui.common.theme.UIFriendBarDividerColor
 import com.ui.common.theme.UIFriendBarItemMetaColor
 import com.ui.common.theme.UIFriendBarItemSubtitleColor
 import com.ui.common.theme.UIFriendBarOnlineGreen
 import com.ui.common.theme.UIFriendBarRed
+import com.ui.common.theme.UIFriendBarTabSelectedBg
+import com.ui.common.theme.UIFriendBarTabSelectedText
+import com.ui.common.theme.UIFriendBarTabUnselectedBg
+import com.ui.common.theme.UIFriendBarTabUnselectedText
 import com.ui.common.theme.UIFriendBarTagTextBlue
 import com.ui.common.theme.UIFriendBarTitleColor
 import com.ui.common.theme.UIGlassStroke
@@ -100,6 +105,30 @@ internal sealed interface ClocktowerReviewFeedItem {
     ) : ClocktowerReviewFeedItem {
         override val id: String get() = "wg-$day-$scopeTag-${messages.first().id}"
     }
+
+    data class VoteGroup(
+        val day: Int,
+        val votes: List<UIClocktowerBubble>,
+    ) : ClocktowerReviewFeedItem {
+        override val id: String get() = "vg-$day-${votes.first().id}"
+    }
+}
+
+private val VOTE_REQ_REGEX = Regex("""/(\d+)\s*票""")
+
+internal data class ClocktowerVoteSummary(
+    val isYes: Boolean,
+    val isGhost: Boolean,
+    val requiredVotes: Int?,
+)
+
+internal fun parseClocktowerVoteEntry(bubble: UIClocktowerBubble): ClocktowerVoteSummary {
+    val text = bubble.text
+    return ClocktowerVoteSummary(
+        isYes = text.contains("赞成"),
+        isGhost = text.contains("幽灵"),
+        requiredVotes = VOTE_REQ_REGEX.find(text)?.groupValues?.get(1)?.toIntOrNull(),
+    )
 }
 
 internal fun groupClocktowerReviewBubbles(
@@ -133,6 +162,23 @@ internal fun groupClocktowerReviewBubbles(
                 scopeTag = current.scopeTag,
                 pairIndex = idx,
                 messages = grouped,
+            )
+            i = j
+        } else if (current.kind == UIClocktowerBubbleKind.VOTE) {
+            val grouped = mutableListOf(current)
+            var j = i + 1
+            while (j < bubbles.size) {
+                val next = bubbles[j]
+                if (next.kind == UIClocktowerBubbleKind.VOTE && next.day == current.day) {
+                    grouped += next
+                    j++
+                } else {
+                    break
+                }
+            }
+            result += ClocktowerReviewFeedItem.VoteGroup(
+                day = current.day,
+                votes = grouped,
             )
             i = j
         } else {
@@ -354,6 +400,13 @@ fun UIClocktowerReviewScreen(
                                     onInspectSeat = { inspectingSeat = it },
                                 )
                             }
+                            is ClocktowerReviewFeedItem.VoteGroup -> {
+                                VoteReviewGroupCard(
+                                    group = item,
+                                    seatByNum = seatByNum,
+                                    onInspectSeat = { inspectingSeat = it },
+                                )
+                            }
                             is ClocktowerReviewFeedItem.Single -> {
                                 val b = item.bubble
                                 Column(
@@ -565,13 +618,13 @@ private fun FilterPill(
         text = label,
         fontSize = 12.sp,
         fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-        color = if (selected) Color.White else UIFriendBarItemSubtitleColor,
+        color = if (selected) UIFriendBarTabSelectedText else UIFriendBarTabUnselectedText,
         modifier = Modifier
             .clip(RoundedCornerShape(50))
-            .background(if (selected) UIFriendBarTitleColor else UIFieldFill)
+            .background(if (selected) UIFriendBarTabSelectedBg else UIFriendBarTabUnselectedBg)
             .border(
                 width = 0.7.dp,
-                color = if (selected) Color.Transparent else UIGlassStroke,
+                color = if (selected) UIFriendBarTabSelectedBg else UIFriendBarDividerColor,
                 shape = RoundedCornerShape(50),
             )
             .clickable(onClick = onClick)
@@ -1019,6 +1072,152 @@ private fun WhisperReviewGroupCard(
                     baseLineHeight = 19.sp,
                     color = UIFriendBarTitleColor,
                 )
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun VoteReviewGroupCard(
+    group: ClocktowerReviewFeedItem.VoteGroup,
+    seatByNum: Map<Int, UIClocktowerSeat>,
+    onInspectSeat: (UIClocktowerSeat) -> Unit,
+) {
+    val parsed = remember(group.votes) {
+        group.votes.map { it to parseClocktowerVoteEntry(it) }
+    }
+    val yesCount = parsed.count { it.second.isYes }
+    val abstainCount = parsed.size - yesCount
+    val reqVotes = parsed.firstNotNullOfOrNull { it.second.requiredVotes }
+    val reachedLine = reqVotes != null && yesCount >= reqVotes
+    val accent = if (reachedLine) UIFriendBarRed else UITableTokens.Gold
+    val reasoningVotes = parsed.filter { it.first.reasoning.isNotBlank() }
+    var showThought by rememberSaveable(group.id) { mutableStateOf(false) }
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .uiCard(shape = RoundedCornerShape(UIRadiusCard), elevation = 2.dp)
+            .padding(12.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            val lineSuffix = if (reachedLine) "（达${reqVotes}票线）" else reqVotes?.let { "（需${it}票）" }.orEmpty()
+            Text(
+                text = "处决投票 · $yesCount 赞成 / $abstainCount 弃权$lineSuffix",
+                modifier = Modifier
+                    .clip(RoundedCornerShape(50))
+                    .background(accent.copy(alpha = 0.14f))
+                    .border(0.7.dp, accent.copy(alpha = 0.36f), RoundedCornerShape(50))
+                    .padding(horizontal = 9.dp, vertical = 3.dp),
+                fontSize = 11.sp,
+                fontWeight = FontWeight.Bold,
+                color = accent,
+            )
+            Text(
+                text = "第 ${group.day} 天 · ${group.votes.size}人",
+                fontSize = 10.5.sp,
+                color = UIFriendBarItemMetaColor,
+            )
+        }
+
+        FlowRow(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            parsed.forEach { (b, summary) ->
+                val seat = b.seat?.let { seatByNum[it] }
+                val seatTag = b.seat?.let { "${it}号" }.orEmpty()
+                val name = seat?.name ?: b.speakerName.orEmpty().removePrefix(seatTag).trim()
+                val voteFg = when {
+                    summary.isGhost -> UITableTokens.PoisonPurple
+                    summary.isYes -> UIFriendBarRed
+                    else -> UIFriendBarItemMetaColor
+                }
+                val voteBg = voteFg.copy(alpha = if (summary.isYes) 0.14f else 0.08f)
+                val badge = when {
+                    summary.isYes && summary.isGhost -> "✓幽灵"
+                    summary.isYes -> "✓赞"
+                    else -> "弃"
+                }
+                Row(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(50))
+                        .background(voteBg)
+                        .border(0.6.dp, voteFg.copy(alpha = if (summary.isYes) 0.38f else 0.22f), RoundedCornerShape(50))
+                        .then(
+                            if (seat != null) Modifier.clickable { onInspectSeat(seat) } else Modifier,
+                        )
+                        .padding(horizontal = 8.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Text(
+                        text = "$seatTag $name".trim(),
+                        fontSize = 11.sp,
+                        fontWeight = if (summary.isYes) FontWeight.SemiBold else FontWeight.Normal,
+                        color = if (summary.isYes) UIFriendBarTitleColor else UIFriendBarItemSubtitleColor,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        text = badge,
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = voteFg,
+                    )
+                }
+            }
+        }
+
+        if (reasoningVotes.isNotEmpty()) {
+            val thoughtAccent = if (UIIsDarkTheme) UITableTokens.SelfBlueNight else UITableTokens.SelfBlue
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(UIFieldFill)
+                    .padding(horizontal = 9.dp, vertical = 6.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { showThought = !showThought },
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Text(
+                        text = "投票思考记录 (${reasoningVotes.size}条)",
+                        fontSize = 10.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = thoughtAccent,
+                    )
+                    Text(
+                        text = if (showThought) "收起" else "展开",
+                        fontSize = 10.5.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = if (showThought) UIFriendBarItemMetaColor else thoughtAccent,
+                    )
+                }
+                if (showThought) {
+                    reasoningVotes.forEach { (b, summary) ->
+                        val label = b.speakerName ?: b.seat?.let { "${it}号" }.orEmpty()
+                        val choice = if (summary.isYes) "赞成" else "弃权"
+                        Text(
+                            text = "$label ($choice)：${b.reasoning}",
+                            fontSize = 11.sp,
+                            lineHeight = 16.sp,
+                            color = UIFriendBarItemSubtitleColor,
+                        )
+                    }
+                }
             }
         }
     }

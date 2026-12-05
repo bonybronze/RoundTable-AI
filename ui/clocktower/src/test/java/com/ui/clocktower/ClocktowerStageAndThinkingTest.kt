@@ -352,4 +352,28 @@ class ClocktowerStageAndThinkingTest {
         assertEquals(4, dayColors.size)
         assertEquals(4, nightColors.size)
     }
+
+    @Test
+    fun `复盘逐日全录将连续处决投票聚合成紧凑组并正确解析赞成幽灵票与弃权`() {
+        val bubbles = listOf(
+            UIClocktowerBubble("0", 1, null, null, kind = UIClocktowerBubbleKind.NOMINATION, scopeTag = "处决投票", text = "1号提名5号"),
+            UIClocktowerBubble("1", 1, 2, "2号", kind = UIClocktowerBubbleKind.VOTE, scopeTag = "处决投票", text = "投赞成票（当前累计 1/3 票）"),
+            UIClocktowerBubble("2", 1, 3, "3号", kind = UIClocktowerBubbleKind.VOTE, scopeTag = "处决投票", text = "投出唯一幽灵赞成票（当前累计 2/3 票）"),
+            UIClocktowerBubble("3", 1, 5, "5号", kind = UIClocktowerBubbleKind.VOTE, scopeTag = "处决投票", text = "弃权（当前累计 2/3 票）"),
+            UIClocktowerBubble("4", 1, null, null, kind = UIClocktowerBubbleKind.STORYTELLER, scopeTag = "黄昏处决", text = "黄昏降临"),
+        )
+        val grouped = groupClocktowerReviewBubbles(bubbles)
+        assertEquals(3, grouped.size)
+        assertTrue(grouped[0] is ClocktowerReviewFeedItem.Single)
+        val voteGroup = grouped[1] as ClocktowerReviewFeedItem.VoteGroup
+        assertEquals(3, voteGroup.votes.size)
+        assertTrue(grouped[2] is ClocktowerReviewFeedItem.Single)
+
+        val v1 = parseClocktowerVoteEntry(voteGroup.votes[0])
+        assertTrue(v1.isYes && !v1.isGhost && v1.requiredVotes == 3)
+        val v2 = parseClocktowerVoteEntry(voteGroup.votes[1])
+        assertTrue(v2.isYes && v2.isGhost && v2.requiredVotes == 3)
+        val v3 = parseClocktowerVoteEntry(voteGroup.votes[2])
+        assertFalse(v3.isYes)
+    }
 }
