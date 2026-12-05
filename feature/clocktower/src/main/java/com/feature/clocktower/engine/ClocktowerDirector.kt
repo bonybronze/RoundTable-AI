@@ -20,6 +20,7 @@ import com.feature.clocktower.game.ClocktowerGame
 import com.feature.clocktower.game.ClocktowerPhase
 import com.feature.clocktower.game.ClocktowerPlayer
 import com.feature.clocktower.game.ClocktowerRole
+import com.feature.clocktower.game.ClocktowerTeam
 import com.feature.clocktower.prompt.ClocktowerPrompt
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
@@ -133,9 +134,9 @@ class ClocktowerDirector(
     private val streamIntervalMs: Long = 80L,
     private val duskPauseMs: Long = 2_000L,
     private val controls: ClocktowerLiveControls? = null,
-    private val whisperDurationMs: Long = 90_000L,
+    private val whisperDurationMs: Long? = null,
     private val whisperMaxRounds: Int = 2,
-    private val publicDurationMs: Long = 120_000L,
+    private val publicDurationMs: Long? = null,
     private val onProgress: suspend (ClocktowerProgress) -> Unit = {},
     private val onTranscript: suspend (ClocktowerTable) -> Unit = {},
     private val onLive: suspend (ClocktowerLive?) -> Unit = {},
@@ -144,8 +145,22 @@ class ClocktowerDirector(
 ) {
     private val bubbleCoordinator = ThinkingBubbleCoordinator()
 
+    private fun effectiveWhisperBudgetMs(): Long = (whisperDurationMs ?: when (pacing.currentLimit.speechSeconds) {
+        0 -> 300_000L
+        in 1..60 -> 120_000L
+        in 61..100 -> 180_000L
+        else -> 240_000L
+    }).coerceAtLeast(1_000L)
+
+    private fun effectivePublicBudgetMs(): Long = (publicDurationMs ?: when (pacing.currentLimit.speechSeconds) {
+        0 -> 300_000L
+        in 1..60 -> 120_000L
+        in 61..100 -> 180_000L
+        else -> 240_000L
+    }).coerceAtLeast(1_000L)
+
     private suspend fun runPhaseInterruptible(
-        deadlineMs: Long,
+        deadlineMs: Long?,
         block: suspend () -> Unit,
     ) {
         val startEpoch = controls?.advanceEpoch?.value
@@ -153,10 +168,12 @@ class ClocktowerDirector(
             coroutineScope {
                 val workJob = launch { block() }
                 val watcherJob = launch {
-                    val timerJob = launch {
-                        val remaining = (deadlineMs - System.currentTimeMillis()).coerceAtLeast(1L)
-                        delay(remaining)
-                        workJob.cancel()
+                    val timerJob = deadlineMs?.let { dl ->
+                        launch {
+                            val remaining = (dl - System.currentTimeMillis()).coerceAtLeast(1L)
+                            delay(remaining)
+                            workJob.cancel()
+                        }
                     }
                     val advanceJob = controls?.let { ctrl ->
                         launch {
@@ -165,7 +182,7 @@ class ClocktowerDirector(
                         }
                     }
                     workJob.join()
-                    timerJob.cancel()
+                    timerJob?.cancel()
                     advanceJob?.cancel()
                 }
                 workJob.join()
@@ -202,9 +219,45 @@ class ClocktowerDirector(
         onUpdate: suspend (ClocktowerTable) -> Unit,
     ): ClocktowerTable {
         var table = initial
-        onProgress(ClocktowerProgress(day = 1, phase = ClocktowerPhase.FIRST_NIGHT, step = 0, total = 4, note = "首夜降临"))
+        onProgress(ClocktowerProgress(day = 1, phase = ClocktowerPhase.FIRST_NIGHT, step = 0, total = 5, note = "首夜降临"))
 
-        // 1. 投毒者先手下毒
+        // 1. 爪牙互认环节：说书人先唤醒全部爪牙，指出谁是恶魔并互认同伴爪牙
+        val minions = table.game.players.filter { it.effectiveRole.team == ClocktowerTeam.MINION }
+        val demon = table.game.players.firstOrNull { it.isDemon }
+        if (minions.isNotEmpty()) {
+            onProgress(ClocktowerProgress(day = 1, phase = ClocktowerPhase.FIRST_NIGHT, step = 1, total = 5, note = "唤醒爪牙互认"))
+            for (m in minions) {
+                val fellowMinions = minions.filter { it.seat != m.seat }
+                    .joinToString("、") { "${it.seat}号「${it.name}」(${it.effectiveRole.zhName})" }
+                val demonLine = demon?.let { "${it.seat}号「${it.name}」" } ?: "暂无"
+                val fellowLine = if (fellowMinions.isNotBlank()) "；其余爪牙同伴：$fellowMinions" else ""
+                val minionMsg = "【首夜·爪牙互认】说书人指示你的恶魔是 $demonLine$fellowLine。天亮后可主动找他们私聊并协助掩护。"
+                table = table.copy(game = table.game.appendStoryHint(m.seat, minionMsg))
+                    .appendSecret(m.seat, minionMsg)
+            }
+            onTranscript(table)
+        }
+
+        // 2. 恶魔唤醒环节：说书人告知恶魔哪些座位是爪牙，以及三个场外善良伪装身份
+        if (demon != null) {
+            onProgress(ClocktowerProgress(day = 1, phase = ClocktowerPhase.FIRST_NIGHT, step = 2, total = 5, seat = demon.seat, note = "唤醒恶魔确认爪牙与伪装"))
+            val minionText = if (minions.isNotEmpty()) {
+                "你的爪牙队友是：${minions.joinToString("、") { "${it.seat}号「${it.name}」(${it.effectiveRole.zhName})" }}。"
+            } else {
+                "本局场上无爪牙同伴。"
+            }
+            val bluffText = if (table.game.demonBluffs.isNotEmpty()) {
+                "场外三个不在场的善良伪装角色：${table.game.demonBluffs.joinToString("、") { it.zhName }}。"
+            } else {
+                "准备迎战善良阵营。"
+            }
+            val demonMsg = "【首夜·恶魔密信】$minionText$bluffText 白天私聊可主动联系爪牙对表、统一伪装口径。"
+            val g = table.game.appendStoryHint(demon.seat, demonMsg)
+            table = table.copy(game = g).appendSecret(demon.seat, demonMsg)
+            onTranscript(table)
+        }
+
+        // 3. 投毒者先手下毒
         val poisoner = table.game.alivePlayers.firstOrNull { it.effectiveRole == ClocktowerRole.POISONER }
         if (poisoner != null) {
             val targets = table.game.alivePlayers.filter { it.seat != poisoner.seat }.map { it.seat }
@@ -226,18 +279,7 @@ class ClocktowerDirector(
             onTranscript(table)
         }
 
-        // 2. 给小恶魔发送三个不在场伪装身份
-        table.game.players.firstOrNull { it.isDemon }?.let { demon ->
-            val bluffText = if (table.game.demonBluffs.isNotEmpty()) {
-                "【首夜·小恶魔密信】场外三个不在场的善良伪装角色：${table.game.demonBluffs.joinToString("、") { it.zhName }}。"
-            } else {
-                "【首夜·小恶魔密信】准备迎战善良阵营。"
-            }
-            val g = table.game.appendStoryHint(demon.seat, bluffText)
-            table = table.copy(game = g).appendSecret(demon.seat, bluffText)
-        }
-
-        // 3. 按首夜唤醒顺序分发信息 & 占卜师/管家选择目标
+        // 4. 按首夜唤醒顺序分发信息 & 占卜师/管家选择目标
         val firstNightRoles = listOf(
             ClocktowerRole.WASHERWOMAN,
             ClocktowerRole.LIBRARIAN,
@@ -427,15 +469,17 @@ class ClocktowerDirector(
     ): ClocktowerTable {
         var table = initial
         val day = table.game.day
-        val deadlineMs = System.currentTimeMillis() + whisperDurationMs.coerceAtLeast(1_000L)
+        val budgetMs = effectiveWhisperBudgetMs()
+        val deadlineMs = System.currentTimeMillis() + budgetMs
         val totalRounds = whisperMaxRounds.coerceAtLeast(1)
         val pastPartners = mutableMapOf<Int, MutableSet<Int>>()
         val allPairsToday = mutableListOf<Pair<Int, Int>>()
         val tableMutex = Mutex()
 
-        runPhaseInterruptible(deadlineMs) {
+        // 仅允许人类点击“回广场”主动中断；计时器只作为第 2 轮是否继续开的软上限，绝不半途掐断进行中的密室对话
+        runPhaseInterruptible(deadlineMs = null) {
             for (round in 1..totalRounds) {
-                if (System.currentTimeMillis() >= deadlineMs) break
+                if (round > 1 && System.currentTimeMillis() >= deadlineMs) break
                 val alive = table.game.alivePlayers.map { it.seat }
                 val roundLabel = if (totalRounds > 1) "第 $round/$totalRounds 轮私聊 · 选择对象" else "选择私聊对象"
                 onProgress(
@@ -704,7 +748,7 @@ class ClocktowerDirector(
     ): ClocktowerTable {
         var table = initial
         val day = table.game.day
-        val deadlineMs = System.currentTimeMillis() + publicDurationMs.coerceAtLeast(1_000L)
+        val deadlineMs = System.currentTimeMillis() + effectivePublicBudgetMs()
         val spokenCounts = mutableMapOf<Int, Int>()
         val pendingMentions = ArrayDeque<Int>()
         var lastSpeaker: Int? = null
@@ -758,7 +802,8 @@ class ClocktowerDirector(
             return false
         }
 
-        runPhaseInterruptible(deadlineMs) {
+        // 仅允许主动“敲钟进提名”立即中止；计时器到期前先确保所有座位完成首轮基本公聊，不让慢速座位全程哑火
+        runPhaseInterruptible(deadlineMs = null) {
             val phaseStartEpoch = controls?.advanceEpoch?.value
             // 1. 猎手白天开枪时机：若为 AI 或无实时控制通道则主动询问一次；人类玩家在直播自由公聊模式下可直接点击“猎手开枪”
             val slayer = table.game.alivePlayers.firstOrNull { it.apparentRole == ClocktowerRole.SLAYER && !it.slayerUsed }
@@ -781,11 +826,15 @@ class ClocktowerDirector(
             val hasHuman = table.game.alivePlayers.any { it.isHuman }
             while (currentCoroutineContext().isActive &&
                 (controls == null || controls.advanceEpoch.value == phaseStartEpoch) &&
-                System.currentTimeMillis() < deadlineMs &&
                 !table.game.isFinished
             ) {
                 if (drainLiveActions()) {
                     slayerShotTriggered = true
+                    break
+                }
+
+                val hasUnspokenRound1 = table.game.players.any { !it.isHuman && (spokenCounts[it.seat] ?: 0) == 0 }
+                if (!hasUnspokenRound1 && System.currentTimeMillis() >= deadlineMs) {
                     break
                 }
 
@@ -838,7 +887,9 @@ class ClocktowerDirector(
                         ),
                     )
                     onTranscript(table)
-                } else if (controls != null && hasHuman && System.currentTimeMillis() < deadlineMs) {
+                } else if (controls != null && hasHuman) {
+                    val remainingMs = deadlineMs - System.currentTimeMillis()
+                    if (remainingMs <= 0L) break
                     // AI 本轮已说完且无人被点名，等待人类随时插话、开枪或点击“敲钟进提名”或倒计时结束
                     val humanSeat = table.game.alivePlayers.firstOrNull { it.isHuman }?.seat
                     onProgress(
@@ -852,7 +903,8 @@ class ClocktowerDirector(
                             deadlineMs = deadlineMs,
                         ),
                     )
-                    when (val act = controls.awaitAction()) {
+                    val act = withTimeoutOrNull(remainingMs) { controls.awaitAction() } ?: break
+                    when (act) {
                         is ClocktowerLiveAction.PublicSpeech -> {
                             if (humanSeat != null) {
                                 val aliveSet = table.game.players.map { it.seat }.toSet()
@@ -1179,9 +1231,21 @@ class ClocktowerDirector(
         mustAbstain: Boolean,
     ): VoteDecision {
         val agent = agents.getValue(seat)
-        val desc = "$nominator 号提名 $nominee 号上处决台，顺时针投票轮到你。" +
-            "当前已有 $yesSoFar 票赞成（至少需 $requiredVotes 票）；" +
-            if (isGhost) "你已死亡，本次投赞成票将消耗全场唯一幽灵票。" else "请决定是否投赞成票。"
+        val voterPlayer = table.game.player(seat)
+        val nomineePlayer = table.game.player(nominee)
+        val evilHint = when {
+            voterPlayer.isEvil && nomineePlayer.isDemon && nominee != seat ->
+                "【阵营警报】被提名的 $nominee 号是你方【小恶魔】核心队友！一旦被处决极可能直接判负，除非刻意战略献祭或确定有红唇女郎接位，否则请投弃权（vote=false）保人。"
+            voterPlayer.isEvil && nomineePlayer.isEvil && nominee != seat ->
+                "【阵营提示】被提名的 $nominee 号是你方邪恶队友，请优先考虑弃权（vote=false）或谨慎权衡。"
+            else -> ""
+        }
+        val desc = buildString {
+            append("$nominator 号提名 $nominee 号上处决台，顺时针投票轮到你。")
+            append("当前已有 $yesSoFar 票赞成（至少需 $requiredVotes 票）；")
+            append(if (isGhost) "你已死亡，本次投赞成票将消耗全场唯一幽灵票。" else "请决定是否投赞成票。")
+            if (evilHint.isNotEmpty()) append(" $evilHint")
+        }
         val systemPrompt = ClocktowerPrompt.buildSystemPrompt(table.game, seat, agent.personaPrompt, customPrompt)
         val conv = ClocktowerPrompt.buildConversation(table, seat, desc)
         val spec = ClocktowerDecisions.voteSpec(mustAbstain)

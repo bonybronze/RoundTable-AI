@@ -13,6 +13,7 @@ import com.feature.clocktower.game.ClocktowerRole
 import com.feature.clocktower.game.ClocktowerWinner
 import com.feature.clocktower.prompt.ClocktowerPrompt
 import com.feature.clocktower.route.buildClocktowerReviewScriptRoles
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.runBlocking
@@ -160,6 +161,21 @@ class ClocktowerDirectorTest {
 
         val promptFor3 = ClocktowerPrompt.buildConversation(finalTable, 3, "轮到你").single().content
         assertFalse("3 号构造上下文里不能含私聊文本", promptFor3.contains("[私聊"))
+
+        val minionNightSecrets = finalTable.transcriptFor(4).filter {
+            it.phase == ClocktowerPhase.FIRST_NIGHT && it.kind == ClocktowerMsgKind.NIGHT_SECRET
+        }
+        assertTrue(
+            "投毒者(4号)首夜应当先收到爪牙互认密信并获知小恶魔为5号",
+            minionNightSecrets.any { it.text.contains("爪牙互认") && it.text.contains("5号") },
+        )
+        val demonNightSecrets = finalTable.transcriptFor(5).filter {
+            it.phase == ClocktowerPhase.FIRST_NIGHT && it.kind == ClocktowerMsgKind.NIGHT_SECRET
+        }
+        assertTrue(
+            "小恶魔(5号)首夜应当获知爪牙队友为4号",
+            demonNightSecrets.any { it.text.contains("4号") },
+        )
     }
 
     @Test
@@ -588,5 +604,113 @@ class ClocktowerDirectorTest {
         val whispers = endTable.transcript.filter { it.kind == ClocktowerMsgKind.WHISPER }
         assertEquals(listOf(3, 4), whispers.mapNotNull { it.seat }.sorted())
         assertEquals(2, whispers.size)
+    }
+
+    @Test
+    fun `私聊与公聊限时到来时不截断首轮发言与已建密室并提示爪牙保恶魔`() = runBlocking {
+        val players = listOf(
+            ClocktowerRole.WASHERWOMAN,
+            ClocktowerRole.EMPATH,
+            ClocktowerRole.SOLDIER,
+            ClocktowerRole.POISONER,
+            ClocktowerRole.IMP,
+        ).mapIndexed { idx, role ->
+            ClocktowerPlayer(
+                seat = idx + 1,
+                friendId = "f${idx + 1}",
+                name = "P${idx + 1}",
+                trueRole = role,
+                effectiveRole = role,
+                apparentRole = role,
+            )
+        }
+        val initial = ClocktowerTable(
+            game = ClocktowerGame(day = 1, phase = ClocktowerPhase.DAY_WHISPER, players = players),
+        )
+        var seat4SawDemonAlert = false
+        val agents = players.associate { p ->
+            p.seat to ClocktowerSeatAgent(
+                friendId = p.friendId,
+                model = "mock",
+                thinkingEnabled = false,
+                ai = object : IAI {
+                    override var brandName: String = "测试"
+                    override var company: String = "测试"
+                    override var modelSet: MutableSet<String> = mutableSetOf()
+                    override val supportsJsonMode: Boolean = true
+                    override suspend fun requestModel() = Unit
+
+                    @Suppress("DEPRECATION")
+                    override suspend fun chat(message: String, model: String): String =
+                        chat(listOf(ChatMessage.user(message)), model)
+
+                    override suspend fun chat(
+                        messages: List<ChatMessage>,
+                        model: String,
+                        systemPrompt: String?,
+                        enableThinking: Boolean,
+                        jsonMode: Boolean,
+                        webSearch: Boolean,
+                    ): String {
+                        val sys = systemPrompt.orEmpty()
+                        val user = messages.lastOrNull()?.content.orEmpty()
+                        val actionPart = sys.substringAfterLast("行动说明：", "")
+                        // 每个回合故意延迟 320ms，使 1000ms 限时在第 1 轮途中过期
+                        delay(320L)
+                        return when {
+                            !jsonMode && !sys.contains("【输出要求】") ->
+                                "${p.seat}号按时发声。"
+                            sys.contains("target 可填 null") && actionPart.contains("自由私聊") -> when (p.seat) {
+                                1 -> """{"target":2,"reason":"邀2号"}"""
+                                2 -> """{"target":1,"reason":"互找1号"}"""
+                                else -> """{"target":null,"reason":"跳过"}"""
+                            }
+                            sys.contains("是否投出赞成处决票") -> {
+                                if (p.seat == 4 && user.contains("阵营警报")) {
+                                    seat4SawDemonAlert = true
+                                }
+                                if (p.seat != 5) """{"vote":true,"reason":"投票"}""" else """{"vote":false,"reason":"反对"}"""
+                            }
+                            sys.contains("target 可填 null") && actionPart.contains("提名阶段") ->
+                                if (p.seat == 1) """{"target":5,"reason":"提名5号"}""" else """{"target":null,"reason":"跳过"}"""
+                            else -> """{"target":null,"reason":"跳过"}"""
+                        }
+                    }
+
+                    override fun chatStream(
+                        messages: List<ChatMessage>,
+                        model: String,
+                        systemPrompt: String?,
+                        enableThinking: Boolean,
+                        jsonMode: Boolean,
+                        webSearch: Boolean,
+                    ): Flow<ChatDelta> = flow {
+                        emit(ChatDelta(content = chat(messages, model, systemPrompt, enableThinking, jsonMode, webSearch)))
+                    }
+                },
+            )
+        }
+        val director = ClocktowerDirector(
+            agents = agents,
+            random = Random(9),
+            pacing = TablePacing(TableTurnLimit.FAST),
+            streamIntervalMs = 0L,
+            duskPauseMs = 0L,
+            whisperDurationMs = 1_000L,
+            whisperMaxRounds = 2,
+            publicDurationMs = 1_000L,
+        )
+        val endTable = director.play(initial)
+        assertTrue(endTable.game.isFinished)
+
+        val whispers = endTable.transcript.filter { it.kind == ClocktowerMsgKind.WHISPER }
+        assertEquals("即使 1s 私聊计时器已到，已开启的 1↔2 密室双方都应聊完", listOf(1, 2), whispers.mapNotNull { it.seat }.sorted())
+
+        val day1PublicSpeakers = endTable.transcript
+            .filter { it.day == 1 && it.phase == ClocktowerPhase.DAY_PUBLIC && it.kind == ClocktowerMsgKind.SPEECH }
+            .mapNotNull { it.seat }
+            .toSet()
+        assertEquals("即使 1s 公聊计时器已到，第1轮全员仍应发完保底首轮言", setOf(1, 2, 3, 4, 5), day1PublicSpeakers)
+        assertTrue("投票询问爪牙(4号)投自家小恶魔(5号)时应当注入阵营警报提示", seat4SawDemonAlert)
     }
 }
