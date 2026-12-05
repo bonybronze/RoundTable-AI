@@ -3,8 +3,11 @@ package com.ui.clocktower
 import com.ui.clocktower.data.UIClocktowerBubble
 import com.ui.clocktower.data.UIClocktowerBubbleKind
 import com.ui.clocktower.data.UIClocktowerLiveBubble
+import com.ui.clocktower.data.UIClocktowerNominationEntry
+import com.ui.clocktower.data.UIClocktowerScriptRole
 import com.ui.clocktower.data.UIClocktowerSeat
 import com.ui.clocktower.data.UIClocktowerTableState
+import com.ui.clocktower.data.UIClocktowerTeam
 import com.ui.clocktower.data.UIClocktowerWaiting
 import com.ui.clocktower.data.formatClocktowerSpent
 import com.ui.common.table.UITableThinkingTail
@@ -223,5 +226,32 @@ class ClocktowerStageAndThinkingTest {
         )
         val room1Msgs = filterClocktowerRoomWhispers(bubbles, day = 1, room = partition.rooms[0])
         assertEquals(listOf("w1"), room1Msgs.map { it.id })
+    }
+
+    @Test
+    fun `魔典台账统计各席位发言私聊提名投票次数并支持阵营筛选`() {
+        val state = baseState().copy(
+            bubbles = listOf(
+                UIClocktowerBubble("s1", 1, 2, "2号", kind = UIClocktowerBubbleKind.SPEECH, text = "报个信息"),
+                UIClocktowerBubble("s2", 2, 2, "2号", kind = UIClocktowerBubbleKind.SPEECH, text = "补充逻辑"),
+                UIClocktowerBubble("w1", 1, 3, "3号", kind = UIClocktowerBubbleKind.WHISPER, scopeTag = "私聊 2↔3", text = "悄悄话"),
+            ),
+            nominations = listOf(
+                UIClocktowerNominationEntry(day = 1, nominatorSeat = 2, nomineeSeat = 5, yesVoters = listOf(1, 2, 3), requiredVotes = 4),
+            ),
+        )
+        val stats = buildClocktowerSeatLedgerStats(state)
+        assertEquals(2, stats[2]?.speechCount)
+        assertEquals(1, stats[2]?.nominatedCount)
+        assertEquals(1, stats[2]?.yesVotesCount)
+        assertEquals(1, stats[3]?.whisperCount)
+        assertEquals(1, stats[5]?.wasNominatedCount)
+
+        val roles = listOf(
+            UIClocktowerScriptRole("WASHERWOMAN", "洗衣妇", "Washerwoman", UIClocktowerTeam.TOWNSFOLK, "首夜信息"),
+            UIClocktowerScriptRole("IMP", "小恶魔", "Imp", UIClocktowerTeam.DEMON, "夜间击杀"),
+        )
+        assertEquals(2, filterClocktowerScriptRoles(roles, null).size)
+        assertEquals(listOf("IMP"), filterClocktowerScriptRoles(roles, UIClocktowerTeam.DEMON).map { it.key })
     }
 }

@@ -41,11 +41,13 @@ import com.ui.clocktower.data.UIClocktowerBubbleKind
 import com.ui.clocktower.data.UIClocktowerFriend
 import com.ui.clocktower.data.UIClocktowerHumanAction
 import com.ui.clocktower.data.UIClocktowerLiveBubble
+import com.ui.clocktower.data.UIClocktowerNominationEntry
 import com.ui.clocktower.data.UIClocktowerOption
 import com.ui.clocktower.data.UIClocktowerPace
 import com.ui.clocktower.data.UIClocktowerRecord
 import com.ui.clocktower.data.UIClocktowerRetryPrompt
 import com.ui.clocktower.data.UIClocktowerReviewState
+import com.ui.clocktower.data.UIClocktowerScriptRole
 import com.ui.clocktower.data.UIClocktowerSeat
 import com.ui.clocktower.data.UIClocktowerSeatPace
 import com.ui.clocktower.data.UIClocktowerSwapCandidate
@@ -500,9 +502,38 @@ private fun mapTableState(
         "你的身份：【${role.zhName}】(${role.team.label}) · ${role.abilitySummary}$evilNotice"
     }
 
-    val bluffsText = if (observerOrEnded && game.demonBluffs.isNotEmpty()) {
+    val bluffsText = if ((observerOrEnded || humanPlayer?.isEvil == true) && game.demonBluffs.isNotEmpty()) {
         "恶魔不在场伪装角色：${game.demonBluffs.joinToString("、") { it.zhName }}"
     } else null
+
+    val dist = if (game.players.size in ClocktowerSetupRules.MIN_PLAYERS..ClocktowerSetupRules.MAX_PLAYERS) {
+        val d = ClocktowerSetupRules.baseDistribution(game.players.size)
+        "${game.players.size} 人标准配比：镇民 ${d.townsfolk} / 外来者 ${d.outsiders} / 爪牙 ${d.minions} / 恶魔 ${d.demons}（若有男爵则外来者+2、镇民-2）"
+    } else ""
+
+    val scriptRoles = ClocktowerRole.entries.map { r ->
+        UIClocktowerScriptRole(
+            key = r.name,
+            name = r.zhName,
+            enName = r.enName,
+            team = r.team.toUiTeam(),
+            abilitySummary = r.abilitySummary,
+            firstNightOrder = r.firstNightOrder,
+            otherNightOrder = r.otherNightOrder,
+        )
+    }
+
+    val nominationEntries = game.nominations.map { n ->
+        UIClocktowerNominationEntry(
+            day = n.day,
+            nominatorSeat = n.nominatorSeat,
+            nomineeSeat = n.nomineeSeat,
+            yesVoters = n.yesVoters,
+            requiredVotes = n.requiredVotes,
+            putOnBlock = n.putOnBlock,
+            virginTriggered = n.virginTriggered,
+        )
+    }
 
     val uiHuman = humanReq?.let { req ->
         val seatMap = uiSeats.associateBy { it.seat }
@@ -643,6 +674,10 @@ private fun mapTableState(
         retryPrompt = retry,
         demonBluffsText = bluffsText,
         selfRoleBanner = selfBanner,
+        scriptRoles = scriptRoles,
+        distributionLabel = dist,
+        nominations = nominationEntries,
+        publicEvents = game.publicHistory,
         running = running,
         finished = finished,
         error = error,

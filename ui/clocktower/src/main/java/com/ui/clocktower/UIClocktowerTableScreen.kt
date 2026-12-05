@@ -3,18 +3,12 @@ package com.ui.clocktower
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
@@ -25,15 +19,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.ui.clocktower.data.UIClocktowerPlayerMark
 import com.ui.clocktower.data.UIClocktowerSeat
 import com.ui.clocktower.data.UIClocktowerTableState
-import com.ui.clocktower.data.UIClocktowerTeam
 import com.ui.clocktower.data.UIClocktowerTimeOfDay
-import com.ui.common.UIAvatar
 import com.ui.common.pageInsetsTop
 import com.ui.common.table.UITABLE_DAY_NIGHT_MS
 import com.ui.common.table.UITableBackdrop
@@ -42,12 +32,6 @@ import com.ui.common.table.UITableTimeOfDay
 import com.ui.common.table.UITableTimeTransition
 import com.ui.common.table.UITableTokenUsage
 import com.ui.common.table.UITableTokens
-import com.ui.common.theme.UIDialogDismissButton
-import com.ui.common.theme.UIFriendBarItemSubtitleColor
-import com.ui.common.theme.UIFriendBarRed
-import com.ui.common.theme.UIFriendBarTagTextBlue
-import com.ui.common.theme.UIFriendBarTitleColor
-import com.ui.common.theme.UIIosDialog
 import com.ui.common.theme.UIIsDarkTheme
 
 @Composable
@@ -137,7 +121,6 @@ fun UIClocktowerTableScreen(
                 .pageInsetsTop()
                 .imePadding(),
         ) {
-            val canOpenGrimoire = state.spectating || state.finished || state.demonBluffsText != null
             ClocktowerTopBar(
                 title = "第 ${state.day} 天 · ${state.phaseLabel}",
                 subtitle = state.progressLabel.ifBlank { null },
@@ -148,7 +131,7 @@ fun UIClocktowerTableScreen(
                 autoSpeak = state.autoSpeak,
                 speechReady = state.speechReady,
                 showThinking = state.showThinking,
-                onOpenGrimoire = if (canOpenGrimoire) ({ showGrimoire = true }) else null,
+                onOpenGrimoire = if (state.seats.isNotEmpty()) ({ showGrimoire = true }) else null,
                 onToggleThinking = if (!state.spectating && !state.finished) onToggleShowThinking else null,
                 onToggleSpeak = onToggleAutoSpeak,
                 onOpenSettings = onOpenSettings,
@@ -330,70 +313,18 @@ fun UIClocktowerTableScreen(
     }
 
     if (showGrimoire) {
-        UIIosDialog(
-            title = "说书人魔典",
-            subtitle = state.demonBluffsText,
-            onDismiss = { showGrimoire = false },
-            actions = {
-                UIDialogDismissButton(text = "关闭", onClick = { showGrimoire = false })
+        ClocktowerGrimoireDialog(
+            state = state,
+            night = night,
+            textColor = textColor,
+            dimColor = dimColor,
+            manualMarks = manualMarks,
+            onInspectSeat = { seat ->
+                showGrimoire = false
+                inspectingSeat = seat
             },
-        ) {
-            Column(
-                modifier = Modifier
-                    .heightIn(max = 460.dp)
-                    .verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                state.seats.forEach { s ->
-                    val roleInfo = if (s.trueRoleLabel != s.apparentRoleLabel && s.trueRoleLabel.isNotBlank()) {
-                        "${s.trueRoleLabel}（自认：${s.apparentRoleLabel}）"
-                    } else {
-                        s.trueRoleLabel.ifBlank { s.apparentRoleLabel }.ifBlank { "未知" }
-                    }
-                    val flags = buildList {
-                        if (!s.alive) add(if (s.ghostVoteAvailable) "亡·有幽灵票" else "已出局")
-                        if (s.isOnTheBlock) add("处决台")
-                        if (s.poisoned) add("中毒")
-                        if (s.isRedHerring) add("天敌干扰")
-                    }.joinToString(" · ")
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        UIAvatar(name = s.name, avatarPath = s.avatarPath, size = 28.dp)
-                        Column(
-                            modifier = Modifier.weight(1f),
-                            verticalArrangement = Arrangement.spacedBy(2.dp),
-                        ) {
-                            Text(
-                                text = "${s.seat}号 ${s.name}",
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = UIFriendBarTitleColor,
-                            )
-                            Text(
-                                text = if (flags.isNotEmpty()) "$roleInfo · $flags" else roleInfo,
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.Medium,
-                                color = when (s.team) {
-                                    UIClocktowerTeam.DEMON, UIClocktowerTeam.MINION -> UIFriendBarRed
-                                    UIClocktowerTeam.TOWNSFOLK -> UIFriendBarTagTextBlue
-                                    else -> UIFriendBarItemSubtitleColor
-                                },
-                            )
-                            if (s.roleAbilityLabel.isNotBlank()) {
-                                Text(
-                                    text = s.roleAbilityLabel,
-                                    fontSize = 11.5.sp,
-                                    lineHeight = 16.sp,
-                                    color = UIFriendBarItemSubtitleColor,
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-        }
+            onDismiss = { showGrimoire = false },
+        )
     }
 
     inspectingSeat?.let { s ->

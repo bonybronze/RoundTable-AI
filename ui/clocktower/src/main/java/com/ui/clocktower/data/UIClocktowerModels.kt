@@ -138,6 +138,26 @@ data class UIClocktowerWhisperPair(
     val canSeeContent: Boolean,
 )
 
+data class UIClocktowerScriptRole(
+    val key: String,
+    val name: String,
+    val enName: String,
+    val team: UIClocktowerTeam,
+    val abilitySummary: String,
+    val firstNightOrder: Int? = null,
+    val otherNightOrder: Int? = null,
+)
+
+data class UIClocktowerNominationEntry(
+    val day: Int,
+    val nominatorSeat: Int,
+    val nomineeSeat: Int,
+    val yesVoters: List<Int> = emptyList(),
+    val requiredVotes: Int = 0,
+    val putOnBlock: Boolean = false,
+    val virginTriggered: Boolean = false,
+)
+
 data class UIClocktowerTableState(
     val gameId: String?,
     val day: Int,
@@ -166,6 +186,10 @@ data class UIClocktowerTableState(
     val retryPrompt: UIClocktowerRetryPrompt? = null,
     val demonBluffsText: String? = null,
     val selfRoleBanner: String? = null,
+    val scriptRoles: List<UIClocktowerScriptRole> = emptyList(),
+    val distributionLabel: String = "",
+    val nominations: List<UIClocktowerNominationEntry> = emptyList(),
+    val publicEvents: List<String> = emptyList(),
     val running: Boolean,
     val finished: Boolean,
     val error: String?,
