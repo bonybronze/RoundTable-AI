@@ -63,7 +63,11 @@ class ClocktowerDirectorTest {
             val actionPart = sys.substringAfterLast("行动说明：", "")
             val resp = when {
                 sys.contains("target 可填 null") && actionPart.contains("自由私聊") -> {
-                    if (seat == 1) """{"target":2,"reason":"找2号私聊"}""" else """{"target":null,"reason":"暂不私聊"}"""
+                    if (seat == 1 && trace.none { it.contains("找2号私聊") }) {
+                        """{"target":2,"reason":"找2号私聊"}"""
+                    } else {
+                        """{"target":null,"reason":"暂不私聊"}"""
+                    }
                 }
                 sys.contains("target 可填 null") && actionPart.contains("【猎手】") ->
                     """{"target":null,"reason":"再观察一轮"}"""
@@ -815,5 +819,118 @@ class ClocktowerDirectorTest {
         assertTrue("开聊时两间密室应同时存在", observedActiveSnapshots.any { it.containsAll(listOf(1 to 2, 3 to 4)) })
         assertTrue("1↔2 先离开后应只剩 3↔4", observedActiveSnapshots.any { it == listOf(3 to 4) })
         assertTrue("全员离开密室后 activePairs 应清空", observedActiveSnapshots.lastOrNull()?.isEmpty() == true)
+    }
+
+    @Test
+    fun `白天私聊不限制每人仅进一次，可多轮与新老对象反复进入私聊`() = runBlocking {
+        val players = listOf(
+            ClocktowerRole.WASHERWOMAN,
+            ClocktowerRole.EMPATH,
+            ClocktowerRole.SOLDIER,
+            ClocktowerRole.POISONER,
+            ClocktowerRole.IMP,
+        ).mapIndexed { idx, role ->
+            ClocktowerPlayer(
+                seat = idx + 1,
+                friendId = "f${idx + 1}",
+                name = "P${idx + 1}",
+                trueRole = role,
+                effectiveRole = role,
+                apparentRole = role,
+            )
+        }
+        val initial = ClocktowerTable(
+            game = ClocktowerGame(day = 1, phase = ClocktowerPhase.DAY_WHISPER, players = players),
+        )
+        val pickRoundBySeat = mutableMapOf<Int, Int>()
+        val agents = players.associate { p ->
+            p.seat to ClocktowerSeatAgent(
+                friendId = p.friendId,
+                model = "mock",
+                thinkingEnabled = false,
+                ai = object : IAI {
+                    override var brandName: String = "测试"
+                    override var company: String = "测试"
+                    override var modelSet: MutableSet<String> = mutableSetOf()
+                    override val supportsJsonMode: Boolean = true
+                    override suspend fun requestModel() = Unit
+
+                    @Suppress("DEPRECATION")
+                    override suspend fun chat(message: String, model: String): String =
+                        chat(listOf(ChatMessage.user(message)), model)
+
+                    override suspend fun chat(
+                        messages: List<ChatMessage>,
+                        model: String,
+                        systemPrompt: String?,
+                        enableThinking: Boolean,
+                        jsonMode: Boolean,
+                        webSearch: Boolean,
+                    ): String {
+                        val sys = systemPrompt.orEmpty()
+                        val actionPart = sys.substringAfterLast("行动说明：", "")
+                        return when {
+                            !jsonMode && !sys.contains("【输出要求】") -> "${p.seat}号再聊一句。"
+                            sys.contains("target 可填 null") && actionPart.contains("自由私聊") -> {
+                                val r = (pickRoundBySeat[p.seat] ?: 0) + 1
+                                pickRoundBySeat[p.seat] = r
+                                when (r) {
+                                    1, 2 -> when (p.seat) {
+                                        1 -> """{"target":2,"reason":"再次核对2号"}"""
+                                        2 -> """{"target":1,"reason":"再次核对1号"}"""
+                                        else -> """{"target":null,"reason":"跳过"}"""
+                                    }
+                                    3 -> when (p.seat) {
+                                        1 -> """{"target":3,"reason":"换找3号"}"""
+                                        3 -> """{"target":1,"reason":"互找1号"}"""
+                                        else -> """{"target":null,"reason":"跳过"}"""
+                                    }
+                                    else -> """{"target":null,"reason":"回广场"}"""
+                                }
+                            }
+                            sys.contains("是否投出赞成处决票") ->
+                                if (p.seat != 5) """{"vote":true,"reason":"投票"}""" else """{"vote":false,"reason":"反对"}"""
+                            sys.contains("target 可填 null") && actionPart.contains("提名阶段") ->
+                                if (p.seat == 1) """{"target":5,"reason":"提名5号"}""" else """{"target":null,"reason":"跳过"}"""
+                            else -> """{"target":null,"reason":"跳过"}"""
+                        }
+                    }
+
+                    override fun chatStream(
+                        messages: List<ChatMessage>,
+                        model: String,
+                        systemPrompt: String?,
+                        enableThinking: Boolean,
+                        jsonMode: Boolean,
+                        webSearch: Boolean,
+                    ): Flow<ChatDelta> = flow {
+                        emit(ChatDelta(content = chat(messages, model, systemPrompt, enableThinking, jsonMode, webSearch)))
+                    }
+                },
+            )
+        }
+        val director = ClocktowerDirector(
+            agents = agents,
+            random = Random(6),
+            pacing = TablePacing(TableTurnLimit.FAST),
+            streamIntervalMs = 0L,
+            duskPauseMs = 0L,
+            whisperDurationMs = 30_000L,
+        )
+        val endTable = director.play(initial)
+        assertTrue(endTable.game.isFinished)
+
+        val day1Seat1Whispers = endTable.transcript.filter {
+            it.day == 1 && it.kind == ClocktowerMsgKind.WHISPER && it.seat == 1
+        }
+        assertEquals("1 号应当能在第 1 天进入 3 次私聊（包含两次找 2 号与一次找 3 号）", 3, day1Seat1Whispers.size)
+        val seat2Whispers = endTable.transcript.filter {
+            it.day == 1 && it.kind == ClocktowerMsgKind.WHISPER && it.seat == 2
+        }
+        assertEquals(2, seat2Whispers.size)
+        val seat3Whispers = endTable.transcript.filter {
+            it.day == 1 && it.kind == ClocktowerMsgKind.WHISPER && it.seat == 3
+        }
+        assertEquals(1, seat3Whispers.size)
     }
 }

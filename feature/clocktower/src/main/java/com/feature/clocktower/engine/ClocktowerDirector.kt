@@ -135,7 +135,7 @@ class ClocktowerDirector(
     private val duskPauseMs: Long = 2_000L,
     private val controls: ClocktowerLiveControls? = null,
     private val whisperDurationMs: Long? = null,
-    private val whisperMaxRounds: Int = 2,
+    private val whisperMaxRounds: Int? = null,
     private val publicDurationMs: Long? = null,
     private val onProgress: suspend (ClocktowerProgress) -> Unit = {},
     private val onTranscript: suspend (ClocktowerTable) -> Unit = {},
@@ -471,17 +471,23 @@ class ClocktowerDirector(
         val day = table.game.day
         val budgetMs = effectiveWhisperBudgetMs()
         val deadlineMs = System.currentTimeMillis() + budgetMs
-        val totalRounds = whisperMaxRounds.coerceAtLeast(1)
-        val pastPartners = mutableMapOf<Int, MutableSet<Int>>()
+        val maxRounds = (whisperMaxRounds ?: 8).coerceAtLeast(1)
+        // 仅记录本天明确“婉拒”自己的对象避免反复骚扰；已经私聊过的对象不禁止再次邀约
+        val declinedPartners = mutableMapOf<Int, MutableSet<Int>>()
+        val whisperCountToday = mutableMapOf<Int, Int>()
         val allPairsToday = mutableListOf<Pair<Int, Int>>()
         val tableMutex = Mutex()
 
-        // 仅允许人类点击“回广场”主动中断；计时器只作为第 2 轮是否继续开的软上限，绝不半途掐断进行中的密室对话
+        // 仅允许人类点击“回广场”主动中断；计时器只作为下一轮是否继续开的软上限，绝不半途掐断进行中的密室对话
         runPhaseInterruptible(deadlineMs = null) {
-            for (round in 1..totalRounds) {
+            for (round in 1..maxRounds) {
                 if (round > 1 && System.currentTimeMillis() >= deadlineMs) break
                 val alive = table.game.alivePlayers.map { it.seat }
-                val roundLabel = if (totalRounds > 1) "第 $round/$totalRounds 轮私聊 · 选择对象" else "选择私聊对象"
+                val roundLabel = if (whisperMaxRounds != null && maxRounds > 1) {
+                    "第 $round/$maxRounds 轮私聊 · 选择对象"
+                } else {
+                    "第 $round 轮自由私聊 · 选择对象"
+                }
                 onProgress(
                     ClocktowerProgress(
                         day = day,
@@ -512,15 +518,16 @@ class ClocktowerDirector(
                         )
                     },
                 ) { seat ->
-                    val excluded = pastPartners[seat].orEmpty()
-                    val candidates = alive.filter { it != seat && it !in excluded }
+                    val declined = declinedPartners[seat].orEmpty()
+                    val candidates = alive.filter { it != seat && it !in declined }
                     if (candidates.isEmpty()) {
                         seat to null
                     } else {
+                        val chattedBefore = whisperCountToday[seat] ?: 0
                         val roundPrompt = if (round == 1) {
-                            "第 $day 天进入自由私聊阶段。你希望和哪位玩家单独私聊一句？（可填 null 跳过）"
+                            "第 $day 天进入自由私聊阶段（限时不限次，可多轮串门）。你希望先和哪位玩家单独私聊？（可填 null 跳过）"
                         } else {
-                            "第 $day 天自由私聊时间尚未结束（第 $round 轮）。可再约一名新玩家私聊，也可填 null 回广场。"
+                            "第 $day 天自由私聊时间尚未结束（第 $round 轮，你今天已进密室 $chattedBefore 次；不限次数，可约新对象也可再找刚才聊过的人跟进）。若还要私聊请选座位号，无更多话可填 null 回广场。"
                         }
                         val chosen = askSeatTarget(
                             table, seat, candidates, allowPass = true,
@@ -536,7 +543,7 @@ class ClocktowerDirector(
                 val humanSeats = table.game.alivePlayers.filter { it.isHuman }.map { it.seat }.toSet()
                 val proposals = matchWhisperProposals(
                     invites = invites,
-                    blockedPartners = pastPartners,
+                    blockedPartners = declinedPartners,
                     humanSeats = humanSeats,
                     maxRooms = 4,
                 )
@@ -596,7 +603,7 @@ class ClocktowerDirector(
                 if (declinedProposals.isNotEmpty()) {
                     for (p in declinedProposals) {
                         // 仅阻止发起者本天再次重复打扰已婉拒自己的玩家
-                        pastPartners.getOrPut(p.initiator) { mutableSetOf() }.add(p.target)
+                        declinedPartners.getOrPut(p.initiator) { mutableSetOf() }.add(p.target)
                     }
                     val declineSummary = declinedProposals.joinToString("、") { p ->
                         val reason = replyByProposal[p]?.second.orEmpty().trim()
@@ -630,18 +637,18 @@ class ClocktowerDirector(
                 }
 
                 for ((a, b) in roundPairs) {
-                    pastPartners.getOrPut(a) { mutableSetOf() }.add(b)
-                    pastPartners.getOrPut(b) { mutableSetOf() }.add(a)
+                    whisperCountToday[a] = (whisperCountToday[a] ?: 0) + 1
+                    whisperCountToday[b] = (whisperCountToday[b] ?: 0) + 1
                     allPairsToday += (a to b)
                 }
 
                 tableMutex.withLock {
-                    table = table.copy(game = table.game.copy(whisperPairsToday = allPairsToday.toList()))
+                    table = table.copy(game = table.game.copy(whisperPairsToday = allPairsToday.distinct()))
                     val pairSummary = acceptedProposals.joinToString("、") { p ->
                         val tag = if (p.mutual) "(双向)" else ""
                         "${p.initiator}号↔${p.target}号$tag"
                     }
-                    val roundPrefix = if (totalRounds > 1) {
+                    val roundPrefix = if (maxRounds > 1) {
                         "第 $day 天自由私聊配对（第 $round 轮）"
                     } else {
                         "第 $day 天自由私聊配对"
