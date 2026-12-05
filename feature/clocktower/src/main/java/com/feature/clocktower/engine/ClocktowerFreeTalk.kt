@@ -121,3 +121,56 @@ internal fun pickNextPublicSpeaker(
         score * 100 - p.seat
     }?.seat
 }
+
+internal data class WhisperInviteProposal(
+    val initiator: Int,
+    val target: Int,
+    val mutual: Boolean,
+)
+
+/**
+ * 双向优先 + 人类优先 + 先到先占的私聊配对规划：
+ * 1. 若 A 选 B 且 B 也选 A（双向互选），直接锁定为 mutual=true（无需再确认，直接进房）；
+ * 2. 余下的单向邀请优先处理人类玩家发起的邀请，其余按座序匹配，标为 mutual=false，需经对方同意；
+ * 3. 自动跳过 blockedPartners（当天已聊过或已被婉拒过的对象），每轮最多产生 maxRooms 组。
+ */
+internal fun matchWhisperProposals(
+    invites: List<Pair<Int, Int?>>,
+    blockedPartners: Map<Int, Set<Int>> = emptyMap(),
+    humanSeats: Set<Int> = emptySet(),
+    maxRooms: Int = 4,
+): List<WhisperInviteProposal> {
+    val targetOf = invites.associate { (from, to) -> from to to }
+    val proposals = mutableListOf<WhisperInviteProposal>()
+    val busy = mutableSetOf<Int>()
+
+    fun canPair(from: Int, to: Int?): Boolean =
+        to != null &&
+            to != from &&
+            from !in busy &&
+            to !in busy &&
+            to !in blockedPartners[from].orEmpty()
+
+    // 1. 双向奔赴互选优先直接成交
+    for ((from, to) in invites) {
+        if (!canPair(from, to)) continue
+        if (targetOf[to] == from) {
+            busy += from
+            busy += to!!
+            proposals += WhisperInviteProposal(initiator = from, target = to, mutual = true)
+            if (proposals.size >= maxRooms) return proposals
+        }
+    }
+
+    // 2. 单向邀请（人类主动发起优先，其次按座序），后续由受邀方决定接受或婉拒
+    val ordered = invites.sortedBy { (from, _) -> if (from in humanSeats) 0 else 1 }
+    for ((from, to) in ordered) {
+        if (!canPair(from, to)) continue
+        busy += from
+        busy += to!!
+        proposals += WhisperInviteProposal(initiator = from, target = to, mutual = false)
+        if (proposals.size >= maxRooms) return proposals
+    }
+
+    return proposals
+}

@@ -283,6 +283,7 @@ fun ClocktowerRoute(
                     onSubmitTarget = viewModel::submitHumanTarget,
                     onSubmitPair = viewModel::submitHumanPair,
                     onSubmitVote = viewModel::submitHumanVote,
+                    onSubmitWhisperReply = viewModel::submitHumanWhisperReply,
                     onSubmitText = viewModel::submitHumanText,
                     onAdvancePhase = viewModel::advancePhaseEarly,
                     onSendOpenPublicSpeech = viewModel::sendOpenPublicSpeech,
@@ -550,6 +551,10 @@ private fun mapTableState(
             is ClocktowerHumanRequest.WhisperSay -> UIClocktowerHumanAction.Speak(
                 title = "悄悄话 → ${req.partnerSeat}号 ${req.partnerName}",
                 hint = "输入私聊内容（旁人听不到）",
+            )
+            is ClocktowerHumanRequest.WhisperInviteConfirm -> UIClocktowerHumanAction.WhisperInviteConfirm(
+                inviterSeat = req.inviterSeat,
+                inviterName = req.inviterName,
             )
             is ClocktowerHumanRequest.SlayerShot -> UIClocktowerHumanAction.PickTarget(
                 title = "猎手：是否发动全局唯一一次开枪？",

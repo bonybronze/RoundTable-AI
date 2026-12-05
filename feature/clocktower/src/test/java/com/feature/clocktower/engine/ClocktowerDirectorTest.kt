@@ -75,6 +75,8 @@ class ClocktowerDirectorTest {
                     val picked = nums.firstOrNull { it != seat } ?: nums.firstOrNull() ?: 1
                     """{"target":$picked,"reason":"测试选择"}"""
                 }
+                sys.contains("是否同意进入私聊") ->
+                    """{"accept":true,"reason":"同意私聊"}"""
                 sys.contains("是否投出赞成处决票") -> {
                     val yes = seat != 5
                     """{"vote":$yes,"reason":"表态"}"""
@@ -448,5 +450,139 @@ class ClocktowerDirectorTest {
         val monk = reviewRoles.first { it.key == "MONK" }
         assertFalse(monk.isInPlay)
         assertTrue(monk.isDemonBluff)
+    }
+
+    @Test
+    fun `私聊配对优先双向互选与人类发起邀请`() {
+        val invites = listOf(
+            1 to 5,
+            2 to 4,
+            3 to 5,
+            4 to null,
+            5 to 3,
+            6 to 4,
+        )
+        val proposals = matchWhisperProposals(
+            invites = invites,
+            blockedPartners = emptyMap(),
+            humanSeats = setOf(6),
+            maxRooms = 4,
+        )
+        assertEquals(
+            listOf(
+                WhisperInviteProposal(initiator = 3, target = 5, mutual = true),
+                WhisperInviteProposal(initiator = 6, target = 4, mutual = false),
+            ),
+            proposals,
+        )
+    }
+
+    @Test
+    fun `私聊单向邀请被婉拒时不进密室而双向互选直接进密室`() = runBlocking {
+        val players = listOf(
+            ClocktowerRole.WASHERWOMAN,
+            ClocktowerRole.EMPATH,
+            ClocktowerRole.SOLDIER,
+            ClocktowerRole.POISONER,
+            ClocktowerRole.IMP,
+        ).mapIndexed { idx, role ->
+            ClocktowerPlayer(
+                seat = idx + 1,
+                friendId = "f${idx + 1}",
+                name = "P${idx + 1}",
+                trueRole = role,
+                effectiveRole = role,
+                apparentRole = role,
+            )
+        }
+        val initial = ClocktowerTable(
+            game = ClocktowerGame(day = 1, phase = ClocktowerPhase.DAY_WHISPER, players = players),
+        )
+        val confirmAskedSeats = mutableListOf<Int>()
+        val agents = players.associate { p ->
+            p.seat to ClocktowerSeatAgent(
+                friendId = p.friendId,
+                model = "mock",
+                thinkingEnabled = false,
+                ai = object : IAI {
+                    override var brandName: String = "测试"
+                    override var company: String = "测试"
+                    override var modelSet: MutableSet<String> = mutableSetOf()
+                    override val supportsJsonMode: Boolean = true
+                    override suspend fun requestModel() = Unit
+
+                    @Suppress("DEPRECATION")
+                    override suspend fun chat(message: String, model: String): String =
+                        chat(listOf(ChatMessage.user(message)), model)
+
+                    override suspend fun chat(
+                        messages: List<ChatMessage>,
+                        model: String,
+                        systemPrompt: String?,
+                        enableThinking: Boolean,
+                        jsonMode: Boolean,
+                        webSearch: Boolean,
+                    ): String {
+                        val sys = systemPrompt.orEmpty()
+                        val actionPart = sys.substringAfterLast("行动说明：", "")
+                        return when {
+                            !jsonMode && !sys.contains("【输出要求】") ->
+                                "${p.seat}号密室交谈：互通视角。"
+                            sys.contains("是否同意进入私聊") -> {
+                                confirmAskedSeats += p.seat
+                                """{"accept":false,"reason":"暂不想聊"}"""
+                            }
+                            sys.contains("target 可填 null") && actionPart.contains("自由私聊") -> when (p.seat) {
+                                1 -> """{"target":2,"reason":"邀2号"}"""
+                                3 -> """{"target":4,"reason":"找4号互聊"}"""
+                                4 -> """{"target":3,"reason":"也想找3号"}"""
+                                else -> """{"target":null,"reason":"跳过"}"""
+                            }
+                            sys.contains("是否投出赞成处决票") ->
+                                if (p.seat != 5) """{"vote":true,"reason":"处决"}""" else """{"vote":false,"reason":"反对"}"""
+                            sys.contains("target 可填 null") && actionPart.contains("提名阶段") ->
+                                if (p.seat == 1) """{"target":5,"reason":"提名5号"}""" else """{"target":null,"reason":"跳过"}"""
+                            else -> """{"target":null,"reason":"跳过"}"""
+                        }
+                    }
+
+                    override fun chatStream(
+                        messages: List<ChatMessage>,
+                        model: String,
+                        systemPrompt: String?,
+                        enableThinking: Boolean,
+                        jsonMode: Boolean,
+                        webSearch: Boolean,
+                    ): Flow<ChatDelta> = flow {
+                        emit(ChatDelta(content = chat(messages, model, systemPrompt, enableThinking, jsonMode, webSearch)))
+                    }
+                },
+            )
+        }
+        val director = ClocktowerDirector(
+            agents = agents,
+            random = Random(5),
+            pacing = TablePacing(TableTurnLimit.FAST),
+            streamIntervalMs = 0L,
+            duskPauseMs = 0L,
+            whisperMaxRounds = 1,
+        )
+        val endTable = director.play(initial)
+        assertEquals(listOf(2), confirmAskedSeats)
+        assertTrue(
+            "应当播报 2 号婉拒了 1 号",
+            endTable.transcript.any {
+                it.kind == ClocktowerMsgKind.STORYTELLER && it.text.contains("2号婉拒了1号")
+            },
+        )
+        assertTrue(
+            "3↔4 双向互选应当直接成房",
+            endTable.transcript.any {
+                it.kind == ClocktowerMsgKind.STORYTELLER && it.text.contains("3号↔4号(双向)")
+            },
+        )
+        val whispers = endTable.transcript.filter { it.kind == ClocktowerMsgKind.WHISPER }
+        assertEquals(listOf(3, 4), whispers.mapNotNull { it.seat }.sorted())
+        assertEquals(2, whispers.size)
     }
 }

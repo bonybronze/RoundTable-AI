@@ -121,6 +121,11 @@ sealed interface UIClocktowerHumanAction {
         val hint: String,
     ) : UIClocktowerHumanAction
 
+    data class WhisperInviteConfirm(
+        val inviterSeat: Int,
+        val inviterName: String,
+    ) : UIClocktowerHumanAction
+
     data class ClockwiseVote(
         val nominatorSeat: Int,
         val nomineeSeat: Int,

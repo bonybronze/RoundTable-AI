@@ -65,6 +65,7 @@ internal fun ClocktowerTurnPanel(
     onSubmitTarget: (Int?) -> Unit,
     onSubmitPair: (Int, Int) -> Unit,
     onSubmitVote: (Boolean) -> Unit,
+    onSubmitWhisperReply: (Boolean) -> Unit = {},
     onSubmitText: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -305,6 +306,65 @@ internal fun ClocktowerTurnPanel(
                     ) {
                         Text(
                             text = "弃权",
+                            fontSize = UITableTokens.FsAction,
+                            fontWeight = FontWeight.Medium,
+                            color = textColor,
+                        )
+                    }
+                }
+            }
+
+            is UIClocktowerHumanAction.WhisperInviteConfirm -> {
+                Text(
+                    text = "私聊邀请 · ${action.inviterSeat}号 ${action.inviterName}",
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = textColor,
+                )
+                Text(
+                    text = "${action.inviterSeat}号想邀你单独私聊，是否同意进入密室？（婉拒后本次直接跳过）",
+                    fontSize = UITableTokens.FsMeta,
+                    color = dimColor,
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .shadow(
+                                elevation = 8.dp,
+                                shape = RoundedCornerShape(UIRadiusControl),
+                                clip = false,
+                                ambientColor = UIBlobBlue,
+                                spotColor = UIBlobBlue,
+                            )
+                            .clip(RoundedCornerShape(UIRadiusControl))
+                            .background(accent)
+                            .clickable { onSubmitWhisperReply(true) }
+                            .padding(vertical = 11.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text = "同意私聊",
+                            fontSize = UITableTokens.FsAction,
+                            fontWeight = FontWeight.SemiBold,
+                            color = Color.White,
+                        )
+                    }
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(UIRadiusControl))
+                            .background(ctrlFill)
+                            .border(0.75.dp, ctrlBorder, RoundedCornerShape(UIRadiusControl))
+                            .clickable { onSubmitWhisperReply(false) }
+                            .padding(vertical = 11.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text = "婉拒私聊",
                             fontSize = UITableTokens.FsAction,
                             fontWeight = FontWeight.Medium,
                             color = textColor,

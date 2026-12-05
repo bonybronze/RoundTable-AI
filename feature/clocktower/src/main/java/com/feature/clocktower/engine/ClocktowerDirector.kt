@@ -82,6 +82,14 @@ sealed interface ClocktowerHumanRequest {
         val partnerName: String,
     ) : ClocktowerHumanRequest
 
+    data class WhisperInviteConfirm(
+        override val seat: Int,
+        override val day: Int,
+        override val phase: ClocktowerPhase,
+        val inviterSeat: Int,
+        val inviterName: String,
+    ) : ClocktowerHumanRequest
+
     data class SlayerShot(
         override val seat: Int,
         override val day: Int,
@@ -480,27 +488,99 @@ class ClocktowerDirector(
                     }
                 }
 
-                // 配对去重：最多同时 4 间私聊房，不重复本天已聊过的对象
-                val roundPairs = mutableListOf<Pair<Int, Int>>()
-                val busy = mutableSetOf<Int>()
-                for ((from, to) in invites) {
-                    if (to != null && from !in busy && to !in busy && from != to && to !in pastPartners[from].orEmpty()) {
-                        busy += from
-                        busy += to
-                        roundPairs += (from to to)
-                        if (roundPairs.size >= 4) break
+                // 双向互选优先直接成对；单向邀请则由受邀方决定是否同意进入私聊密室
+                val humanSeats = table.game.alivePlayers.filter { it.isHuman }.map { it.seat }.toSet()
+                val proposals = matchWhisperProposals(
+                    invites = invites,
+                    blockedPartners = pastPartners,
+                    humanSeats = humanSeats,
+                    maxRooms = 4,
+                )
+
+                val unilateral = proposals.filter { !it.mutual }
+                val replyByProposal = if (unilateral.isEmpty()) {
+                    emptyMap()
+                } else {
+                    val confirmTargets = unilateral.map { it.target }
+                    onProgress(
+                        ClocktowerProgress(
+                            day = day,
+                            phase = ClocktowerPhase.DAY_WHISPER,
+                            step = 0,
+                            total = unilateral.size,
+                            seats = confirmTargets,
+                            note = "确认私聊邀请",
+                            deadlineMs = deadlineMs,
+                        ),
+                    )
+                    windowedAsync(
+                        items = unilateral,
+                        window = 3,
+                        nudgeEpoch = pacing.nudgeEpoch.value,
+                        onTick = { done, total, pending ->
+                            onProgress(
+                                ClocktowerProgress(
+                                    day = day,
+                                    phase = ClocktowerPhase.DAY_WHISPER,
+                                    step = done,
+                                    total = total,
+                                    seats = pending.map { it.target },
+                                    note = "确认私聊邀请",
+                                    deadlineMs = deadlineMs,
+                                ),
+                            )
+                        },
+                    ) { proposal ->
+                        val inviterName = tableMutex.withLock { table.game.player(proposal.initiator).name }
+                        val (accepted, reason) = askWhisperAccept(
+                            table = tableMutex.withLock { table },
+                            seat = proposal.target,
+                            inviterSeat = proposal.initiator,
+                            inviterName = inviterName,
+                        )
+                        proposal to (accepted to reason)
+                    }.toMap()
+                }
+
+                val acceptedProposals = proposals.filter { p ->
+                    p.mutual || (replyByProposal[p]?.first == true)
+                }
+                val declinedProposals = proposals.filter { p ->
+                    !p.mutual && (replyByProposal[p]?.first != true)
+                }
+
+                if (declinedProposals.isNotEmpty()) {
+                    for (p in declinedProposals) {
+                        // 仅阻止发起者本天再次重复打扰已婉拒自己的玩家
+                        pastPartners.getOrPut(p.initiator) { mutableSetOf() }.add(p.target)
+                    }
+                    val declineSummary = declinedProposals.joinToString("、") { p ->
+                        val reason = replyByProposal[p]?.second.orEmpty().trim()
+                        if (reason.isNotEmpty()) {
+                            "${p.target}号婉拒了${p.initiator}号（$reason）"
+                        } else {
+                            "${p.target}号婉拒了${p.initiator}号的私聊邀请"
+                        }
+                    }
+                    tableMutex.withLock {
+                        table = table.appendStoryteller("第 $day 天私聊应邀：$declineSummary，未进入密室。")
+                        onTranscript(table)
                     }
                 }
 
+                val roundPairs = acceptedProposals.map { it.initiator to it.target }
+
                 if (roundPairs.isEmpty()) {
-                    tableMutex.withLock {
-                        val msg = if (round == 1) {
-                            "第 $day 天自由私聊：无人发起私聊，直接进入广场公聊。"
-                        } else {
-                            "第 $day 天第 $round 轮私聊：众人未再发起新私聊，提前结束私聊回广场。"
+                    if (declinedProposals.isEmpty()) {
+                        tableMutex.withLock {
+                            val msg = if (round == 1) {
+                                "第 $day 天自由私聊：无人发起私聊，直接进入广场公聊。"
+                            } else {
+                                "第 $day 天第 $round 轮私聊：众人未再发起新私聊，提前结束私聊回广场。"
+                            }
+                            table = table.appendStoryteller(msg)
+                            onTranscript(table)
                         }
-                        table = table.appendStoryteller(msg)
-                        onTranscript(table)
                     }
                     break
                 }
@@ -513,7 +593,10 @@ class ClocktowerDirector(
 
                 tableMutex.withLock {
                     table = table.copy(game = table.game.copy(whisperPairsToday = allPairsToday.toList()))
-                    val pairSummary = roundPairs.joinToString("、") { (x, y) -> "${x}号↔${y}号" }
+                    val pairSummary = acceptedProposals.joinToString("、") { p ->
+                        val tag = if (p.mutual) "(双向)" else ""
+                        "${p.initiator}号↔${p.target}号$tag"
+                    }
                     val roundPrefix = if (totalRounds > 1) {
                         "第 $day 天自由私聊配对（第 $round 轮）"
                     } else {
@@ -1113,6 +1196,24 @@ class ClocktowerDirector(
         }
         val effectiveVote = if (mustAbstain) false else res.first.vote
         return VoteDecision(effectiveVote, res.second, res.third)
+    }
+
+    private suspend fun askWhisperAccept(
+        table: ClocktowerTable,
+        seat: Int,
+        inviterSeat: Int,
+        inviterName: String,
+    ): Pair<Boolean, String> {
+        val agent = agents.getValue(seat)
+        val actionDesc = "$inviterSeat 号「$inviterName」邀请你单独私聊，是否同意进入私聊密室？"
+        val systemPrompt = ClocktowerPrompt.buildSystemPrompt(table.game, seat, agent.personaPrompt, customPrompt)
+        val conv = ClocktowerPrompt.buildConversation(table, seat, actionDesc)
+        val spec = ClocktowerDecisions.whisperReplySpec(inviterSeat, inviterName)
+        val fb = com.feature.clocktower.decision.ClocktowerWhisperReplyChoice(accept = false, reason = "")
+        val res = askStructured(table, seat, agent, systemPrompt, conv, spec, { fb }) {
+            ClocktowerHumanRequest.WhisperInviteConfirm(seat, table.game.day, ClocktowerPhase.DAY_WHISPER, inviterSeat, inviterName)
+        }
+        return res.first.accept to res.first.reason
     }
 
     private suspend fun <T> askStructured(

@@ -22,6 +22,12 @@ data class ClocktowerVoteChoice(
     val reason: String = "",
 )
 
+@Serializable
+data class ClocktowerWhisperReplyChoice(
+    val accept: Boolean,
+    val reason: String = "",
+)
+
 object ClocktowerDecisions {
 
     fun seatTargetSpec(
@@ -71,5 +77,17 @@ object ClocktowerDecisions {
         },
         serializer = ClocktowerVoteChoice.serializer(),
         validate = { !mustAbstain || !it.vote },
+    )
+
+    fun whisperReplySpec(
+        inviterSeat: Int,
+        inviterName: String,
+    ): StructuredSpec<ClocktowerWhisperReplyChoice> = StructuredSpec(
+        instruction = """
+            $inviterSeat 号「$inviterName」邀请你单独私聊，是否同意进入私聊密室？（选 false 婉拒则直接跳过，不进入密室）
+            请只输出一段合法 JSON，表示你是否同意进入私聊：
+            {"accept": true或false, "reason": "不超过25字的回应"}
+        """.trimIndent(),
+        serializer = ClocktowerWhisperReplyChoice.serializer(),
     )
 }

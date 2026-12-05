@@ -52,6 +52,7 @@ fun UIClocktowerTableScreen(
     onSubmitPair: (Int, Int) -> Unit,
     onSubmitVote: (Boolean) -> Unit,
     onSubmitText: (String) -> Unit,
+    onSubmitWhisperReply: ((Boolean) -> Unit)? = null,
     onAdvancePhase: (() -> Unit)? = null,
     onSendOpenPublicSpeech: ((String) -> Unit)? = null,
     onFirePublicSlayerShot: ((Int) -> Unit)? = null,
@@ -247,6 +248,7 @@ fun UIClocktowerTableScreen(
                             onSubmitTarget = onSubmitTarget,
                             onSubmitPair = onSubmitPair,
                             onSubmitVote = onSubmitVote,
+                            onSubmitWhisperReply = onSubmitWhisperReply ?: {},
                             onSubmitText = onSubmitText,
                         )
                     }

@@ -419,6 +419,10 @@ class ClocktowerViewModel(application: Application) : AndroidViewModel(applicati
         humanSeatAi.submit("""{"vote":$vote}""")
     }
 
+    fun submitHumanWhisperReply(accept: Boolean) {
+        humanSeatAi.submit("""{"accept":$accept}""")
+    }
+
     fun submitHumanText(text: String) {
         humanSeatAi.submit(text)
     }
