@@ -17,7 +17,11 @@ import java.util.ServiceLoader
 object AvatarCatalog {
 
     private const val FOLDER_META_FILE = "skin.json"
+    private const val MAX_SCAN_DEPTH = 5
     private val SKIP_DIRS = setOf("core", "lib")
+    private val SKIP_FILE_SUFFIXES = listOf(
+        ".json", ".moc3", ".png", ".webp", ".jpg", ".jpeg", ".html", ".js", ".mjs", ".txt", ".vrm"
+    )
     private val PREVIEW_CANDIDATES = listOf("preview.png", "preview.webp", "preview.jpg", "icon.png")
     private val json = Json { ignoreUnknownKeys = true }
 
@@ -147,14 +151,13 @@ object AvatarCatalog {
         engine: AvatarEngine,
         out: MutableList<AvatarSkin>
     ) {
-        if (depth > 3) return
+        if (depth > MAX_SCAN_DEPTH) return
         val fullDir = "$assetsRoot/$relativeDir"
         val items = runCatching { assets.list(fullDir) }.getOrNull().orEmpty().sorted()
         if (items.isEmpty()) return
 
-        val modelFile = items.firstOrNull { it.endsWith(modelSuffix, ignoreCase = true) }
-        if (modelFile != null) {
-            val modelPath = "$relativeDir/$modelFile"
+        val modelFiles = items.filter { it.endsWith(modelSuffix, ignoreCase = true) }
+        if (modelFiles.isNotEmpty()) {
             val previewFile = PREVIEW_CANDIDATES.firstOrNull { candidate ->
                 items.any { it.equals(candidate, ignoreCase = true) }
             }
@@ -167,26 +170,34 @@ object AvatarCatalog {
             } else {
                 null
             }
-            val derivedId = deriveId(relativeDir, modelFile)
-            out += AvatarSkin(
-                id = meta?.id?.takeIf { it.isNotBlank() } ?: derivedId,
-                name = meta?.name?.takeIf { it.isNotBlank() } ?: formatDisplayName(derivedId),
-                modelPath = modelPath,
-                category = meta?.category?.takeIf { it.isNotBlank() } ?: AvatarSkin.DEFAULT_CATEGORY,
-                subtitle = meta?.subtitle.orEmpty(),
-                tags = meta?.tags.orEmpty(),
-                previewPath = meta?.previewPath?.takeIf {
-                    it.isNotBlank() && assetExists(assets, "$assetsRoot/$it")
-                } ?: previewFile?.let { "$relativeDir/$it" },
-                isDefault = meta?.isDefault == true,
-                engine = engine,
-                isLocal = false
-            )
-            return
+            for (modelFile in modelFiles) {
+                val modelPath = "$relativeDir/$modelFile"
+                val derivedId = if (modelFiles.size == 1) {
+                    deriveId(relativeDir, modelFile)
+                } else {
+                    modelFile.removeSuffix(modelSuffix).ifBlank { deriveId(relativeDir, modelFile) }
+                }
+                out += AvatarSkin(
+                    id = meta?.id?.takeIf { it.isNotBlank() && modelFiles.size == 1 } ?: derivedId,
+                    name = meta?.name?.takeIf { it.isNotBlank() && modelFiles.size == 1 } ?: formatDisplayName(derivedId),
+                    modelPath = modelPath,
+                    category = meta?.category?.takeIf { it.isNotBlank() } ?: AvatarSkin.DEFAULT_CATEGORY,
+                    subtitle = meta?.subtitle.orEmpty(),
+                    tags = meta?.tags.orEmpty(),
+                    previewPath = meta?.previewPath?.takeIf {
+                        it.isNotBlank() && assetExists(assets, "$assetsRoot/$it")
+                    } ?: previewFile?.let { "$relativeDir/$it" },
+                    isDefault = meta?.isDefault == true && modelFiles.size == 1,
+                    engine = engine,
+                    isLocal = false
+                )
+            }
         }
 
         for (child in items) {
             if (child == "." || child == "..") continue
+            val lowerChild = child.lowercase()
+            if (SKIP_FILE_SUFFIXES.any { lowerChild.endsWith(it) }) continue
             scanAssetDir(
                 assets = assets,
                 assetsRoot = assetsRoot,
