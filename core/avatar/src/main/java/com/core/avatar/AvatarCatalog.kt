@@ -124,7 +124,7 @@ object AvatarCatalog {
         val discovered = ArrayList<AvatarSkin>()
         val topEntries = runCatching { assets.list(assetsRoot) }.getOrNull().orEmpty().sorted()
         for (entry in topEntries) {
-            if (entry in SKIP_DIRS || entry.contains('.')) continue
+            if (entry in SKIP_DIRS || entry == "." || entry == "..") continue
             scanAssetDir(
                 assets = assets,
                 assetsRoot = assetsRoot,
@@ -186,7 +186,7 @@ object AvatarCatalog {
         }
 
         for (child in items) {
-            if (child.contains('.')) continue
+            if (child == "." || child == "..") continue
             scanAssetDir(
                 assets = assets,
                 assetsRoot = assetsRoot,

@@ -197,24 +197,26 @@ flowchart LR
 <details>
 <summary><b>🧩 Fork 开发者指南：内置自定义 Live2D 模型 & VRM 表情映射说明</b></summary>
 
-1. **导出要求**：使用 **Live2D Cubism 3 / 4 / 5** 导出的模型包（含 `.model3.json`、`.moc3` 与贴图文件夹；不支持老版 Cubism 2 `.moc`）。
-2. **目录命名限制**：文件夹名与 `.model3.json` 文件名仅可使用字母、数字、`_`、`-` 和 `/`（需满足 `player.html` 的白名单正则 `^[A-Za-z0-9_\-\/]+\.model3\.json$`，避免中文、空格或 `..`）。
-3. **放入资产目录**：将模型文件夹复制到 `core/live2d/src/main/assets/live2d/` 下（深度 1–3 层，避开 `core/` 与 `lib/`），例如：
+1. **导出要求**：使用 **Live2D Cubism 3 / 4 / 5** 导出的模型包（含 `.model3.json`、`.moc3` 与贴图文件夹；不支持老版 Cubism 2 `.moc`）。仅支持编译期随 APK 打包内置，**不提供运行期 App 内本地导入 Live2D 模型的入口**（遵循 Live2D 专有许可边界）。
+2. **路径与命名支持**：支持中文、日文、空格及常规字符的文件夹名与文件名（仅禁止 `..`、前导 `/`、`\`、`://`、`?`、`#` 等不安全路径片段）。
+3. **放入模型目录（二选一，直接打包即可生效）**：
+   - **方式 A（推荐，直接放到仓库根目录的 `art/live2d/`）**：将导出的完整模型文件夹直接放入 `art/live2d/`（例如 `art/live2d/椿/`、`art/live2d/March 7th/`）。Gradle 构建任务 `syncArtLive2dModels` 会自动识别同时包含 `*.model3.json` 与 `*.moc3` 的目录，并仅提取运行期文件（`.model3.json`、`.moc3`、贴图、`.physics3.json`、`.cdi3.json`、`.exp3.json`、`.motion3.json`、`skin.json`）打入 APK，自动过滤 `.cmo3`、`.psd`、`Thumbs.db`、`.vtube.json` 等无关或工程源文件。
+   - **方式 B（放入模块内置资产目录）**：将模型文件夹复制到 `core/live2d/src/main/assets/live2d/` 下（深度 1–3 层，避开 `core/` 与 `lib/`），例如：
    ```text
-   core/live2d/src/main/assets/live2d/model_mychar/
+   art/live2d/mychar/   # 或 core/live2d/src/main/assets/live2d/model_mychar/
    ├── mychar.model3.json
    ├── mychar.moc3
    ├── mychar.2048/
    │   └── texture_00.png
    ├── preview.png          # 可选：缺失时选皮套面板会自动抓拍半身透明预览图
-   └── skin.json            # 可选：自定义展示名称、分类、副标题与标签
+   └── skin.json            # 可选：不写也会自动扫描识别，用于自定义名称、分类、副标题与标签
    ```
    可选 `skin.json`（或统一登记在 [core/live2d/src/main/assets/live2d/skins.json](core/live2d/src/main/assets/live2d/skins.json)）格式示例：
    ```json
    {
      "id": "mychar",
      "name": "我的自定义角色",
-     "modelPath": "model_mychar/mychar.model3.json",
+     "modelPath": "mychar/mychar.model3.json",
      "category": "自定义",
      "subtitle": "一句话介绍",
      "tags": ["标签1", "标签2"],
@@ -252,11 +254,10 @@ flowchart LR
 - 检查模型包是否为 **Live2D Cubism 3 / 4 / 5** 导出结果（必须包含 `*.model3.json` 与 `*.moc3`）：
   - 若仅为老版 Cubism 2 `.moc`（无 `.moc3` 与 `.model3.json`），直接告知不支持并停止。
 
-### 2. 校验、规范命名并放入 `:core:live2d`
+### 2. 校验、规范并放入 `art/live2d/` 或 `:core:live2d`
 1. **文件引用校验**：检查 `.model3.json` 中的 `FileReferences`（`Moc`、`Textures`、`Physics`、`Pose`、`Expressions` 等相对路径）在本地均真实存在，无大小写不一致或缺失文件。
-2. **安全命名白名单（必检）**：`core/live2d/src/main/assets/live2d/player.html` 强制校验相对路径匹配 `^[A-Za-z0-9_\-\/]+\.model3\.json$`（且禁止 `..` 与前导 `/`）。
-   - 将模型目录放到 `core/live2d/src/main/assets/live2d/<model_id>/`（深度 1–3 层，避开保留目录 `core/` 与 `lib/`）。
-   - `<model_id>`、`.model3.json`、`.moc3`、贴图子目录及内部相对路径文件名若含中文、空格或特殊字符，先重命名为纯 ASCII（字母、数字、`_`、`-`），并同步更新 `.model3.json` 内的 `FileReferences` 路径。
+2. **安全路径检查（必检）**：`core/live2d/src/main/assets/live2d/player.html` 与 `Live2DAvatarProvider` 仅放行安全相对路径（禁止 `..`、前导 `/`、`\`、`://`、`?`、`#` 与控制字符，且必须以 `.model3.json` 结尾；支持中文、日文与空格）。
+   - 将模型目录放到 `art/live2d/<model_dir>/`（构建期 `syncArtLive2dModels` 会自动提取运行期必需文件并过滤 `.cmo3`/`.psd`/`Thumbs.db`/`.vtube.json`）或 `core/live2d/src/main/assets/live2d/<model_dir>/`（深度 1–3 层，避开保留目录 `core/` 与 `lib/`）。
 3. **登记元数据**：在模型目录下创建 `<model_id>/skin.json`（或确认写入 `core/live2d/src/main/assets/live2d/skins.json` 且不与已有 `id`/`modelPath` 冲突），字段结构如下：
    ```json
    {

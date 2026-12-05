@@ -102,8 +102,13 @@ object Live2DPreviewStore {
         }
     }
 
-    internal fun sanitize(id: String): String =
-        id.replace(Regex("[^a-zA-Z0-9_-]"), "_").ifBlank { "skin" }
+    internal fun sanitize(id: String): String {
+        val prefix = id.replace(Regex("[^a-zA-Z0-9-]"), "")
+            .ifBlank { "skin" }
+            .take(24)
+        val hex = id.hashCode().toUInt().toString(16).padStart(8, '0')
+        return "${prefix}_$hex"
+    }
 
     private fun fileFor(dir: File, skin: AvatarSkin, stamp: String): File {
         val key = Integer.toHexString(("${skin.modelPath}|$stamp").hashCode())
