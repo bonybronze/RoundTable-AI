@@ -67,6 +67,7 @@ import com.ui.common.theme.UIFriendBarTagTextBlue
 import com.ui.common.theme.UIFriendBarTitleColor
 import com.ui.common.theme.UIGlassStroke
 import com.ui.common.theme.UIGradientBackground
+import com.ui.common.theme.UIIsDarkTheme
 import com.ui.common.theme.UIRadiusCard
 import com.ui.common.theme.UIRadiusControl
 import com.ui.common.theme.UISeparator
@@ -78,6 +79,64 @@ import com.ui.common.theme.uiCard
 
 private val EvilBanner = listOf(Color(0xFF17100E), Color(0xFF5A1D19))
 private val GoodBanner = listOf(Color(0xFF171412), Color(0xFF283E66))
+
+internal sealed interface ClocktowerReviewFeedItem {
+    val id: String
+
+    data class Single(val bubble: UIClocktowerBubble) : ClocktowerReviewFeedItem {
+        override val id: String get() = bubble.id
+    }
+
+    data class WhisperGroup(
+        val day: Int,
+        val scopeTag: String,
+        val pairIndex: Int,
+        val messages: List<UIClocktowerBubble>,
+    ) : ClocktowerReviewFeedItem {
+        override val id: String get() = "wg-$day-$scopeTag-${messages.first().id}"
+    }
+}
+
+internal fun groupClocktowerReviewBubbles(
+    bubbles: List<UIClocktowerBubble>,
+): List<ClocktowerReviewFeedItem> {
+    if (bubbles.isEmpty()) return emptyList()
+    val result = mutableListOf<ClocktowerReviewFeedItem>()
+    val pairColorIndex = mutableMapOf<Pair<Int, String>, Int>()
+    var i = 0
+    while (i < bubbles.size) {
+        val current = bubbles[i]
+        if (current.kind == UIClocktowerBubbleKind.WHISPER && current.scopeTag.isNotBlank()) {
+            val key = current.day to current.scopeTag
+            val idx = pairColorIndex.getOrPut(key) { pairColorIndex.size }
+            val grouped = mutableListOf(current)
+            var j = i + 1
+            while (j < bubbles.size) {
+                val next = bubbles[j]
+                if (next.kind == UIClocktowerBubbleKind.WHISPER &&
+                    next.day == current.day &&
+                    next.scopeTag == current.scopeTag
+                ) {
+                    grouped += next
+                    j++
+                } else {
+                    break
+                }
+            }
+            result += ClocktowerReviewFeedItem.WhisperGroup(
+                day = current.day,
+                scopeTag = current.scopeTag,
+                pairIndex = idx,
+                messages = grouped,
+            )
+            i = j
+        } else {
+            result += ClocktowerReviewFeedItem.Single(current)
+            i++
+        }
+    }
+    return result
+}
 
 @Composable
 fun UIClocktowerReviewScreen(
@@ -104,6 +163,9 @@ fun UIClocktowerReviewScreen(
             val passSeat = filterSeat == null || b.seat == filterSeat
             passScope && passSeat
         }
+    }
+    val feedItems = remember(filteredBubbles) {
+        groupClocktowerReviewBubbles(filteredBubbles)
     }
 
     UIGradientBackground(modifier = Modifier.pageInsetsTop()) {
@@ -242,89 +304,43 @@ fun UIClocktowerReviewScreen(
                         }
                     }
 
-                    items(filteredBubbles, key = { it.id }) { b ->
-                        val speakerSeat = b.seat?.let { seatByNum[it] }
-                        val roleBadgeText = speakerSeat?.let { s ->
-                            if (s.trueRoleLabel != s.apparentRoleLabel && s.apparentRoleLabel.isNotBlank()) {
-                                "${s.trueRoleLabel}(自认:${s.apparentRoleLabel})"
-                            } else {
-                                s.trueRoleLabel.ifBlank { s.apparentRoleLabel }
-                            }
-                        }?.takeIf { it.isNotBlank() }
-                        val roleBadgeColor = when (speakerSeat?.team) {
-                            UIClocktowerTeam.DEMON, UIClocktowerTeam.MINION -> UIFriendBarRed
-                            UIClocktowerTeam.TOWNSFOLK -> UITableTokens.SelfBlue
-                            UIClocktowerTeam.OUTSIDER -> UITableTokens.Gold
-                            else -> UIFriendBarItemMetaColor
-                        }
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .uiCard(shape = RoundedCornerShape(UIRadiusCard), elevation = 2.dp)
-                                .padding(12.dp),
-                            verticalArrangement = Arrangement.spacedBy(5.dp),
-                        ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(7.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                if (speakerSeat != null) {
-                                    UIAvatar(
-                                        name = speakerSeat.name,
-                                        avatarPath = speakerSeat.avatarPath,
-                                        size = 22.dp,
-                                        shape = CircleShape,
-                                        modifier = Modifier
-                                            .clip(CircleShape)
-                                            .clickable { inspectingSeat = speakerSeat },
-                                    )
-                                }
-                                Text(
-                                    text = "第 ${b.day} 天 · ${b.scopeTag} · ${b.speakerName ?: "说书人"}",
-                                    fontSize = 11.5.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.weight(1f, fill = false),
-                                    color = when (b.kind) {
-                                        UIClocktowerBubbleKind.WHISPER -> UITableTokens.SelfBlue
-                                        UIClocktowerBubbleKind.SECRET -> UITableTokens.Teal
-                                        UIClocktowerBubbleKind.NOMINATION, UIClocktowerBubbleKind.VOTE -> UITableTokens.VoteRed
-                                        UIClocktowerBubbleKind.STORYTELLER -> UITableTokens.Gold
-                                        UIClocktowerBubbleKind.SPEECH -> UIFriendBarTagTextBlue
-                                    },
-                                )
-                                if (roleBadgeText != null) {
-                                    Text(
-                                        text = roleBadgeText,
-                                        fontSize = 10.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = roleBadgeColor,
-                                        modifier = Modifier
-                                            .clip(RoundedCornerShape(4.dp))
-                                            .background(roleBadgeColor.copy(alpha = 0.12f))
-                                            .padding(horizontal = 5.dp, vertical = 1.dp),
-                                        maxLines = 1,
-                                    )
-                                }
-                                Spacer(Modifier.weight(1f))
-                                if (b.tokenText.isNotBlank()) {
-                                    Text(text = b.tokenText, fontSize = 10.sp, color = UIFriendBarItemMetaColor)
-                                }
-                            }
-                            if (b.reasoning.isNotBlank()) {
-                                ClocktowerReviewThought(
-                                    reasoning = b.reasoning,
-                                    stateKey = b.id,
+                    items(feedItems, key = { it.id }) { item ->
+                        when (item) {
+                            is ClocktowerReviewFeedItem.WhisperGroup -> {
+                                WhisperReviewGroupCard(
+                                    group = item,
+                                    seatByNum = seatByNum,
+                                    onInspectSeat = { inspectingSeat = it },
                                 )
                             }
-                            UIMarkdownText(
-                                text = b.text,
-                                baseSize = 13.5.sp,
-                                baseLineHeight = 20.sp,
-                                color = UIFriendBarTitleColor,
-                            )
+                            is ClocktowerReviewFeedItem.Single -> {
+                                val b = item.bubble
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .uiCard(shape = RoundedCornerShape(UIRadiusCard), elevation = 2.dp)
+                                        .padding(12.dp),
+                                    verticalArrangement = Arrangement.spacedBy(5.dp),
+                                ) {
+                                    ReviewBubbleHeader(
+                                        b = b,
+                                        seatByNum = seatByNum,
+                                        onInspectSeat = { inspectingSeat = it },
+                                    )
+                                    if (b.reasoning.isNotBlank()) {
+                                        ClocktowerReviewThought(
+                                            reasoning = b.reasoning,
+                                            stateKey = b.id,
+                                        )
+                                    }
+                                    UIMarkdownText(
+                                        text = b.text,
+                                        baseSize = 13.5.sp,
+                                        baseLineHeight = 20.sp,
+                                        color = UIFriendBarTitleColor,
+                                    )
+                                }
+                            }
                         }
                     }
                 }
@@ -788,6 +804,172 @@ private fun ClocktowerReviewThought(
                 lineHeight = 16.sp,
                 color = UIFriendBarItemSubtitleColor,
             )
+        }
+    }
+}
+
+private data class WhisperPairPalette(
+    val accent: Color,
+    val bgLight: Color,
+    val bgDark: Color,
+)
+
+private val WHISPER_PAIR_PALETTES = listOf(
+    WhisperPairPalette(accent = Color(0xFF2F5DA8), bgLight = Color(0xFFF0F5FF), bgDark = Color(0xFF172236)),
+    WhisperPairPalette(accent = Color(0xFF1E7E6C), bgLight = Color(0xFFECF9F5), bgDark = Color(0xFF132622)),
+    WhisperPairPalette(accent = Color(0xFF6C42B8), bgLight = Color(0xFFF4EFFF), bgDark = Color(0xFF201830)),
+    WhisperPairPalette(accent = Color(0xFFB36219), bgLight = Color(0xFFFFF5EA), bgDark = Color(0xFF291E13)),
+    WhisperPairPalette(accent = Color(0xFFB03A64), bgLight = Color(0xFFFFEFF5), bgDark = Color(0xFF29161E)),
+    WhisperPairPalette(accent = Color(0xFF1F789B), bgLight = Color(0xFFECF8FC), bgDark = Color(0xFF13232B)),
+)
+
+@Composable
+private fun WhisperReviewGroupCard(
+    group: ClocktowerReviewFeedItem.WhisperGroup,
+    seatByNum: Map<Int, UIClocktowerSeat>,
+    onInspectSeat: (UIClocktowerSeat) -> Unit,
+) {
+    val palette = WHISPER_PAIR_PALETTES[group.pairIndex % WHISPER_PAIR_PALETTES.size]
+    val dark = UIIsDarkTheme
+    val cardShape = RoundedCornerShape(UIRadiusCard)
+    val bgColor = if (dark) palette.bgDark else palette.bgLight
+    val borderColor = palette.accent.copy(alpha = if (dark) 0.55f else 0.42f)
+    val innerBg = if (dark) Color(0x38000000) else Color(0xCCFFFFFF)
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .shadow(2.dp, cardShape, clip = false, UIShadowSoft, UIShadowSoft)
+            .clip(cardShape)
+            .background(bgColor)
+            .border(1.2.dp, borderColor, cardShape)
+            .padding(12.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Text(
+                text = "第 ${group.day} 天 · ${group.scopeTag}",
+                modifier = Modifier
+                    .clip(RoundedCornerShape(50))
+                    .background(palette.accent.copy(alpha = if (dark) 0.28f else 0.14f))
+                    .border(0.7.dp, palette.accent.copy(alpha = 0.4f), RoundedCornerShape(50))
+                    .padding(horizontal = 9.dp, vertical = 3.dp),
+                fontSize = 11.sp,
+                fontWeight = FontWeight.Bold,
+                color = palette.accent,
+            )
+            Text(
+                text = "私聊密室 · ${group.messages.size} 条",
+                fontSize = 10.5.sp,
+                color = palette.accent.copy(alpha = 0.8f),
+            )
+        }
+
+        group.messages.forEach { b ->
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(innerBg)
+                    .border(0.6.dp, palette.accent.copy(alpha = 0.22f), RoundedCornerShape(10.dp))
+                    .padding(10.dp),
+                verticalArrangement = Arrangement.spacedBy(5.dp),
+            ) {
+                ReviewBubbleHeader(
+                    b = b,
+                    seatByNum = seatByNum,
+                    onInspectSeat = onInspectSeat,
+                    titleOverrideColor = palette.accent,
+                )
+                if (b.reasoning.isNotBlank()) {
+                    ClocktowerReviewThought(
+                        reasoning = b.reasoning,
+                        stateKey = b.id,
+                    )
+                }
+                UIMarkdownText(
+                    text = b.text,
+                    baseSize = 13.sp,
+                    baseLineHeight = 19.sp,
+                    color = UIFriendBarTitleColor,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ReviewBubbleHeader(
+    b: UIClocktowerBubble,
+    seatByNum: Map<Int, UIClocktowerSeat>,
+    onInspectSeat: (UIClocktowerSeat) -> Unit,
+    titleOverrideColor: Color? = null,
+) {
+    val speakerSeat = b.seat?.let { seatByNum[it] }
+    val roleBadgeText = speakerSeat?.let { s ->
+        if (s.trueRoleLabel != s.apparentRoleLabel && s.apparentRoleLabel.isNotBlank()) {
+            "${s.trueRoleLabel}(自认:${s.apparentRoleLabel})"
+        } else {
+            s.trueRoleLabel.ifBlank { s.apparentRoleLabel }
+        }
+    }?.takeIf { it.isNotBlank() }
+    val roleBadgeColor = when (speakerSeat?.team) {
+        UIClocktowerTeam.DEMON, UIClocktowerTeam.MINION -> UIFriendBarRed
+        UIClocktowerTeam.TOWNSFOLK -> UITableTokens.SelfBlue
+        UIClocktowerTeam.OUTSIDER -> UITableTokens.Gold
+        else -> UIFriendBarItemMetaColor
+    }
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(7.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (speakerSeat != null) {
+            UIAvatar(
+                name = speakerSeat.name,
+                avatarPath = speakerSeat.avatarPath,
+                size = 22.dp,
+                shape = CircleShape,
+                modifier = Modifier
+                    .clip(CircleShape)
+                    .clickable { onInspectSeat(speakerSeat) },
+            )
+        }
+        Text(
+            text = "第 ${b.day} 天 · ${b.scopeTag} · ${b.speakerName ?: "说书人"}",
+            fontSize = 11.5.sp,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f, fill = false),
+            color = titleOverrideColor ?: when (b.kind) {
+                UIClocktowerBubbleKind.WHISPER -> UITableTokens.SelfBlue
+                UIClocktowerBubbleKind.SECRET -> UITableTokens.Teal
+                UIClocktowerBubbleKind.NOMINATION, UIClocktowerBubbleKind.VOTE -> UITableTokens.VoteRed
+                UIClocktowerBubbleKind.STORYTELLER -> UITableTokens.Gold
+                UIClocktowerBubbleKind.SPEECH -> UIFriendBarTagTextBlue
+            },
+        )
+        if (roleBadgeText != null) {
+            Text(
+                text = roleBadgeText,
+                fontSize = 10.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = roleBadgeColor,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(4.dp))
+                    .background(roleBadgeColor.copy(alpha = 0.12f))
+                    .padding(horizontal = 5.dp, vertical = 1.dp),
+                maxLines = 1,
+            )
+        }
+        Spacer(Modifier.weight(1f))
+        if (b.tokenText.isNotBlank()) {
+            Text(text = b.tokenText, fontSize = 10.sp, color = UIFriendBarItemMetaColor)
         }
     }
 }

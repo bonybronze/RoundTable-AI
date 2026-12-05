@@ -254,4 +254,27 @@ class ClocktowerStageAndThinkingTest {
         assertEquals(2, filterClocktowerScriptRoles(roles, null).size)
         assertEquals(listOf("IMP"), filterClocktowerScriptRoles(roles, UIClocktowerTeam.DEMON).map { it.key })
     }
+
+    @Test
+    fun `复盘私聊按配对聚合成独立卡片并分配不同配色索引`() {
+        val bubbles = listOf(
+            UIClocktowerBubble("0", 1, null, null, kind = UIClocktowerBubbleKind.STORYTELLER, scopeTag = "白天私聊", text = "私聊配对"),
+            UIClocktowerBubble("1", 1, 1, "1号", kind = UIClocktowerBubbleKind.WHISPER, scopeTag = "私聊 1↔5", text = "A1"),
+            UIClocktowerBubble("2", 1, 5, "5号", kind = UIClocktowerBubbleKind.WHISPER, scopeTag = "私聊 1↔5", text = "B1"),
+            UIClocktowerBubble("3", 1, 2, "2号", kind = UIClocktowerBubbleKind.WHISPER, scopeTag = "私聊 2↔6", text = "A2"),
+            UIClocktowerBubble("4", 1, 6, "6号", kind = UIClocktowerBubbleKind.WHISPER, scopeTag = "私聊 2↔6", text = "B2"),
+            UIClocktowerBubble("5", 1, 1, "1号", kind = UIClocktowerBubbleKind.SPEECH, scopeTag = "广场公聊", text = "回到公聊"),
+        )
+        val grouped = groupClocktowerReviewBubbles(bubbles)
+        assertEquals(4, grouped.size)
+        assertTrue(grouped[0] is ClocktowerReviewFeedItem.Single)
+        val g1 = grouped[1] as ClocktowerReviewFeedItem.WhisperGroup
+        val g2 = grouped[2] as ClocktowerReviewFeedItem.WhisperGroup
+        assertEquals("私聊 1↔5", g1.scopeTag)
+        assertEquals(2, g1.messages.size)
+        assertEquals("私聊 2↔6", g2.scopeTag)
+        assertEquals(2, g2.messages.size)
+        assertTrue(g1.pairIndex != g2.pairIndex)
+        assertTrue(grouped[3] is ClocktowerReviewFeedItem.Single)
+    }
 }
