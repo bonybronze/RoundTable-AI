@@ -261,4 +261,30 @@ class ClocktowerGrimoireTest {
         val empathHint = afterKill.game.computeNightInfo(seat = 1, random = Random(1))
         assertTrue("共情者应醒酒并读到准确数字 1: $empathHint", empathHint.contains("1"))
     }
+
+    @Test
+    fun `system prompt provides rules without dictating play strategy`() {
+        val players = samplePlayers(
+            listOf(
+                ClocktowerRole.WASHERWOMAN,
+                ClocktowerRole.EMPATH,
+                ClocktowerRole.POISONER,
+                ClocktowerRole.IMP,
+                ClocktowerRole.SOLDIER,
+            ),
+        )
+        val game = ClocktowerGame(
+            players = players,
+            demonBluffs = listOf(ClocktowerRole.CHEF, ClocktowerRole.SLAYER, ClocktowerRole.MAYOR),
+        )
+        val evilPrompt = ClocktowerPrompt.buildSystemPrompt(game, seat = 3)
+        assertTrue(evilPrompt.contains("4号(小恶魔)"))
+        assertTrue(evilPrompt.contains("厨师"))
+        assertFalse("不应强加保密硬规限制自由发挥", evilPrompt.contains("策略与保密硬规"))
+        assertFalse("不应限制发言形式", evilPrompt.contains("严禁以任何形式"))
+
+        val goodPrompt = ClocktowerPrompt.buildSystemPrompt(game, seat = 1)
+        assertTrue(goodPrompt.contains("干扰机制"))
+        assertFalse("不应写死善良阵营打法", goodPrompt.contains("善良阵营策略"))
+    }
 }

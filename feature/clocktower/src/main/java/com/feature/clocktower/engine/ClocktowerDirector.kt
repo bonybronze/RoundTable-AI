@@ -241,7 +241,7 @@ class ClocktowerDirector(
                     .joinToString("、") { "${it.seat}号「${it.name}」(${it.effectiveRole.zhName})" }
                 val demonLine = demon?.let { "${it.seat}号「${it.name}」" } ?: "暂无"
                 val fellowLine = if (fellowMinions.isNotBlank()) "；其余爪牙同伴：$fellowMinions" else ""
-                val minionMsg = "【首夜·爪牙互认】说书人指示你的恶魔是 $demonLine$fellowLine。天亮后可主动找他们私聊并协助掩护。"
+                val minionMsg = "【首夜·爪牙互认】说书人指示你的恶魔是 $demonLine$fellowLine。"
                 table = table.copy(game = table.game.appendStoryHint(m.seat, minionMsg))
                     .appendSecret(m.seat, minionMsg)
             }
@@ -261,7 +261,7 @@ class ClocktowerDirector(
             } else {
                 "准备迎战善良阵营。"
             }
-            val demonMsg = "【首夜·恶魔密信】$minionText$bluffText 白天私聊可主动联系爪牙对表、统一伪装口径。"
+            val demonMsg = "【首夜·恶魔密信】$minionText$bluffText"
             val g = table.game.appendStoryHint(demon.seat, demonMsg)
             table = table.copy(game = g).appendSecret(demon.seat, demonMsg)
             onTranscript(table)
@@ -1137,9 +1137,9 @@ class ClocktowerDirector(
                     val doneCount = spokenCounts.values.sum()
                     val isRebuttal = (spokenCounts[nextSeat] ?: 0) > 0
                     val prompt = if (isRebuttal) {
-                        "第 $day 天自由公聊中刚才有玩家提到了你！请立即简洁回应或反驳（40–90字）。"
+                        "第 $day 天自由公聊中刚才有玩家提到了你！请立即简洁回应（40–90字）。"
                     } else {
-                        "第 $day 天广场自由公开发言轮到你插话！结合你收到的信息或刚刚私聊内容（邪恶方请打好伪装），发表 50–120 字广场发言，指出可疑对象或报出身份。"
+                        "第 $day 天广场自由公开发言轮到你！请结合当前场上信息自由发表公开发言（50–120字）。"
                     }
                     onProgress(
                         ClocktowerProgress(

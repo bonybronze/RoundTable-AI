@@ -41,23 +41,19 @@ object ClocktowerPrompt {
             appendLine("- 善良获胜：小恶魔死亡（被处决或白天被猎手射杀）且未触发红唇女郎继位/夜间传位；或场上仅剩 3 名存活玩家、当日黄昏无人被处决且清醒健康的【市长】在场。")
             appendLine("- 邪恶获胜：存活玩家仅剩不超过 2 人且恶魔仍在场；或【圣徒】在白天被处决，邪恶阵营立即获胜。")
             appendLine("- 传位与投票：【红唇女郎】在 ≥5 人存活且小恶魔死亡时自动继位为新小恶魔；处决需达到当前存活人数一半（向上取整）且为今日最高票（平票无人处决）；【贞洁者】首次被镇民提名会立即处决提名者；已死亡玩家仍可公聊，且全局仅有 1 枚幽灵票。")
+            appendLine("- 干扰机制：中毒或醉酒的玩家能力会失效或得到错误信息（酒鬼自身不会得知自己是酒鬼）；间谍可能被善良方能力视作善良角色，陌客可能被视作邪恶角色。")
 
             if (me.isEvil) {
                 appendLine()
-                appendLine("【邪恶阵营秘密情报（严禁直接承认）】")
+                appendLine("【邪恶阵营信息】")
                 if (teammates.isNotEmpty()) {
                     appendLine("你的邪恶同伴：${teammates.joinToString("、") { "${it.seat}号(${it.effectiveRole.zhName})" }}")
                 } else {
-                    appendLine("本局 5-6 人或其余邪恶队友已阵亡，目前由你独自代表邪恶阵营作战。")
+                    appendLine("场上暂无其他邪恶同伴。")
                 }
                 if (game.demonBluffs.isNotEmpty()) {
-                    appendLine("不在场的三个善良伪装身份（可安全对跳认领）：${game.demonBluffs.joinToString("、") { it.zhName }}")
+                    appendLine("不在场的三个善良角色（恶魔伪装）：${game.demonBluffs.joinToString("、") { it.zhName }}")
                 }
-                appendLine("策略与保密硬规：白天无论私聊或公聊，严禁以任何形式（含唱歌、写诗、暗号）说出“保护小恶魔”或直接点名恶魔/爪牙队友；始终只用伪装好的善良身份与口吻暗中配合、制造混乱。")
-            } else {
-                appendLine()
-                appendLine("【善良阵营策略】")
-                appendLine("注意：你所获得的技能信息未必全真（可能因投毒者下毒、自己是酒鬼、或查到陌客/间谍产生误差）；请通过白天私聊互核信息、揪出伪装并在提名阶段投出致命处决票。")
             }
 
             val hints = game.storyHints[seat].orEmpty()
