@@ -316,4 +316,27 @@ class ClocktowerGrimoireTest {
         assertFalse(withoutPersona.contains("【你的性格与说话风格】"))
         assertFalse(withoutPersona.contains("毒舌程序员"))
     }
+
+    @Test
+    fun `system prompt explicitly states faction win and loss targets for good and evil`() {
+        val players = samplePlayers(
+            listOf(
+                ClocktowerRole.WASHERWOMAN,
+                ClocktowerRole.SAINT,
+                ClocktowerRole.SCARLET_WOMAN,
+                ClocktowerRole.IMP,
+                ClocktowerRole.MAYOR,
+            ),
+        )
+        val game = ClocktowerGame(players = players)
+        val goodPrompt = ClocktowerPrompt.buildSystemPrompt(game, seat = 1)
+        assertTrue(goodPrompt.contains("【你的阵营胜负目标】"))
+        assertTrue(goodPrompt.contains("你代表【善良阵营】作战"))
+        assertTrue(goodPrompt.contains("处决【圣徒】"))
+
+        val evilPrompt = ClocktowerPrompt.buildSystemPrompt(game, seat = 3)
+        assertTrue(evilPrompt.contains("【你的阵营胜负目标】"))
+        assertTrue(evilPrompt.contains("你代表【邪恶阵营】作战"))
+        assertTrue(evilPrompt.contains("不超过 2 人"))
+    }
 }

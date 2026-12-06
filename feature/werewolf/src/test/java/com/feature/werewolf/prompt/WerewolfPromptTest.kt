@@ -767,4 +767,27 @@ class WerewolfPromptTest {
         )
         assertFalse(withoutPersona.contains("毒舌程序员"))
     }
+
+    @Test
+    fun `系统提示词为狼人与好人各自明确阵营胜负目标`() {
+        val game = standardGame().copy(phase = Phase.DAY_DISCUSSION)
+        val wolfPrompt = WerewolfPrompt.systemPrompt(
+            game = game,
+            seat = 1,
+            style = WerewolfPromptStyle.FREE,
+        )
+        assertTrue(wolfPrompt.contains("【你的阵营胜负目标】"))
+        assertTrue(wolfPrompt.contains("你属于【狼人阵营】"))
+        assertTrue(wolfPrompt.contains("屠神"))
+        assertTrue(wolfPrompt.contains("绑票"))
+
+        val goodPrompt = WerewolfPrompt.systemPrompt(
+            game = game,
+            seat = 6,
+            style = WerewolfPromptStyle.FREE,
+        )
+        assertTrue(goodPrompt.contains("【你的阵营胜负目标】"))
+        assertTrue(goodPrompt.contains("你属于【好人阵营】"))
+        assertTrue(goodPrompt.contains("令全部"))
+    }
 }
