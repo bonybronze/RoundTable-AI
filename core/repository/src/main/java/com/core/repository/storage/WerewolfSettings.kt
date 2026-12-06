@@ -58,7 +58,7 @@ class WerewolfSettings(context: Context) {
      */
     val promptStyle: Flow<String> = store.data
         .catch { emit(emptyPreferences()) }
-        .map { it[PROMPT_STYLE] ?: "GUIDED" }
+        .map { it[PROMPT_STYLE] ?: "FREE" }
 
     suspend fun setPromptStyle(name: String) {
         runCatching { store.edit { it[PROMPT_STYLE] = name } }

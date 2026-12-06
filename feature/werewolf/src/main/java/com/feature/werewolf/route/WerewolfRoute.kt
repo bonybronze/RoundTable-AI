@@ -1013,7 +1013,7 @@ private fun WerewolfTurnLimit.toUi(): UIWerewolfTurnLimit =
     UIWerewolfTurnLimit.entries.firstOrNull { it.name == name } ?: UIWerewolfTurnLimit.STANDARD
 
 private fun UIWerewolfPromptStyle.toPromptStyle(): WerewolfPromptStyle =
-    WerewolfPromptStyle.entries.firstOrNull { it.name == name } ?: WerewolfPromptStyle.GUIDED
+    WerewolfPromptStyle.entries.firstOrNull { it.name == name } ?: WerewolfPromptStyle.FREE
 
 private fun WerewolfPromptStyle.toUi(): UIWerewolfPromptStyle =
-    UIWerewolfPromptStyle.entries.firstOrNull { it.name == name } ?: UIWerewolfPromptStyle.GUIDED
+    UIWerewolfPromptStyle.entries.firstOrNull { it.name == name } ?: UIWerewolfPromptStyle.FREE

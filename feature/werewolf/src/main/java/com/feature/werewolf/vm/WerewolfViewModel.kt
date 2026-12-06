@@ -265,7 +265,7 @@ class WerewolfViewModel(application: Application) : AndroidViewModel(application
      * 和 autoSpeak 一样是全局偏好：开局页选完写进 DataStore，续档读当前值——
      * 玩家在设置里切了风格就是想立刻生效，不该被存档里那份按回去。
      */
-    private val _promptStyle = MutableStateFlow(WerewolfPromptStyle.GUIDED)
+    private val _promptStyle = MutableStateFlow(WerewolfPromptStyle.FREE)
     val promptStyle: StateFlow<WerewolfPromptStyle> = _promptStyle.asStateFlow()
 
     /**
@@ -535,10 +535,9 @@ class WerewolfViewModel(application: Application) : AndroidViewModel(application
         }
         viewModelScope.launch {
             runCatching {
-                werewolfSettings.promptStyle.collect { name ->
-                    _promptStyle.value = runCatching {
-                        WerewolfPromptStyle.valueOf(name)
-                    }.getOrDefault(WerewolfPromptStyle.GUIDED)
+                werewolfSettings.promptStyle.collect {
+                    // 仅保留自由模式，隐藏的引导式 / 搜索式旧偏好统一收口为 FREE
+                    _promptStyle.value = WerewolfPromptStyle.FREE
                 }
             }
         }
@@ -668,10 +667,10 @@ class WerewolfViewModel(application: Application) : AndroidViewModel(application
         _bubbleVisible.value = emptyMap()
     }
 
-    /** 切提示词风格。下一次开局或续档生效；正在跑的局不受影响（导演已按开局的值建好了）。 */
+    /** 提示词风格（当前仅保留自由模式）。 */
     fun setPromptStyle(style: WerewolfPromptStyle) {
-        _promptStyle.value = style
-        viewModelScope.launch { runCatching { werewolfSettings.setPromptStyle(style.name) } }
+        _promptStyle.value = WerewolfPromptStyle.FREE
+        viewModelScope.launch { runCatching { werewolfSettings.setPromptStyle(WerewolfPromptStyle.FREE.name) } }
     }
 
     /** 牌手风格画像总开关。下一次开局/续档生效；正在跑的局不受影响。 */

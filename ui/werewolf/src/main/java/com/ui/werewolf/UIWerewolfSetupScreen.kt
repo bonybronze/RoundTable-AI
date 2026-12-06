@@ -451,17 +451,19 @@ fun UIWerewolfSetupScreen(
                     )
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            UIWerewolfPromptStyle.entries.forEach { style ->
-                                SetupStyleChip(
-                                    style = style,
-                                    selected = style == promptStyle,
-                                    modifier = Modifier.weight(1f),
-                                    onClick = { onPromptStyleChange(style) },
-                                )
-                            }
+                            UIWerewolfPromptStyle.entries
+                                .filter { it == UIWerewolfPromptStyle.FREE }
+                                .forEach { style ->
+                                    SetupStyleChip(
+                                        style = style,
+                                        selected = true,
+                                        modifier = Modifier.weight(1f),
+                                        onClick = { onPromptStyleChange(style) },
+                                    )
+                                }
                         }
                         Text(
-                            text = promptStyle.hint,
+                            text = UIWerewolfPromptStyle.FREE.hint,
                             fontSize = 11.sp,
                             color = UIFriendBarItemSubtitleColor
                         )

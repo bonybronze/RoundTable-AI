@@ -88,7 +88,7 @@ class WerewolfController(
      * 提示词风格。和 customPrompt 同样在开局前后可改、续档读当前值、不进存档。
      * 用 var 而不是构造 val：它和时限一样可能在设置面板里被切换。
      */
-    private var promptStyle: WerewolfPromptStyle = WerewolfPromptStyle.GUIDED,
+    private var promptStyle: WerewolfPromptStyle = WerewolfPromptStyle.FREE,
     /**
      * 这一局发言的目标长度。和 promptStyle 同样在开局前后可改、续档读存档里的值。
      */
