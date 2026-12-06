@@ -88,12 +88,14 @@ fun UIClocktowerSetupScreen(
     starting: Boolean,
     speechOn: Boolean = true,
     speechReady: Boolean = true,
+    personaOn: Boolean = true,
     error: String?,
     onBack: () -> Unit,
     onProbeAll: () -> Unit,
     onCancelStart: () -> Unit,
     onDismissError: () -> Unit,
     onSpeechChange: (Boolean) -> Unit = {},
+    onPersonaOnChange: (Boolean) -> Unit = {},
     onStart: (
         selectedFriendIds: List<String>,
         humanPlays: Boolean,
@@ -412,40 +414,23 @@ fun UIClocktowerSetupScreen(
                         )
                     }
 
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .uiCard(shape = RoundedCornerShape(UIRadiusCard))
-                            .padding(horizontal = 14.dp, vertical = 12.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = "朗读发言",
-                                fontSize = 14.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = UIFriendBarTitleColor,
-                            )
-                            Text(
-                                text = if (speechReady) {
-                                    "公开发言与说书人公告按不同角色声线自动朗读"
-                                } else {
-                                    "语音引擎未就绪，打开将重试初始化"
-                                },
-                                fontSize = 11.5.sp,
-                                color = UIFriendBarItemSubtitleColor,
-                            )
-                        }
-                        Spacer(Modifier.width(10.dp))
-                        Switch(
-                            checked = speechOn,
-                            onCheckedChange = onSpeechChange,
-                            colors = SwitchDefaults.colors(
-                                checkedThumbColor = Color.White,
-                                checkedTrackColor = UIFriendBarTagTextBlue,
-                            ),
-                        )
-                    }
+                    ClocktowerSetupSwitchCard(
+                        title = "带入人设",
+                        subtitle = "开启后将好友性格与说话风格传入对局；关闭则不传人设",
+                        checked = personaOn,
+                        onCheckedChange = onPersonaOnChange,
+                    )
+
+                    ClocktowerSetupSwitchCard(
+                        title = "朗读发言",
+                        subtitle = if (speechReady) {
+                            "公开发言与说书人公告按不同角色声线自动朗读"
+                        } else {
+                            "语音引擎未就绪，打开将重试初始化"
+                        },
+                        checked = speechOn,
+                        onCheckedChange = onSpeechChange,
+                    )
                 }
                 Spacer(Modifier.height(4.dp))
             }
@@ -796,5 +781,44 @@ private fun SetupStartBar(
                 )
             }
         }
+    }
+}
+
+@Composable
+private fun ClocktowerSetupSwitchCard(
+    title: String,
+    subtitle: String,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .uiCard(shape = RoundedCornerShape(UIRadiusCard))
+            .padding(horizontal = 14.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = title,
+                fontSize = 14.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = UIFriendBarTitleColor,
+            )
+            Text(
+                text = subtitle,
+                fontSize = 11.5.sp,
+                color = UIFriendBarItemSubtitleColor,
+            )
+        }
+        Spacer(Modifier.width(10.dp))
+        Switch(
+            checked = checked,
+            onCheckedChange = onCheckedChange,
+            colors = SwitchDefaults.colors(
+                checkedThumbColor = Color.White,
+                checkedTrackColor = UIFriendBarTagTextBlue,
+            ),
+        )
     }
 }

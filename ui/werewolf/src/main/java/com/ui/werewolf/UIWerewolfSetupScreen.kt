@@ -129,6 +129,9 @@ fun UIWerewolfSetupScreen(
     /** 要不要给每个 AI 注入牌手风格画像（决策气质 + 读人习惯）。 */
     playerStyleOn: Boolean,
     onPlayerStyleOnChange: (Boolean) -> Unit,
+    /** 是否把好友人设（性格与说话风格）传入对局。 */
+    personaOn: Boolean = true,
+    onPersonaOnChange: (Boolean) -> Unit = {},
     /** 裁判 / GM 小模型配置（空串表示纯本地规则）。 */
     gmBrand: String = "",
     gmModel: String = "",
@@ -483,12 +486,22 @@ fun UIWerewolfSetupScreen(
                         onCheck = onCheckGm,
                     )
                     SectionTitle(
+                        title = "好友人设",
+                        subtitle = ""
+                    )
+                    SetupSwitchRow(
+                        title = "带入人设",
+                        subtitle = "开启后将好友性格与说话风格传入对局；关闭则不传人设",
+                        checked = personaOn,
+                        onCheckedChange = onPersonaOnChange,
+                    )
+                    SectionTitle(
                         title = "牌手风格",
                         subtitle = ""
                     )
                     SetupSwitchRow(
                         title = "启用牌手风格",
-                        subtitle = "自动分配不同博弈性格，关闭则仅用人设",
+                        subtitle = "自动分配不同博弈性格，关闭则不再额外注入",
                         checked = playerStyleOn,
                         onCheckedChange = onPlayerStyleOnChange,
                     )

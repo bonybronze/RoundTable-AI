@@ -278,6 +278,12 @@ class WerewolfViewModel(application: Application) : AndroidViewModel(application
     val playerStyleOn: StateFlow<Boolean> = _playerStyleOn.asStateFlow()
 
     /**
+     * 是否把好友人设（性格与说话风格）传入对局。默认开，关闭则仅按游戏角色发言。
+     */
+    private val _personaOn = MutableStateFlow(true)
+    val personaOn: StateFlow<Boolean> = _personaOn.asStateFlow()
+
+    /**
      * 裁判 / GM 小模型配置（厂商名 + 模型名）。两者为空表示「不使用，纯本地规则」。
      */
     private val _gmBrand = MutableStateFlow("")
@@ -534,6 +540,9 @@ class WerewolfViewModel(application: Application) : AndroidViewModel(application
             runCatching { werewolfSettings.playerStyleOn.collect { _playerStyleOn.value = it } }
         }
         viewModelScope.launch {
+            runCatching { werewolfSettings.personaOn.collect { _personaOn.value = it } }
+        }
+        viewModelScope.launch {
             runCatching {
                 werewolfSettings.promptStyle.collect {
                     // 仅保留自由模式，隐藏的引导式 / 搜索式旧偏好统一收口为 FREE
@@ -677,6 +686,12 @@ class WerewolfViewModel(application: Application) : AndroidViewModel(application
     fun setPlayerStyleOn(enabled: Boolean) {
         _playerStyleOn.value = enabled
         viewModelScope.launch { runCatching { werewolfSettings.setPlayerStyleOn(enabled) } }
+    }
+
+    /** 是否把好友人设（性格与说话风格）传入对局。 */
+    fun setPersonaOn(enabled: Boolean) {
+        _personaOn.value = enabled
+        viewModelScope.launch { runCatching { werewolfSettings.setPersonaOn(enabled) } }
     }
 
     /** 配置裁判 / GM 模型；传空串表示停用（退回纯本地规则）。 */
@@ -1898,7 +1913,7 @@ class WerewolfViewModel(application: Application) : AndroidViewModel(application
                     // 人类座位不包——他本来就在界面上等自己输入，没有「失败重试」这回事。
                     ai = RetryableAI(ai, player.seat, player.name, retryCoordinator),
                     model = friend.model,
-                    persona = friend.prompt,
+                    persona = if (_personaOn.value) friend.prompt else null,
                     thinkingEnabled = friend.thinkingEnabled,
                     playStyle = styleById[player.id],
                 )

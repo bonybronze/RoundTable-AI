@@ -99,6 +99,8 @@ fun WerewolfRoute(
     val promptStyle by viewModel.promptStyle.collectAsState()
     // 牌手风格画像总开关同样是全局偏好
     val playerStyleOn by viewModel.playerStyleOn.collectAsState()
+    // 是否带入好友人设
+    val personaOn by viewModel.personaOn.collectAsState()
     val gmBrand by viewModel.gmBrand.collectAsState()
     val gmModel by viewModel.gmModel.collectAsState()
     val gmProviders by viewModel.gmProviders.collectAsState()
@@ -547,6 +549,8 @@ fun WerewolfRoute(
             },
             playerStyleOn = playerStyleOn,
             onPlayerStyleOnChange = { viewModel.setPlayerStyleOn(it) },
+            personaOn = personaOn,
+            onPersonaOnChange = { viewModel.setPersonaOn(it) },
             gmBrand = gmBrand,
             gmModel = gmModel,
             gmCheck = uiGmCheck,

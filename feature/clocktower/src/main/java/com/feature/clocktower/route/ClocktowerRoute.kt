@@ -88,6 +88,7 @@ fun ClocktowerRoute(
     val speakingSeat by viewModel.speakingSeat.collectAsState()
     val speechBusy by viewModel.speechBusy.collectAsState()
     val showThinking by viewModel.showThinking.collectAsState()
+    val personaOn by viewModel.personaOn.collectAsState()
     val bubbleVisible by viewModel.bubbleVisible.collectAsState()
     val seatThinking by viewModel.seatThinking.collectAsState()
     val pacingLimit by viewModel.pacingLimit.collectAsState()
@@ -222,12 +223,14 @@ fun ClocktowerRoute(
             starting = starting,
             speechOn = autoSpeak,
             speechReady = speechReady,
+            personaOn = personaOn,
             error = setupError,
             onBack = { nav = ClocktowerNav.History },
             onProbeAll = { viewModel.probeAll(true) },
             onCancelStart = viewModel::cancelStart,
             onDismissError = viewModel::clearSetupError,
             onSpeechChange = viewModel::setAutoSpeak,
+            onPersonaOnChange = viewModel::setPersonaOn,
             onStart = { selectedIds, humanPlays, limitKey, forcedRoleKey, customPrompt ->
                 pendingEnter = true
                 viewModel.startNewGame(selectedIds, humanPlays, limitKey, forcedRoleKey, customPrompt)

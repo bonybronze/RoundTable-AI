@@ -287,4 +287,33 @@ class ClocktowerGrimoireTest {
         assertTrue(goodPrompt.contains("干扰机制"))
         assertFalse("不应写死善良阵营打法", goodPrompt.contains("善良阵营策略"))
     }
+
+    @Test
+    fun `system prompt omits persona block when personaPrompt is null`() {
+        val players = samplePlayers(
+            listOf(
+                ClocktowerRole.WASHERWOMAN,
+                ClocktowerRole.EMPATH,
+                ClocktowerRole.POISONER,
+                ClocktowerRole.IMP,
+                ClocktowerRole.SOLDIER,
+            ),
+        )
+        val game = ClocktowerGame(players = players)
+        val withPersona = ClocktowerPrompt.buildSystemPrompt(
+            game = game,
+            seat = 1,
+            personaPrompt = "毒舌程序员，说话简洁直接",
+        )
+        assertTrue(withPersona.contains("【你的性格与说话风格】"))
+        assertTrue(withPersona.contains("毒舌程序员"))
+
+        val withoutPersona = ClocktowerPrompt.buildSystemPrompt(
+            game = game,
+            seat = 1,
+            personaPrompt = null,
+        )
+        assertFalse(withoutPersona.contains("【你的性格与说话风格】"))
+        assertFalse(withoutPersona.contains("毒舌程序员"))
+    }
 }

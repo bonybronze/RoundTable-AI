@@ -12,6 +12,7 @@ import com.core.ai.probe.FriendProbeStore
 import com.core.ai.probe.ProbeModelKey
 import com.core.repository.settings.CustomGroupCodec
 import com.core.repository.storage.AIProviderSettings
+import com.core.repository.storage.ClocktowerSettings
 import com.core.repository.storage.FriendRepository
 import com.core.repository.storage.TTSProviderSettings
 import com.core.table.RetryDecision
@@ -51,6 +52,7 @@ class ClocktowerViewModel(application: Application) : AndroidViewModel(applicati
     private val friendRepository = FriendRepository(application)
     private val providerSettings = AIProviderSettings(application)
     private val ttsSettings = TTSProviderSettings(application)
+    private val clocktowerSettings = ClocktowerSettings(application)
     private val aiFactory = AIFactory()
 
     private val speechEngine: SpeechEngine = CloudSpeechEngine(application)
@@ -67,6 +69,9 @@ class ClocktowerViewModel(application: Application) : AndroidViewModel(applicati
 
     private val _showThinking = MutableStateFlow(false)
     val showThinking: StateFlow<Boolean> = _showThinking.asStateFlow()
+
+    private val _personaOn = MutableStateFlow(true)
+    val personaOn: StateFlow<Boolean> = _personaOn.asStateFlow()
 
     private val _bubbleVisible = MutableStateFlow<Map<Int, Boolean>>(emptyMap())
     val bubbleVisible: StateFlow<Map<Int, Boolean>> = _bubbleVisible.asStateFlow()
@@ -123,6 +128,9 @@ class ClocktowerViewModel(application: Application) : AndroidViewModel(applicati
             runCatching { providerSettings.load() }
             runCatching { ttsSettings.load() }
             speechPlayer.refreshAfterCredentialsLoaded()
+        }
+        viewModelScope.launch {
+            runCatching { clocktowerSettings.personaOn.collect { _personaOn.value = it } }
         }
         viewModelScope.launch {
             friendRepository.observe().collect { list ->
@@ -482,14 +490,24 @@ class ClocktowerViewModel(application: Application) : AndroidViewModel(applicati
             coordinator = controller.retryCoordinator,
             modelIdFormatter = CustomGroupCodec::rawModelId,
         )
-        val roleTag = friend.role.takeIf { it.isNotBlank() }?.let { "身份/气质：$it\n" }.orEmpty()
+        val personaPrompt = if (_personaOn.value) {
+            val roleTag = friend.role.takeIf { it.isNotBlank() }?.let { "身份/气质：$it\n" }.orEmpty()
+            (roleTag + friend.prompt.trim()).trim().takeIf { it.isNotEmpty() }
+        } else {
+            null
+        }
         return ClocktowerSeatAgent(
             friendId = friend.id,
             model = friend.model,
             thinkingEnabled = friend.thinkingEnabled,
             ai = wrapped,
-            personaPrompt = (roleTag + friend.prompt.trim()).trim(),
+            personaPrompt = personaPrompt,
         )
+    }
+
+    fun setPersonaOn(enabled: Boolean) {
+        _personaOn.value = enabled
+        viewModelScope.launch { runCatching { clocktowerSettings.setPersonaOn(enabled) } }
     }
 
     private fun aiFor(brand: String): IAI? = ais[brand] ?: aiFactory.createAI(brand)?.also { ais[brand] = it }

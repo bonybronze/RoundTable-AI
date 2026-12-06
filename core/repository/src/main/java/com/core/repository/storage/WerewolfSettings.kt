@@ -79,6 +79,19 @@ class WerewolfSettings(context: Context) {
     }
 
     /**
+     * 是否把好友人设（性格与说话风格）传入狼人杀对局。
+     *
+     * 默认开；关闭后对局不传好友人设，AI 仅按游戏角色与规则发言。
+     */
+    val personaOn: Flow<Boolean> = store.data
+        .catch { emit(emptyPreferences()) }
+        .map { it[PERSONA_ON] ?: true }
+
+    suspend fun setPersonaOn(enabled: Boolean) {
+        runCatching { store.edit { it[PERSONA_ON] = enabled } }
+    }
+
+    /**
      * 狼人杀「裁判 / GM」小模型配置（厂商展示名 + 模型名）。
      *
      * 两者都为空串表示「不使用（纯本地规则抽取台账）」；
@@ -176,6 +189,7 @@ class WerewolfSettings(context: Context) {
         val SHOW_THINKING = booleanPreferencesKey("werewolf_show_thinking")
         val PROMPT_STYLE = stringPreferencesKey("werewolf_prompt_style")
         val PLAYER_STYLE_ON = booleanPreferencesKey("werewolf_player_style_on")
+        val PERSONA_ON = booleanPreferencesKey("werewolf_persona_on")
         val GM_BRAND = stringPreferencesKey("werewolf_gm_brand")
         val GM_MODEL = stringPreferencesKey("werewolf_gm_model")
 
