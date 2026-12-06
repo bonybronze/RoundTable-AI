@@ -443,7 +443,7 @@ private fun LedgerTabContent(
                 else -> "身份未公开"
             }
             val flags = buildList {
-                if (!seat.alive) add(if (seat.ghostVoteAvailable) "亡·有幽灵票" else "已出局")
+                if (!seat.alive) add(if (seat.ghostVoteAvailable) "亡·有幽灵票" else "亡·幽灵票已用")
                 if (seat.isOnTheBlock) add("处决台")
                 if (seat.poisoned) add("中毒")
                 if (seat.isRedHerring) add("天敌干扰")

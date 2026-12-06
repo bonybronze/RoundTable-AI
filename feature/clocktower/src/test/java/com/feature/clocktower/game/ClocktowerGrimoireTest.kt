@@ -110,6 +110,7 @@ class ClocktowerGrimoireTest {
         )
         val next = fivePlayers.settleDuskAndAdvanceNight()
         assertFalse("5人局应由红唇女郎接位继续", next.isFinished)
+        assertNull("黄昏处决完毕入夜后待处决席应清空", next.onTheBlockSeat)
         assertEquals(ClocktowerRole.IMP, next.player(4).effectiveRole)
 
         val fourPlayers = fivePlayers.copy(
@@ -174,6 +175,7 @@ class ClocktowerGrimoireTest {
         assertEquals(1, nom2.virginExecutedNominator)
         assertFalse(nom2.game.player(1).alive)
         assertTrue(nom2.game.executedToday)
+        assertNull(nom2.game.onTheBlockSeat)
     }
 
     @Test

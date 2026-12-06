@@ -527,7 +527,8 @@ data class ClocktowerGame(
                 )
                 val next = markedNom.copy(
                     players = killPlayers,
-                    onTheBlockSeat = nominatorSeat,
+                    onTheBlockSeat = null,
+                    onTheBlockVotes = 0,
                     executedToday = true,
                     lastExecutedSeat = nominatorSeat,
                     lastExecutedRole = nominator.trueRole,
@@ -595,6 +596,8 @@ data class ClocktowerGame(
             return copy(
                 day = day + 1,
                 phase = ClocktowerPhase.OTHER_NIGHT,
+                onTheBlockSeat = null,
+                onTheBlockVotes = 0,
                 publicHistory = publicHistory + "第 $day 天黄昏：今日已完成处决，黑夜降临。",
             ).startNewNight()
         }
@@ -607,6 +610,8 @@ data class ClocktowerGame(
                 return copy(
                     phase = ClocktowerPhase.FINISHED,
                     winner = ClocktowerWinner.GOOD,
+                    onTheBlockSeat = null,
+                    onTheBlockVotes = 0,
                     winReason = "场上仅剩 3 名存活玩家且今日无人被处决，【市长】能力生效，善良阵营获胜！",
                     publicHistory = publicHistory + "第 $day 天黄昏：今日无人被处决，【市长】在 3 人局促成善良阵营胜利！",
                 )
@@ -614,6 +619,8 @@ data class ClocktowerGame(
             return copy(
                 day = day + 1,
                 phase = ClocktowerPhase.OTHER_NIGHT,
+                onTheBlockSeat = null,
+                onTheBlockVotes = 0,
                 publicHistory = publicHistory + "第 $day 天黄昏：今日无人被处决，黑夜降临。",
             ).startNewNight()
         }
@@ -623,6 +630,8 @@ data class ClocktowerGame(
         val afterExecPlayers = players.map { if (it.seat == targetSeat) it.copy(alive = false) else it }
         val executedGame = copy(
             players = afterExecPlayers,
+            onTheBlockSeat = null,
+            onTheBlockVotes = 0,
             executedToday = true,
             lastExecutedSeat = targetSeat,
             lastExecutedRole = target.trueRole,

@@ -631,26 +631,6 @@ private fun ClocktowerSeatTile(
             }
 
             when {
-                seat.isKnownEvilMate -> Box(
-                    modifier = Modifier
-                        .align(Alignment.TopEnd)
-                        .size(16.dp)
-                        .background(UITableTokens.FateRed, CircleShape)
-                        .border(1.2.dp, badgeRim, CircleShape),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text("邪", fontSize = 8.sp, fontWeight = FontWeight.Bold, color = Color.White)
-                }
-                seat.poisoned -> Box(
-                    modifier = Modifier
-                        .align(Alignment.TopEnd)
-                        .size(16.dp)
-                        .background(UITableTokens.PoisonPurple, CircleShape)
-                        .border(1.2.dp, badgeRim, CircleShape),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text("毒", fontSize = 8.sp, fontWeight = FontWeight.Bold, color = Color.White)
-                }
                 !seat.alive && seat.ghostVoteAvailable -> Box(
                     modifier = Modifier
                         .align(Alignment.TopEnd)
@@ -665,6 +645,26 @@ private fun ClocktowerSeatTile(
                         fontWeight = FontWeight.Bold,
                         color = if (night) Color(0xFF0A2E26) else Color.White,
                     )
+                }
+                seat.isKnownEvilMate -> Box(
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .size(16.dp)
+                        .background(UITableTokens.FateRed, CircleShape)
+                        .border(1.2.dp, badgeRim, CircleShape),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text("邪", fontSize = 8.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                }
+                seat.poisoned && seat.alive -> Box(
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .size(16.dp)
+                        .background(UITableTokens.PoisonPurple, CircleShape)
+                        .border(1.2.dp, badgeRim, CircleShape),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text("毒", fontSize = 8.sp, fontWeight = FontWeight.Bold, color = Color.White)
                 }
                 manualMark != null -> Box(
                     modifier = Modifier
@@ -685,7 +685,23 @@ private fun ClocktowerSeatTile(
                     )
                 }
             }
-            if (manualMark != null && (seat.isKnownEvilMate || seat.poisoned || (!seat.alive && seat.ghostVoteAvailable))) {
+            if (!seat.alive) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .size(16.dp)
+                        .background(UITableTokens.FateRed, CircleShape)
+                        .border(1.2.dp, badgeRim, CircleShape),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = "亡",
+                        fontSize = 8.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = Color.White,
+                    )
+                }
+            } else if (manualMark != null && (seat.isKnownEvilMate || seat.poisoned)) {
                 Box(
                     modifier = Modifier
                         .align(Alignment.BottomEnd)
