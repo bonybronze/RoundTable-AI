@@ -488,4 +488,27 @@ class ClocktowerStageAndThinkingTest {
         assertEquals(listOf("w1", "w2"), filterClocktowerRoomWhispers(bubbles, day = 1, room = partition.rooms[0]).map { it.id })
         assertEquals(listOf("w3"), filterClocktowerRoomWhispers(bubbles, day = 1, room = partition.rooms[1]).map { it.id })
     }
+
+    @Test
+    fun `对局消息流将并发交错的私聊按密室整合为独立卡片`() {
+        val bubbles = listOf(
+            UIClocktowerBubble("st", 1, null, null, kind = UIClocktowerBubbleKind.STORYTELLER, scopeTag = "说书人", text = "私聊配对"),
+            UIClocktowerBubble("w1a", 1, 1, "1号", kind = UIClocktowerBubbleKind.WHISPER, scopeTag = "私聊 1↔2", text = "我是洗衣妇"),
+            UIClocktowerBubble("w2a", 1, 3, "3号", kind = UIClocktowerBubbleKind.WHISPER, scopeTag = "私聊 3↔4", text = "我是共情者"),
+            UIClocktowerBubble("w1b", 1, 2, "2号", kind = UIClocktowerBubbleKind.WHISPER, scopeTag = "私聊 1↔2", text = "收到"),
+            UIClocktowerBubble("w1c", 1, 1, "1号", kind = UIClocktowerBubbleKind.WHISPER, scopeTag = "私聊 1↔2", text = "第二轮确认"),
+            UIClocktowerBubble("w2b", 1, 4, "4号", kind = UIClocktowerBubbleKind.WHISPER, scopeTag = "私聊 3↔4", text = "我信你"),
+            UIClocktowerBubble("sp", 1, 1, "1号", kind = UIClocktowerBubbleKind.SPEECH, scopeTag = "广场发言", text = "回广场"),
+        )
+        val grouped = groupClocktowerTableBubbles(bubbles)
+        assertEquals(4, grouped.size)
+        assertTrue(grouped[0] is ClocktowerTableFeedItem.Single)
+        val g12 = grouped[1] as ClocktowerTableFeedItem.WhisperGroup
+        assertEquals("私聊 1↔2", g12.scopeTag)
+        assertEquals(listOf("w1a", "w1b", "w1c"), g12.messages.map { it.id })
+        val g34 = grouped[2] as ClocktowerTableFeedItem.WhisperGroup
+        assertEquals("私聊 3↔4", g34.scopeTag)
+        assertEquals(listOf("w2a", "w2b"), g34.messages.map { it.id })
+        assertTrue(grouped[3] is ClocktowerTableFeedItem.Single)
+    }
 }

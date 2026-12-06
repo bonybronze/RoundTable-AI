@@ -53,6 +53,7 @@ import com.ui.common.table.UITableTokens
 import com.ui.common.table.tableElapsedSecondsSince
 import com.ui.common.theme.UIRadiusBubble
 import com.ui.common.theme.UIRadiusBubbleTail
+import com.ui.common.theme.UIRadiusCard
 import com.ui.common.theme.UIShadowSoft
 import kotlinx.coroutines.delay
 
@@ -69,11 +70,35 @@ private data class ClocktowerBubbleStyle(
     val accent: Color,
 )
 
+internal data class ClocktowerWhisperPairPalette(
+    val accent: Color,
+    val bgLight: Color,
+    val bgDark: Color,
+)
+
+internal val CLOCKTOWER_WHISPER_PAIR_PALETTES = listOf(
+    ClocktowerWhisperPairPalette(accent = Color(0xFF2F5DA8), bgLight = Color(0xFFF0F5FF), bgDark = Color(0xFF172236)),
+    ClocktowerWhisperPairPalette(accent = Color(0xFF1E7E6C), bgLight = Color(0xFFECF9F5), bgDark = Color(0xFF132622)),
+    ClocktowerWhisperPairPalette(accent = Color(0xFF6C42B8), bgLight = Color(0xFFF4EFFF), bgDark = Color(0xFF201830)),
+    ClocktowerWhisperPairPalette(accent = Color(0xFFB36219), bgLight = Color(0xFFFFF5EA), bgDark = Color(0xFF291E13)),
+    ClocktowerWhisperPairPalette(accent = Color(0xFFB03A64), bgLight = Color(0xFFFFEFF5), bgDark = Color(0xFF29161E)),
+    ClocktowerWhisperPairPalette(accent = Color(0xFF1F789B), bgLight = Color(0xFFECF8FC), bgDark = Color(0xFF13232B)),
+)
+
 internal sealed interface ClocktowerTableFeedItem {
     val id: String
 
     data class Single(val bubble: UIClocktowerBubble) : ClocktowerTableFeedItem {
         override val id: String get() = bubble.id
+    }
+
+    data class WhisperGroup(
+        val day: Int,
+        val scopeTag: String,
+        val pairIndex: Int,
+        val messages: List<UIClocktowerBubble>,
+    ) : ClocktowerTableFeedItem {
+        override val id: String get() = "twg-$day-$scopeTag-${messages.first().id}"
     }
 
     data class VoteGroup(
@@ -92,12 +117,39 @@ internal fun groupClocktowerTableBubbles(
 ): List<ClocktowerTableFeedItem> {
     if (bubbles.isEmpty()) return emptyList()
     val result = mutableListOf<ClocktowerTableFeedItem>()
+    val pairColorIndex = mutableMapOf<Pair<Int, String>, Int>()
     var latestNomineeSeat: Int? = null
     var latestNomineeDay = -1
     var i = 0
     while (i < bubbles.size) {
         val current = bubbles[i]
-        if (current.kind == UIClocktowerBubbleKind.VOTE) {
+        if (current.kind == UIClocktowerBubbleKind.WHISPER && current.scopeTag.isNotBlank()) {
+            latestNomineeSeat = null
+            val groupedByScope = linkedMapOf<String, MutableList<UIClocktowerBubble>>()
+            var j = i
+            while (j < bubbles.size) {
+                val next = bubbles[j]
+                if (next.kind == UIClocktowerBubbleKind.WHISPER &&
+                    next.day == current.day &&
+                    next.scopeTag.isNotBlank()
+                ) {
+                    groupedByScope.getOrPut(next.scopeTag) { mutableListOf() }.add(next)
+                    j++
+                } else {
+                    break
+                }
+            }
+            groupedByScope.forEach { (scopeTag, msgs) ->
+                val idx = pairColorIndex.getOrPut(current.day to scopeTag) { pairColorIndex.size }
+                result += ClocktowerTableFeedItem.WhisperGroup(
+                    day = current.day,
+                    scopeTag = scopeTag,
+                    pairIndex = idx,
+                    messages = msgs,
+                )
+            }
+            i = j
+        } else if (current.kind == UIClocktowerBubbleKind.VOTE) {
             val grouped = mutableListOf(current)
             var j = i + 1
             while (j < bubbles.size) {
@@ -208,6 +260,14 @@ internal fun ClocktowerMessageList(
     ) {
         items(feedItems, key = { it.id }) { item ->
             when (item) {
+                is ClocktowerTableFeedItem.WhisperGroup -> {
+                    ClocktowerWhisperGroupCard(
+                        group = item,
+                        night = night,
+                        textColor = textColor,
+                        dimColor = dimColor,
+                    )
+                }
                 is ClocktowerTableFeedItem.VoteGroup -> {
                     ClocktowerVoteGroupCard(
                         group = item,
@@ -783,6 +843,93 @@ private fun ClocktowerVoteGroupCard(
                         fontWeight = FontWeight.Bold,
                         color = chipFg,
                         maxLines = 1,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ClocktowerWhisperGroupCard(
+    group: ClocktowerTableFeedItem.WhisperGroup,
+    night: Boolean,
+    textColor: Color,
+    dimColor: Color,
+) {
+    val palette = CLOCKTOWER_WHISPER_PAIR_PALETTES[group.pairIndex % CLOCKTOWER_WHISPER_PAIR_PALETTES.size]
+    val cardShape = RoundedCornerShape(UIRadiusCard)
+    val bgColor = if (night) palette.bgDark else palette.bgLight
+    val borderColor = palette.accent.copy(alpha = if (night) 0.55f else 0.40f)
+    val innerBg = if (night) Color(0x38000000) else Color(0xCCFFFFFF)
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .shadow(2.dp, cardShape, clip = false, ambientColor = UIShadowSoft, spotColor = UIShadowSoft)
+            .clip(cardShape)
+            .background(bgColor)
+            .border(1.1.dp, borderColor, cardShape)
+            .padding(11.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Text(
+                text = "第 ${group.day} 天 · ${group.scopeTag}",
+                modifier = Modifier
+                    .clip(RoundedCornerShape(50))
+                    .background(palette.accent.copy(alpha = if (night) 0.28f else 0.14f))
+                    .border(0.7.dp, palette.accent.copy(alpha = 0.4f), RoundedCornerShape(50))
+                    .padding(horizontal = 9.dp, vertical = 3.dp),
+                fontSize = 11.sp,
+                fontWeight = FontWeight.Bold,
+                color = palette.accent,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                text = "私聊密室 · ${group.messages.size} 条",
+                fontSize = 10.sp,
+                color = palette.accent.copy(alpha = 0.85f),
+            )
+        }
+
+        group.messages.forEach { bubble ->
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(innerBg)
+                    .border(0.6.dp, palette.accent.copy(alpha = 0.22f), RoundedCornerShape(10.dp))
+                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(5.dp),
+            ) {
+                SpeechHeader(
+                    speaker = bubble.speakerName,
+                    seat = bubble.seat,
+                    avatarPath = bubble.speakerAvatar,
+                    night = night,
+                    accent = palette.accent,
+                    textColor = textColor,
+                    tagText = "密聊",
+                    isStreaming = false,
+                )
+                UIMarkdownText(
+                    text = bubble.text,
+                    baseSize = UITableTokens.FsSpeech,
+                    baseLineHeight = UITableTokens.FsSpeechLine,
+                    color = textColor.copy(alpha = 0.95f),
+                )
+                if (bubble.tokenText.isNotBlank()) {
+                    Text(
+                        text = bubble.tokenText,
+                        modifier = Modifier.align(Alignment.End),
+                        fontSize = 9.5.sp,
+                        color = dimColor.copy(alpha = 0.72f),
                     )
                 }
             }

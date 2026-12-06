@@ -987,28 +987,13 @@ private fun ClocktowerReviewThought(
     }
 }
 
-private data class WhisperPairPalette(
-    val accent: Color,
-    val bgLight: Color,
-    val bgDark: Color,
-)
-
-private val WHISPER_PAIR_PALETTES = listOf(
-    WhisperPairPalette(accent = Color(0xFF2F5DA8), bgLight = Color(0xFFF0F5FF), bgDark = Color(0xFF172236)),
-    WhisperPairPalette(accent = Color(0xFF1E7E6C), bgLight = Color(0xFFECF9F5), bgDark = Color(0xFF132622)),
-    WhisperPairPalette(accent = Color(0xFF6C42B8), bgLight = Color(0xFFF4EFFF), bgDark = Color(0xFF201830)),
-    WhisperPairPalette(accent = Color(0xFFB36219), bgLight = Color(0xFFFFF5EA), bgDark = Color(0xFF291E13)),
-    WhisperPairPalette(accent = Color(0xFFB03A64), bgLight = Color(0xFFFFEFF5), bgDark = Color(0xFF29161E)),
-    WhisperPairPalette(accent = Color(0xFF1F789B), bgLight = Color(0xFFECF8FC), bgDark = Color(0xFF13232B)),
-)
-
 @Composable
 private fun WhisperReviewGroupCard(
     group: ClocktowerReviewFeedItem.WhisperGroup,
     seatByNum: Map<Int, UIClocktowerSeat>,
     onInspectSeat: (UIClocktowerSeat) -> Unit,
 ) {
-    val palette = WHISPER_PAIR_PALETTES[group.pairIndex % WHISPER_PAIR_PALETTES.size]
+    val palette = CLOCKTOWER_WHISPER_PAIR_PALETTES[group.pairIndex % CLOCKTOWER_WHISPER_PAIR_PALETTES.size]
     val dark = UIIsDarkTheme
     val cardShape = RoundedCornerShape(UIRadiusCard)
     val bgColor = if (dark) palette.bgDark else palette.bgLight
