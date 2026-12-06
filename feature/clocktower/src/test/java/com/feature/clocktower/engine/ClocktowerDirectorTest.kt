@@ -23,7 +23,9 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.util.Collections
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.random.Random
 
 class ClocktowerDirectorTest {
@@ -1206,5 +1208,165 @@ class ClocktowerDirectorTest {
         assertFalse("4 号不应看到 1↔2↔3 密室消息", endTable.transcriptFor(4).any { it.seat in setOf(1, 2, 3) && it.kind == ClocktowerMsgKind.WHISPER })
         assertFalse("6 号不应看到 4↔5 密室消息", endTable.transcriptFor(6).any { it.kind == ClocktowerMsgKind.WHISPER })
         assertTrue("仅第 1 天单轮时 pickedInitial 可能为 false；校验存在播报", endTable.transcript.any { it.text.contains("1号↔2号↔3号(3人)") })
+    }
+
+    @Test
+    fun `partitionVoteWaves 正确拆分自由投票第一轮与管家随主第二轮`() {
+        val players = listOf(
+            ClocktowerRole.WASHERWOMAN,
+            ClocktowerRole.BUTLER,
+            ClocktowerRole.SOLDIER,
+            ClocktowerRole.POISONER,
+            ClocktowerRole.IMP,
+        ).mapIndexed { idx, role ->
+            ClocktowerPlayer(
+                seat = idx + 1,
+                friendId = "f${idx + 1}",
+                name = "P${idx + 1}",
+                trueRole = role,
+                effectiveRole = role,
+                apparentRole = role,
+                butlerMasterSeat = if (role == ClocktowerRole.BUTLER) 4 else null,
+            )
+        }
+        val game = ClocktowerGame(day = 1, phase = ClocktowerPhase.DAY_VOTE, players = players)
+        val (w1, w2) = partitionVoteWaves(listOf(1, 2, 3, 4, 5), game)
+        assertEquals(listOf(1, 3, 4, 5), w1)
+        assertEquals(listOf(2), w2)
+
+        // 若主人 4 号已死且无幽灵票（不在 eligibleVoters 内），管家不依赖第一轮任何人，直接归入第一轮并强制弃权
+        val deadMasterGame = game.copy(
+            players = players.map {
+                if (it.seat == 4) it.copy(alive = false, ghostVoteUsed = true) else it
+            },
+        )
+        val (w1NoMaster, w2NoMaster) = partitionVoteWaves(listOf(1, 2, 3, 5), deadMasterGame)
+        assertEquals(listOf(1, 2, 3, 5), w1NoMaster)
+        assertTrue(w2NoMaster.isEmpty())
+    }
+
+    @Test
+    fun `提名投票后台分两轮并发且界面保持单轮进度并严格执行管家随主约束`() = runBlocking {
+        val players = listOf(
+            ClocktowerRole.WASHERWOMAN,
+            ClocktowerRole.BUTLER,
+            ClocktowerRole.SOLDIER,
+            ClocktowerRole.EMPATH,
+            ClocktowerRole.POISONER,
+            ClocktowerRole.IMP,
+        ).mapIndexed { idx, role ->
+            ClocktowerPlayer(
+                seat = idx + 1,
+                friendId = "f${idx + 1}",
+                name = "P${idx + 1}",
+                trueRole = role,
+                effectiveRole = role,
+                apparentRole = role,
+                butlerMasterSeat = if (role == ClocktowerRole.BUTLER) 4 else null,
+            )
+        }
+        val initial = ClocktowerTable(
+            game = ClocktowerGame(day = 1, phase = ClocktowerPhase.DAY_NOMINATION, players = players),
+        )
+        val inFlight = AtomicInteger(0)
+        val maxConcurrent = AtomicInteger(0)
+        val voteSequence = Collections.synchronizedList(mutableListOf<Int>())
+        var butlerAfterMaster = false
+        val voteProgresses = Collections.synchronizedList(mutableListOf<ClocktowerProgress>())
+
+        val agents = players.associate { p ->
+            p.seat to ClocktowerSeatAgent(
+                friendId = p.friendId,
+                model = "mock",
+                thinkingEnabled = false,
+                ai = object : IAI {
+                    override var brandName = "测试"
+                    override var company = "测试"
+                    override var modelSet = mutableSetOf<String>()
+                    override val supportsJsonMode = true
+                    override suspend fun requestModel() = Unit
+                    @Suppress("DEPRECATION")
+                    override suspend fun chat(message: String, model: String) =
+                        chat(listOf(ChatMessage.user(message)), model)
+
+                    override suspend fun chat(
+                        messages: List<ChatMessage>,
+                        model: String,
+                        systemPrompt: String?,
+                        enableThinking: Boolean,
+                        jsonMode: Boolean,
+                        webSearch: Boolean,
+                    ): String {
+                        val sys = systemPrompt.orEmpty()
+                        if (!jsonMode && !sys.contains("【输出要求】")) {
+                            return "${p.seat}号发言。"
+                        }
+                        val actionPart = sys.substringAfterLast("行动说明：", "")
+                        return when {
+                            sys.contains("target 可填 null") && actionPart.contains("提名阶段") ->
+                                if (p.seat == 1) """{"target":6,"reason":"提名6"}""" else """{"target":null,"reason":"跳过"}"""
+                            sys.contains("受【管家】能力约束且主人本轮未投赞成票") -> {
+                                voteSequence += p.seat
+                                butlerAfterMaster = 4 in voteSequence
+                                """{"vote":false,"reason":"管家随主弃权"}"""
+                            }
+                            sys.contains("是否投出赞成处决票") -> {
+                                val nowInFlight = inFlight.incrementAndGet()
+                                maxConcurrent.updateAndGet { prev -> maxOf(prev, nowInFlight) }
+                                delay(40L)
+                                inFlight.decrementAndGet()
+                                voteSequence += p.seat
+                                if (p.seat == 2) {
+                                    butlerAfterMaster = 4 in voteSequence
+                                    """{"vote":true,"reason":"跟主人"}"""
+                                } else if (p.seat == 4 || p.seat == 6) {
+                                    // 主人 4 号弃权，使管家必须随主弃权
+                                    """{"vote":false,"reason":"弃权"}"""
+                                } else {
+                                    """{"vote":true,"reason":"投6"}"""
+                                }
+                            }
+                            else -> """{"target":null,"reason":"跳过"}"""
+                        }
+                    }
+
+                    override fun chatStream(
+                        messages: List<ChatMessage>,
+                        model: String,
+                        systemPrompt: String?,
+                        enableThinking: Boolean,
+                        jsonMode: Boolean,
+                        webSearch: Boolean,
+                    ): Flow<ChatDelta> = flow {
+                        emit(ChatDelta(content = chat(messages, model, systemPrompt, enableThinking, jsonMode, webSearch)))
+                    }
+                },
+            )
+        }
+        val director = ClocktowerDirector(
+            agents = agents,
+            random = Random(4),
+            pacing = TablePacing(TableTurnLimit.FAST),
+            streamIntervalMs = 0L,
+            duskPauseMs = 0L,
+            onProgress = { prog ->
+                if (prog.phase == ClocktowerPhase.DAY_VOTE && prog.note?.startsWith("投") == true) {
+                    voteProgresses += prog
+                }
+            },
+        )
+        val endTable = director.play(initial)
+        assertTrue(endTable.game.isFinished)
+        // 验证：第一轮存在真实并发 (>1)，管家(2号)一定排在主人(4号)之后才被询问，且界面进度保持单个 total=6 的统一轮次
+        assertTrue("第一轮自由投票应并发执行 (maxConcurrent=${maxConcurrent.get()})", maxConcurrent.get() >= 2)
+        assertTrue("管家 2 号必须在主人 4 号投完后再进入第二轮", butlerAfterMaster)
+        assertEquals("第二轮管家应当排在最后询问", 2, voteSequence.last())
+
+        val votes = endTable.transcript.filter { it.day == 1 && it.kind == ClocktowerMsgKind.VOTE }
+        assertEquals(6, votes.size)
+        val butlerVote = votes.first { it.seat == 2 }
+        assertTrue("主人 4 号弃权后管家 2 号必须弃权", butlerVote.text.startsWith("弃权"))
+        assertTrue("进度条总人数始终应为 6", voteProgresses.isNotEmpty() && voteProgresses.all { it.total == 6 })
+        assertTrue("界面进度文案不应暴露第1/2轮字样", voteProgresses.none { it.note.orEmpty().contains("轮") })
     }
 }

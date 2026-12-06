@@ -1363,49 +1363,124 @@ class ClocktowerDirector(
 
             val clockOrder = table.game.clockwiseSeatsStartingAfter(nominee)
             val eligibleVoters = clockOrder.filter { table.game.player(it).canVote }
-            val yesVoters = mutableListOf<Int>()
-            val votesSoFar = mutableMapOf<Int, Boolean>()
+            val preVoteTable = table
+            val (wave1, wave2) = partitionVoteWaves(eligibleVoters, preVoteTable.game)
+            val votesBySeat = mutableMapOf<Int, Boolean>()
+            val yesVotersByArrival = mutableListOf<Int>()
+            val voteMutex = Mutex()
+            var completedVotes = 0
 
-            for ((vIdx, voter) in eligibleVoters.withIndex()) {
-                val voterPlayer = table.game.player(voter)
-                val mustAbstain = voterPlayer.trueRole == ClocktowerRole.BUTLER &&
-                    table.game.isSoberAndHealthy(voter) &&
-                    voterPlayer.butlerMasterSeat?.let { master -> votesSoFar[master] != true } == true
-
+            suspend fun emitVoteProgress(pendingSeats: List<Int>, currentSeat: Int? = null) {
+                val (stepSnap, yesSnap) = voteMutex.withLock { completedVotes to yesVotersByArrival.size }
                 onProgress(
                     ClocktowerProgress(
-                        day, ClocktowerPhase.DAY_VOTE, vIdx + 1, eligibleVoters.size,
-                        seat = voter, note = "投${nominee}号 ${yesVoters.size}/${reqVotes}票",
+                        day = day,
+                        phase = ClocktowerPhase.DAY_VOTE,
+                        step = stepSnap,
+                        total = eligibleVoters.size,
+                        seat = currentSeat,
+                        seats = pendingSeats,
+                        note = "投${nominee}号 ${yesSnap}/${reqVotes}票",
                     ),
                 )
-                val vote = askVote(
-                    table = table,
-                    seat = voter,
-                    nominator = nominator,
-                    nominee = nominee,
-                    yesSoFar = yesVoters.size,
-                    requiredVotes = reqVotes,
-                    isGhost = !voterPlayer.alive,
-                    mustAbstain = mustAbstain,
-                )
-                votesSoFar[voter] = vote.yes
-                if (vote.yes) yesVoters += voter
+            }
+
+            suspend fun recordVoteDecision(voter: Int, vote: VoteDecision) {
+                val voterPlayer = preVoteTable.game.player(voter)
                 val label = if (vote.yes) {
                     if (!voterPlayer.alive) "投出唯一幽灵赞成票" else "投赞成票"
                 } else {
                     "弃权"
                 }
-                table = table.append(
-                    ClocktowerMessage(
-                        day = day, phase = ClocktowerPhase.DAY_VOTE, seat = voter,
-                        kind = ClocktowerMsgKind.VOTE, visibility = TableVisibility.Public,
-                        text = "$label（当前累计 ${yesVoters.size}/$reqVotes 票）",
-                        reasoning = vote.reasoning, usage = vote.usage, createdAt = clock(),
-                    ),
-                )
-                onTranscript(table)
+                voteMutex.withLock {
+                    votesBySeat[voter] = vote.yes
+                    if (vote.yes) yesVotersByArrival += voter
+                    completedVotes++
+                    table = table.append(
+                        ClocktowerMessage(
+                            day = day,
+                            phase = ClocktowerPhase.DAY_VOTE,
+                            seat = voter,
+                            kind = ClocktowerMsgKind.VOTE,
+                            visibility = TableVisibility.Public,
+                            text = "$label（当前累计 ${yesVotersByArrival.size}/$reqVotes 票）",
+                            reasoning = vote.reasoning,
+                            usage = vote.usage,
+                            createdAt = clock(),
+                        ),
+                    )
+                    onTranscript(table)
+                }
             }
 
+            suspend fun runVoteWave(
+                voters: List<Int>,
+                snapshot: ClocktowerTable,
+                trailingPending: List<Int>,
+                evalMustAbstain: suspend (seat: Int, player: ClocktowerPlayer) -> Boolean,
+            ) {
+                if (voters.isEmpty()) return
+                val humanSeat = voters.firstOrNull { snapshot.game.player(it).isHuman }
+                windowedAsync(
+                    items = voters,
+                    window = 4,
+                    slowLane = humanSeat,
+                    nudgeEpoch = pacing.nudgeEpoch.value,
+                    onTick = { _, _, pending ->
+                        emitVoteProgress(pendingSeats = pending + trailingPending)
+                    },
+                ) { voter ->
+                    val voterPlayer = snapshot.game.player(voter)
+                    val mustAbstain = evalMustAbstain(voter, voterPlayer)
+                    val yesSnap = voteMutex.withLock { yesVotersByArrival.size }
+                    val vote = askVote(
+                        table = snapshot,
+                        seat = voter,
+                        nominator = nominator,
+                        nominee = nominee,
+                        yesSoFar = yesSnap,
+                        requiredVotes = reqVotes,
+                        isGhost = !voterPlayer.alive,
+                        mustAbstain = mustAbstain,
+                    )
+                    recordVoteDecision(voter, vote)
+                    voter
+                }
+            }
+
+            emitVoteProgress(pendingSeats = eligibleVoters)
+
+            // 后台第 1 轮并发：不依赖他人投票结果的玩家同步并发投票
+            runVoteWave(
+                voters = wave1,
+                snapshot = preVoteTable,
+                trailingPending = wave2,
+            ) { voter, voterPlayer ->
+                // 若管家主人本轮无投票权（如已死且耗尽幽灵票），则主人不可能投赞成，清醒管家只能弃权
+                voterPlayer.trueRole == ClocktowerRole.BUTLER &&
+                    preVoteTable.game.isSoberAndHealthy(voter) &&
+                    voterPlayer.butlerMasterSeat != null
+            }
+
+            // 后台第 2 轮并发：受他人投票结果约束的玩家（如管家需参考主人第 1 轮是否投赞成）
+            if (wave2.isNotEmpty()) {
+                val postWave1Table = voteMutex.withLock { table }
+                runVoteWave(
+                    voters = wave2,
+                    snapshot = postWave1Table,
+                    trailingPending = emptyList(),
+                ) { voter, voterPlayer ->
+                    val masterVoteYes = voteMutex.withLock {
+                        voterPlayer.butlerMasterSeat?.let { master -> votesBySeat[master] == true } == true
+                    }
+                    voterPlayer.trueRole == ClocktowerRole.BUTLER &&
+                        postWave1Table.game.isSoberAndHealthy(voter) &&
+                        voterPlayer.butlerMasterSeat != null &&
+                        !masterVoteYes
+                }
+            }
+
+            val yesVoters = eligibleVoters.filter { votesBySeat[it] == true }
             table = table.copy(
                 game = table.game.resolveNominationVote(nominator, nominee, yesVoters),
             ).let { it.appendStoryteller(it.game.publicHistory.last()) }
@@ -2042,4 +2117,26 @@ internal fun sanitizeClocktowerSpeech(
         if (text == before) return@repeat
     }
     return text.trim().removeSurrounding("\"")
+}
+
+/**
+ * 将投票席位拆分为后台两轮并发：
+ * - 第一轮：所有不依赖他人本轮投票结果即可自由表态的玩家；
+ * - 第二轮：受其他存活/可投票角色选择约束的玩家（例如【管家】需等主人完成投票后再判定是否可举手）。
+ */
+internal fun partitionVoteWaves(
+    eligibleVoters: List<Int>,
+    game: ClocktowerGame,
+): Pair<List<Int>, List<Int>> {
+    val eligibleSet = eligibleVoters.toSet()
+    val wave1 = mutableListOf<Int>()
+    val wave2 = mutableListOf<Int>()
+    for (seat in eligibleVoters) {
+        val player = game.player(seat)
+        val dependsOnOtherVote = player.trueRole == ClocktowerRole.BUTLER &&
+            player.butlerMasterSeat != null &&
+            player.butlerMasterSeat in eligibleSet
+        if (dependsOnOtherVote) wave2 += seat else wave1 += seat
+    }
+    return wave1 to wave2
 }
