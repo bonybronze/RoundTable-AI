@@ -1183,13 +1183,14 @@ private fun VoteReviewGroupCard(
 
         if (reasoningVotes.isNotEmpty()) {
             val thoughtAccent = if (UIIsDarkTheme) UITableTokens.SelfBlueNight else UITableTokens.SelfBlue
+            val thoughtCardBg = if (UIIsDarkTheme) Color(0x38000000) else Color(0xCCFFFFFF)
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(8.dp))
+                    .clip(RoundedCornerShape(10.dp))
                     .background(UIFieldFill)
-                    .padding(horizontal = 9.dp, vertical = 6.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp),
+                    .padding(horizontal = 9.dp, vertical = 7.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 Row(
                     modifier = Modifier
@@ -1212,21 +1213,104 @@ private fun VoteReviewGroupCard(
                     )
                 }
                 if (showThought) {
-                    reasoningVotes.forEach { (b, summary) ->
-                        val label = b.speakerName ?: b.seat?.let { "${it}号" }.orEmpty()
-                        val choice = if (summary.isYes) "赞成" else "弃权"
-                        Text(
-                            text = "$label ($choice)：${b.reasoning}",
-                            fontSize = 11.sp,
-                            lineHeight = 16.sp,
-                            color = UIFriendBarItemSubtitleColor,
-                        )
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        reasoningVotes.forEach { (b, summary) ->
+                            val seat = b.seat?.let { seatByNum[it] }
+                            val seatTag = b.seat?.let { "${it}号" }.orEmpty()
+                            val displayName = seat?.name ?: b.speakerName.orEmpty().removePrefix(seatTag).trim()
+                            val roleLabel = seat?.reviewRoleLabel()?.takeIf { it.isNotBlank() }
+                            val roleAccent = seat?.team?.accentColor(fallback = thoughtAccent) ?: thoughtAccent
+                            val voteFg = when {
+                                summary.isGhost -> UITableTokens.PoisonPurple
+                                summary.isYes -> UIFriendBarRed
+                                else -> UIFriendBarItemMetaColor
+                            }
+                            val choiceLabel = when {
+                                summary.isYes && summary.isGhost -> "✓幽灵赞成"
+                                summary.isYes -> "✓赞成"
+                                else -> "弃权"
+                            }
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(thoughtCardBg)
+                                    .border(0.6.dp, roleAccent.copy(alpha = 0.28f), RoundedCornerShape(10.dp))
+                                    .then(
+                                        if (seat != null) Modifier.clickable { onInspectSeat(seat) } else Modifier,
+                                    )
+                                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                FlowRow(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                                    itemVerticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    if (seatTag.isNotBlank()) {
+                                        Text(
+                                            text = seatTag,
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = roleAccent,
+                                        )
+                                    }
+                                    if (displayName.isNotBlank()) {
+                                        Text(
+                                            text = displayName,
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = UIFriendBarTitleColor,
+                                        )
+                                    }
+                                    if (roleLabel != null) {
+                                        Text(
+                                            text = roleLabel,
+                                            fontSize = 10.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = roleAccent,
+                                            modifier = Modifier
+                                                .clip(RoundedCornerShape(4.dp))
+                                                .background(roleAccent.copy(alpha = 0.12f))
+                                                .padding(horizontal = 5.dp, vertical = 1.dp),
+                                        )
+                                    }
+                                    Text(
+                                        text = choiceLabel,
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = voteFg,
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(4.dp))
+                                            .background(voteFg.copy(alpha = 0.12f))
+                                            .padding(horizontal = 5.dp, vertical = 1.dp),
+                                    )
+                                }
+                                Text(
+                                    text = b.reasoning,
+                                    fontSize = 11.5.sp,
+                                    lineHeight = 17.sp,
+                                    color = UIFriendBarItemSubtitleColor,
+                                )
+                            }
+                        }
                     }
                 }
             }
         }
     }
 }
+
+private fun UIClocktowerSeat.reviewRoleLabel(): String =
+    if (trueRoleLabel != apparentRoleLabel && apparentRoleLabel.isNotBlank()) {
+        "$trueRoleLabel(自认:$apparentRoleLabel)"
+    } else {
+        trueRoleLabel.ifBlank { apparentRoleLabel }
+    }
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -1238,13 +1322,7 @@ private fun ReviewBubbleHeader(
     showScopeMeta: Boolean = true,
 ) {
     val speakerSeat = b.seat?.let { seatByNum[it] }
-    val roleBadgeText = speakerSeat?.let { s ->
-        if (s.trueRoleLabel != s.apparentRoleLabel && s.apparentRoleLabel.isNotBlank()) {
-            "${s.trueRoleLabel}(自认:${s.apparentRoleLabel})"
-        } else {
-            s.trueRoleLabel.ifBlank { s.apparentRoleLabel }
-        }
-    }?.takeIf { it.isNotBlank() }
+    val roleBadgeText = speakerSeat?.reviewRoleLabel()?.takeIf { it.isNotBlank() }
     val roleBadgeColor = speakerSeat?.team?.accentColor(fallback = UIFriendBarItemMetaColor)
         ?: UIFriendBarItemMetaColor
     val scopeColor = titleOverrideColor ?: when (b.kind) {
