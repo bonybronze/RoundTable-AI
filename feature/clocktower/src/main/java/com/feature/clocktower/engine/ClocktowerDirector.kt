@@ -1081,7 +1081,7 @@ class ClocktowerDirector(
                 val target = ctrl.pollSlayerShot() ?: break
                 if (applyLiveSlayerShot(target)) return true
             }
-            val humanSeat = table.game.alivePlayers.firstOrNull { it.isHuman }?.seat
+            val humanSeat = table.game.players.firstOrNull { it.isHuman }?.seat
             if (humanSeat != null) {
                 val aliveSet = table.game.players.map { it.seat }.toSet()
                 for (speech in ctrl.pollPublicSpeeches()) {
@@ -1106,25 +1106,8 @@ class ClocktowerDirector(
         // 仅允许主动“敲钟进提名”立即中止；计时器到期前先确保所有座位完成首轮基本公聊，不让慢速座位全程哑火
         runPhaseInterruptible(deadlineMs = null) {
             val phaseStartEpoch = controls?.advanceEpoch?.value
-            // 1. 猎手白天开枪时机：若为 AI 或无实时控制通道则主动询问一次；人类玩家在直播自由公聊模式下可直接点击“猎手开枪”
-            val slayer = table.game.alivePlayers.firstOrNull { it.apparentRole == ClocktowerRole.SLAYER && !it.slayerUsed }
-            if (slayer != null && (controls == null || !slayer.isHuman)) {
-                val targets = table.game.alivePlayers.filter { it.seat != slayer.seat }.map { it.seat }
-                val shot = askSeatTarget(
-                    table, slayer.seat, targets, allowPass = true,
-                    actionDesc = "你是【猎手】（全局限一次）。是否现在公开指定一名玩家开枪？若不确定可填 null 保留。",
-                ) {
-                    ClocktowerHumanRequest.SlayerShot(slayer.seat, day, ClocktowerPhase.DAY_PUBLIC, targets)
-                }
-                val chosenTarget = shot.value
-                if (chosenTarget != null && applyLiveSlayerShot(chosenTarget)) {
-                    slayerShotTriggered = true
-                }
-            }
-            if (slayerShotTriggered || table.game.isFinished) return@runPhaseInterruptible
-
-            // 2. 广场自由抢麦与点名回击循环
-            val hasHuman = table.game.alivePlayers.any { it.isHuman }
+            // 1. 广场自由抢麦与点名回击循环（存活与已死亡玩家均可发言）
+            val hasHuman = table.game.players.any { it.isHuman }
             while (currentCoroutineContext().isActive &&
                 (controls == null || controls.advanceEpoch.value == phaseStartEpoch) &&
                 !table.game.isFinished
@@ -1192,7 +1175,7 @@ class ClocktowerDirector(
                     val remainingMs = deadlineMs - System.currentTimeMillis()
                     if (remainingMs <= 0L) break
                     // AI 本轮已说完且无人被点名，等待人类随时插话、开枪或点击“敲钟进提名”或倒计时结束
-                    val humanSeat = table.game.alivePlayers.firstOrNull { it.isHuman }?.seat
+                    val humanSeat = table.game.players.firstOrNull { it.isHuman }?.seat
                     onProgress(
                         ClocktowerProgress(
                             day = day,
@@ -1235,6 +1218,22 @@ class ClocktowerDirector(
                     break
                 }
             }
+
+            // 2. 猎手白天开枪时机：听完本轮广场公聊指控后，若为 AI 或无实时控制通道且仍存活未使用技能，询问一次是否开枪
+            val slayer = table.game.alivePlayers.firstOrNull { it.apparentRole == ClocktowerRole.SLAYER && !it.slayerUsed }
+            if (!slayerShotTriggered && !table.game.isFinished && slayer != null && (controls == null || !slayer.isHuman)) {
+                val targets = table.game.alivePlayers.filter { it.seat != slayer.seat }.map { it.seat }
+                val shot = askSeatTarget(
+                    table, slayer.seat, targets, allowPass = true,
+                    actionDesc = "你是【猎手】（全局限一次）。结合今天听到的信息与广场发言，是否公开指定一名玩家开枪？若不确定可填 null 保留。",
+                ) {
+                    ClocktowerHumanRequest.SlayerShot(slayer.seat, day, ClocktowerPhase.DAY_PUBLIC, targets)
+                }
+                val chosenTarget = shot.value
+                if (chosenTarget != null && applyLiveSlayerShot(chosenTarget)) {
+                    slayerShotTriggered = true
+                }
+            }
         }
 
         onHumanRequest(null)
@@ -1259,10 +1258,13 @@ class ClocktowerDirector(
 
         for ((idx, nominator) in aliveSeats.withIndex()) {
             if (table.game.isFinished || table.game.executedToday || voteRounds >= 3) break
-            val availableNominees = table.game.players
-                .filter { it.seat !in table.game.nomineesToday }
-                .map { it.seat }
-            if (availableNominees.isEmpty()) break
+            val nominatorIsHuman = table.game.player(nominator).isHuman
+            val availableNominees = if (nominatorIsHuman) {
+                table.game.players.filter { it.seat !in table.game.nomineesToday }.map { it.seat }
+            } else {
+                table.game.alivePlayers.filter { it.seat !in table.game.nomineesToday }.map { it.seat }
+            }
+            if (availableNominees.isEmpty()) continue
 
             onProgress(ClocktowerProgress(day, ClocktowerPhase.DAY_NOMINATION, idx + 1, aliveSeats.size, seat = nominator))
             val nomChoice = askSeatTarget(
@@ -1289,16 +1291,17 @@ class ClocktowerDirector(
                 }
             }
 
-            // 宣布提名 -> 提名陈词 & 被提名者辩护 -> 顺时针公开投票
+            // 宣布提名 -> 提名陈词 & 被提名者辩护 -> 两轮并发投票（界面呈现为单轮投票）
             val reqVotes = table.game.requiredVotesToExecute
-            table = table.append(
-                ClocktowerMessage(
-                    day = day, phase = ClocktowerPhase.DAY_VOTE, seat = null,
-                    kind = ClocktowerMsgKind.NOMINATION, visibility = TableVisibility.Public,
-                    text = "$nominator 号提名了 $nominee 号上处决台（至少需要 $reqVotes 票才能暂列处决席）。",
-                    createdAt = clock(),
-                ),
-            )
+            table = table.copy(game = table.game.copy(phase = ClocktowerPhase.DAY_VOTE))
+                .append(
+                    ClocktowerMessage(
+                        day = day, phase = ClocktowerPhase.DAY_VOTE, seat = null,
+                        kind = ClocktowerMsgKind.NOMINATION, visibility = TableVisibility.Public,
+                        text = "$nominator 号提名了 $nominee 号上处决台（至少需要 $reqVotes 票才能暂列处决席）。",
+                        createdAt = clock(),
+                    ),
+                )
             onTranscript(table)
 
             onProgress(
@@ -1482,7 +1485,8 @@ class ClocktowerDirector(
 
             val yesVoters = eligibleVoters.filter { votesBySeat[it] == true }
             table = table.copy(
-                game = table.game.resolveNominationVote(nominator, nominee, yesVoters),
+                game = table.game.resolveNominationVote(nominator, nominee, yesVoters)
+                    .copy(phase = ClocktowerPhase.DAY_NOMINATION),
             ).let { it.appendStoryteller(it.game.publicHistory.last()) }
             onTranscript(table)
             voteRounds++

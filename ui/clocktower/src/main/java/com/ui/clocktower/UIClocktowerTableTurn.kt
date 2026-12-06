@@ -529,8 +529,7 @@ internal fun ClocktowerFreePublicDock(
     val ctrlFill = if (night) UITableTokens.NightControlFill else UITableTokens.DayControlFill
     val ctrlBorder = if (night) UITableTokens.NightControlBorder else UITableTokens.DayControlBorder
     val accent = if (night) UITableTokens.SelfBlueNight else UITableTokens.SelfBlue
-    val selfAlive = state.seats.firstOrNull { it.seat == state.selfSeat }?.alive == true
-    val canType = !state.spectating && selfAlive
+    val canType = !state.spectating && state.selfSeat != null
     val countdown = rememberClocktowerCountdownText(state.deadlineMs)
     var showSlayerPicker by remember { mutableStateOf(false) }
     var text by rememberSaveable { mutableStateOf(draft) }

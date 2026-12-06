@@ -233,7 +233,6 @@ fun UIClocktowerTableScreen(
                     onOpenReview = onOpenReview,
                 )
             } else {
-                val selfAlive = state.seats.firstOrNull { it.seat == state.selfSeat }?.alive == true
                 when {
                     state.humanAction != null -> {
                         val action = state.humanAction
@@ -266,7 +265,7 @@ fun UIClocktowerTableScreen(
                             onAdvancePhase = onAdvancePhase,
                         )
                     }
-                    !state.spectating && selfAlive && state.running && onDayDraftChange != null -> {
+                    !state.spectating && state.selfSeat != null && state.running && onDayDraftChange != null -> {
                         ClocktowerDraftDock(
                             draft = dayDraft,
                             night = night,

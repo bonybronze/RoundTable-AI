@@ -1369,4 +1369,118 @@ class ClocktowerDirectorTest {
         assertTrue("进度条总人数始终应为 6", voteProgresses.isNotEmpty() && voteProgresses.all { it.total == 6 })
         assertTrue("界面进度文案不应暴露第1/2轮字样", voteProgresses.none { it.note.orEmpty().contains("轮") })
     }
+
+    @Test
+    fun `dead human can still send public speech and table phase switches to DAY_VOTE during voting`() = runBlocking {
+        val players = listOf(
+            ClocktowerRole.WASHERWOMAN,
+            ClocktowerRole.EMPATH,
+            ClocktowerRole.CHEF,
+            ClocktowerRole.BUTLER,
+            ClocktowerRole.IMP,
+        ).mapIndexed { idx, role ->
+            ClocktowerPlayer(
+                seat = idx + 1,
+                friendId = "f_${idx + 1}",
+                name = if (idx == 0) "我(已死)" else "P${idx + 1}",
+                trueRole = role,
+                effectiveRole = role,
+                apparentRole = role,
+                isHuman = idx == 0,
+                alive = idx != 0,
+                ghostVoteUsed = idx == 0,
+            )
+        }
+        val initial = ClocktowerTable(
+            game = ClocktowerGame(day = 1, phase = ClocktowerPhase.DAY_PUBLIC, players = players),
+        )
+        val controls = ClocktowerLiveControls()
+        val sentSpeech = AtomicBoolean(false)
+        val votePhasesSeen = Collections.synchronizedList(mutableListOf<ClocktowerPhase>())
+
+        val agents = players.associate { p ->
+            p.seat to ClocktowerSeatAgent(
+                friendId = p.friendId,
+                model = "mock",
+                thinkingEnabled = false,
+                ai = object : IAI {
+                    override var brandName = "测试"
+                    override var company = "测试"
+                    override var modelSet = mutableSetOf<String>()
+                    override val supportsJsonMode = true
+                    override suspend fun requestModel() = Unit
+                    @Suppress("DEPRECATION")
+                    override suspend fun chat(message: String, model: String) =
+                        chat(listOf(ChatMessage.user(message)), model)
+
+                    override suspend fun chat(
+                        messages: List<ChatMessage>,
+                        model: String,
+                        systemPrompt: String?,
+                        enableThinking: Boolean,
+                        jsonMode: Boolean,
+                        webSearch: Boolean,
+                    ): String {
+                        val sys = systemPrompt.orEmpty()
+                        if (!jsonMode && !sys.contains("【输出要求】")) {
+                            return "${p.seat}号发言。"
+                        }
+                        val actionPart = sys.substringAfterLast("行动说明：", "")
+                        return when {
+                            sys.contains("target 可填 null") && actionPart.contains("提名阶段") ->
+                                if (p.seat == 2) """{"target":5,"reason":"提名5"}""" else """{"target":null,"reason":"跳过"}"""
+                            sys.contains("是否投出赞成处决票") ->
+                                """{"vote":true,"reason":"处决5号"}"""
+                            else -> """{"target":null,"reason":"跳过"}"""
+                        }
+                    }
+
+                    override fun chatStream(
+                        messages: List<ChatMessage>,
+                        model: String,
+                        systemPrompt: String?,
+                        enableThinking: Boolean,
+                        jsonMode: Boolean,
+                        webSearch: Boolean,
+                    ): Flow<ChatDelta> = flow {
+                        emit(ChatDelta(content = chat(messages, model, systemPrompt, enableThinking, jsonMode, webSearch)))
+                    }
+                },
+            )
+        }
+        val director = ClocktowerDirector(
+            agents = agents,
+            random = Random(7),
+            pacing = TablePacing(TableTurnLimit.FAST),
+            streamIntervalMs = 0L,
+            duskPauseMs = 0L,
+            controls = controls,
+            publicDurationMs = 10_000L,
+            onProgress = { prog ->
+                if (prog.phase == ClocktowerPhase.DAY_PUBLIC &&
+                    prog.note?.contains("自由讨论中") == true &&
+                    sentSpeech.compareAndSet(false, true)
+                ) {
+                    controls.sendPublicSpeech("虽然我死了，但昨晚 2 号肯定有问题！")
+                    controls.advancePhase()
+                }
+            },
+            onTranscript = { t ->
+                val last = t.transcript.lastOrNull()
+                if (last?.kind == ClocktowerMsgKind.VOTE || last?.kind == ClocktowerMsgKind.NOMINATION) {
+                    votePhasesSeen += t.game.phase
+                }
+            },
+        )
+        val endTable = director.play(initial)
+        assertTrue(endTable.game.isFinished)
+        assertTrue(
+            "死去的真人玩家仍应能在公聊阶段发送发言",
+            endTable.transcript.any { it.seat == 1 && it.kind == ClocktowerMsgKind.SPEECH && it.text.contains("虽然我死了") },
+        )
+        assertTrue(
+            "提名进入投票期间 table.game.phase 应切换到 DAY_VOTE",
+            votePhasesSeen.isNotEmpty() && votePhasesSeen.all { it == ClocktowerPhase.DAY_VOTE },
+        )
+    }
 }

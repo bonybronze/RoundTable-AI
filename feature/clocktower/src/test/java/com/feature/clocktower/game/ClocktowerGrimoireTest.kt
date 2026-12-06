@@ -204,4 +204,61 @@ class ClocktowerGrimoireTest {
         assertNull(after2.onTheBlockSeat)
         assertEquals(2, after2.onTheBlockVotes)
     }
+
+    @Test
+    fun `virgin execution with 3 alive does not trigger mayor win or say nobody executed`() {
+        val players = samplePlayers(
+            listOf(
+                ClocktowerRole.WASHERWOMAN,
+                ClocktowerRole.VIRGIN,
+                ClocktowerRole.MAYOR,
+                ClocktowerRole.IMP,
+                ClocktowerRole.POISONER,
+            ),
+        ).map { if (it.seat == 5) it.copy(alive = false) else it }
+        val game = ClocktowerGame(
+            day = 1,
+            phase = ClocktowerPhase.DAY_NOMINATION,
+            players = players,
+        )
+
+        val nom = game.beginNomination(1, 2, Random(1))
+        assertEquals(1, nom.virginExecutedNominator)
+        assertTrue(nom.game.executedToday)
+        assertEquals(3, nom.game.alivePlayers.size)
+
+        val settled = nom.game.settleDuskAndAdvanceNight()
+        assertFalse("贞洁者已触发处决，不应误判镇长胜利", settled.isFinished)
+        assertEquals(ClocktowerPhase.OTHER_NIGHT, settled.phase)
+        assertEquals(2, settled.day)
+        assertFalse(settled.publicHistory.lastOrNull().orEmpty().contains("无人被处决"))
+    }
+
+    @Test
+    fun `imp killing poisoner clears poison immediately in the same night`() {
+        val players = samplePlayers(
+            listOf(
+                ClocktowerRole.EMPATH,
+                ClocktowerRole.POISONER,
+                ClocktowerRole.IMP,
+                ClocktowerRole.CHEF,
+                ClocktowerRole.WASHERWOMAN,
+            ),
+        ).map { if (it.seat == 1) it.copy(poisoned = true) else it }
+        val game = ClocktowerGame(
+            day = 2,
+            phase = ClocktowerPhase.OTHER_NIGHT,
+            players = players,
+            poisonedSeat = 1,
+        )
+
+        val afterKill = game.resolveImpKill(2)
+        assertFalse(afterKill.game.player(2).alive)
+        assertNull("投毒者死后中毒状态应立即解除", afterKill.game.poisonedSeat)
+        assertFalse(afterKill.game.player(1).poisoned)
+
+        // 同一夜后行动的共情者应读到真实信息：2号已死，左右活邻座为5号(善良)与3号(小恶魔)=1
+        val empathHint = afterKill.game.computeNightInfo(seat = 1, random = Random(1))
+        assertTrue("共情者应醒酒并读到准确数字 1: $empathHint", empathHint.contains("1"))
+    }
 }

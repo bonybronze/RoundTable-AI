@@ -199,12 +199,20 @@ data class ClocktowerGame(
 
         return when (actingRole) {
             ClocktowerRole.WASHERWOMAN -> {
-                val townsfolk = others.filter { it.effectiveRole.team == ClocktowerTeam.TOWNSFOLK }
+                val townsfolk = others.filter {
+                    it.effectiveRole.team == ClocktowerTeam.TOWNSFOLK ||
+                        (it.effectiveRole == ClocktowerRole.SPY && !it.poisoned && random.nextFloat() < 0.5f)
+                }
                 if (sober && townsfolk.isNotEmpty()) {
                     val real = townsfolk.random(random)
                     val decoy = (others - real).randomOrNull(random) ?: real
                     val pair = listOf(real.seat, decoy.seat).sorted()
-                    "【首夜信息·洗衣妇】${pair.joinToString(" 号、")} 号之中，有一位是【${real.effectiveRole.zhName}】。"
+                    val shownRole = if (real.effectiveRole.team == ClocktowerTeam.TOWNSFOLK) {
+                        real.effectiveRole
+                    } else {
+                        ClocktowerRole.entries.filter { it.team == ClocktowerTeam.TOWNSFOLK }.random(random)
+                    }
+                    "【首夜信息·洗衣妇】${pair.joinToString(" 号、")} 号之中，有一位是【${shownRole.zhName}】。"
                 } else {
                     val pair = others.shuffled(random).take(2).map { it.seat }.sorted()
                     val fakeRole = ClocktowerRole.entries.filter { it.team == ClocktowerTeam.TOWNSFOLK }.random(random)
@@ -213,7 +221,10 @@ data class ClocktowerGame(
             }
 
             ClocktowerRole.LIBRARIAN -> {
-                val outsiders = others.filter { it.trueRole.team == ClocktowerTeam.OUTSIDER }
+                val outsiders = others.filter {
+                    it.trueRole.team == ClocktowerTeam.OUTSIDER ||
+                        (it.effectiveRole == ClocktowerRole.SPY && !it.poisoned && random.nextFloat() < 0.5f)
+                }
                 if (sober) {
                     if (outsiders.isEmpty()) {
                         "【首夜信息·图书管理员】本局场上没有任何外来者。"
@@ -221,7 +232,12 @@ data class ClocktowerGame(
                         val real = outsiders.random(random)
                         val decoy = (others - real).randomOrNull(random) ?: real
                         val pair = listOf(real.seat, decoy.seat).sorted()
-                        "【首夜信息·图书管理员】${pair.joinToString(" 号、")} 号之中，有一位是【${real.trueRole.zhName}】。"
+                        val shownRole = if (real.trueRole.team == ClocktowerTeam.OUTSIDER) {
+                            real.trueRole
+                        } else {
+                            ClocktowerRole.entries.filter { it.team == ClocktowerTeam.OUTSIDER }.random(random)
+                        }
+                        "【首夜信息·图书管理员】${pair.joinToString(" 号、")} 号之中，有一位是【${shownRole.zhName}】。"
                     }
                 } else {
                     if (random.nextBoolean() || others.size < 2) {
@@ -235,12 +251,20 @@ data class ClocktowerGame(
             }
 
             ClocktowerRole.INVESTIGATOR -> {
-                val minions = others.filter { it.effectiveRole.team == ClocktowerTeam.MINION }
+                val minions = others.filter {
+                    it.effectiveRole.team == ClocktowerTeam.MINION ||
+                        (it.trueRole == ClocktowerRole.RECLUSE && !it.poisoned && random.nextFloat() < 0.5f)
+                }
                 if (sober && minions.isNotEmpty()) {
                     val real = minions.random(random)
                     val decoy = (others - real).randomOrNull(random) ?: real
                     val pair = listOf(real.seat, decoy.seat).sorted()
-                    "【首夜信息·调查员】${pair.joinToString(" 号、")} 号之中，有一位是【${real.effectiveRole.zhName}】。"
+                    val shownRole = if (real.effectiveRole.team == ClocktowerTeam.MINION) {
+                        real.effectiveRole
+                    } else {
+                        ClocktowerRole.entries.filter { it.team == ClocktowerTeam.MINION }.random(random)
+                    }
+                    "【首夜信息·调查员】${pair.joinToString(" 号、")} 号之中，有一位是【${shownRole.zhName}】。"
                 } else {
                     val pair = others.shuffled(random).take(2).map { it.seat }.sorted()
                     val fakeRole = ClocktowerRole.entries.filter { it.team == ClocktowerTeam.MINION }.random(random)
@@ -391,14 +415,21 @@ data class ClocktowerGame(
             return ClocktowerNightKillOutcome(this)
         }
 
-        // 4. 击杀结算
-        val updatedPlayers = players.map {
-            if (it.seat == actualTarget.seat) it.copy(alive = false) else it
+        // 4. 击杀结算（若投毒者当晚死亡，其下毒效果立刻失效）
+        val poisonerDied = actualTarget.trueRole == ClocktowerRole.POISONER
+        val updatedPlayers = players.map { p ->
+            val nextAlive = if (p.seat == actualTarget.seat) false else p.alive
+            val nextPoisoned = if (poisonerDied) false else p.poisoned
+            p.copy(alive = nextAlive, poisoned = nextPoisoned)
         }
         val ravenkeeperTrigger = actualTarget.seat.takeIf {
-            actualTarget.trueRole == ClocktowerRole.RAVENKEEPER && isSoberAndHealthy(actualTarget.seat)
+            actualTarget.trueRole == ClocktowerRole.RAVENKEEPER &&
+                (poisonerDied || isSoberAndHealthy(actualTarget.seat))
         }
-        val afterKill = copy(players = updatedPlayers).checkEndAfterDeath(diedSeat = actualTarget.seat)
+        val afterKill = copy(
+            players = updatedPlayers,
+            poisonedSeat = if (poisonerDied) null else poisonedSeat,
+        ).checkEndAfterDeath(diedSeat = actualTarget.seat)
         return ClocktowerNightKillOutcome(
             game = afterKill,
             diedSeat = actualTarget.seat,
@@ -559,7 +590,14 @@ data class ClocktowerGame(
     fun settleDuskAndAdvanceNight(): ClocktowerGame {
         if (isFinished) return this
         val targetSeat = onTheBlockSeat
-        if (targetSeat == null || executedToday) {
+        if (executedToday) {
+            return copy(
+                day = day + 1,
+                phase = ClocktowerPhase.OTHER_NIGHT,
+                publicHistory = publicHistory + "第 $day 天黄昏：今日已完成处决，黑夜降临。",
+            ).startNewNight()
+        }
+        if (targetSeat == null) {
             // 今日无人被处决：检查 3 人市长胜利条件
             val mayorWin = aliveCount == 3 && players.any {
                 it.alive && it.trueRole == ClocktowerRole.MAYOR && isSoberAndHealthy(it.seat)
