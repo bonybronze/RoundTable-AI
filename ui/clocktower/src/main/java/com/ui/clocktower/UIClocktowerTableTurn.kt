@@ -477,7 +477,6 @@ internal fun ClocktowerTurnPanel(
                 var editedInfo by remember(action.seat, action.suggestedInfo, action.roleTitle) {
                     mutableStateOf(action.suggestedInfo)
                 }
-                val modified = editedInfo != action.suggestedInfo
                 val teamColor = action.team.accentColor(night = night)
                 val statusColor = if (action.isHealthyAndSober) {
                     if (night) UITableTokens.SelfBlueNight else UITableTokens.SelfBlue
@@ -559,31 +558,12 @@ internal fun ClocktowerTurnPanel(
                         }
                     }
 
-                    // 程序给出的默认信息（可不修改或编辑后发出）
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text(
-                            text = if (modified) "已编辑信息（说书人自定义）" else "程序本次给出信息（可直接发送或修改）",
-                            fontSize = 11.5.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = dimColor,
-                        )
-                        if (modified) {
-                            Text(
-                                text = "恢复程序建议",
-                                fontSize = 11.5.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = accent,
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(50))
-                                    .clickable { editedInfo = action.suggestedInfo }
-                                    .padding(horizontal = 6.dp, vertical = 2.dp),
-                            )
-                        }
-                    }
+                    Text(
+                        text = "本次给出信息（默认填入程序建议，可直接发送或修改）",
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = dimColor,
+                    )
 
                     Box(
                         modifier = Modifier
@@ -603,45 +583,23 @@ internal fun ClocktowerTurnPanel(
                         )
                     }
 
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(UIRadiusControl))
+                            .background(UIActionBrush)
+                            .clickable {
+                                onSubmitText(editedInfo.trim().ifBlank { action.suggestedInfo })
+                            }
+                            .padding(vertical = 10.dp),
+                        contentAlignment = Alignment.Center,
                     ) {
-                        Box(
-                            modifier = Modifier
-                                .weight(1f)
-                                .clip(RoundedCornerShape(UIRadiusControl))
-                                .background(ctrlFill)
-                                .border(0.8.dp, ctrlBorder, RoundedCornerShape(UIRadiusControl))
-                                .clickable { onSubmitText(action.suggestedInfo) }
-                                .padding(vertical = 10.dp),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Text(
-                                text = "不修改直接给出",
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = textColor,
-                            )
-                        }
-                        Box(
-                            modifier = Modifier
-                                .weight(1f)
-                                .clip(RoundedCornerShape(UIRadiusControl))
-                                .background(UIActionBrush)
-                                .clickable {
-                                    onSubmitText(editedInfo.trim().ifBlank { action.suggestedInfo })
-                                }
-                                .padding(vertical = 10.dp),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Text(
-                                text = if (modified) "按修改后发出" else "确认发出",
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = Color.White,
-                            )
-                        }
+                        Text(
+                            text = "确认给出信息",
+                            fontSize = 13.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = Color.White,
+                        )
                     }
                 }
             }
