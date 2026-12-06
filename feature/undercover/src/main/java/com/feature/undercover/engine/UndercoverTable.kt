@@ -1,6 +1,6 @@
 package com.feature.undercover.engine
 
-import com.core.ai.model.TokenUsage
+import com.core.table.TableTokenUsage
 import com.feature.undercover.game.UndercoverGame
 import com.feature.undercover.game.UndercoverPhase
 import kotlinx.serialization.Serializable
@@ -19,25 +19,7 @@ enum class UndercoverMsgKind {
     WHITEBOARD_GUESS,
 }
 
-@Serializable
-data class StoredTokenUsage(
-    val input: Int = 0,
-    val output: Int = 0,
-    val estimated: Boolean = false,
-) {
-    val total: Int get() = input + output
-
-    operator fun plus(other: StoredTokenUsage): StoredTokenUsage = StoredTokenUsage(
-        input = input + other.input,
-        output = output + other.output,
-        estimated = estimated || other.estimated,
-    )
-
-    companion object {
-        fun from(usage: TokenUsage): StoredTokenUsage =
-            StoredTokenUsage(input = usage.input, output = usage.output, estimated = usage.estimated)
-    }
-}
+typealias StoredTokenUsage = TableTokenUsage
 
 @Serializable
 data class UndercoverMessage(

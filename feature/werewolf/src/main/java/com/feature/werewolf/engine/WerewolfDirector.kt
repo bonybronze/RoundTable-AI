@@ -8,6 +8,9 @@ import com.core.ai.structured.StructuredOutcome
 import com.core.ai.structured.StructuredSpec
 import com.core.ai.structured.decide
 import com.core.common.emotion.EmotionTagParser
+import com.core.table.NudgeBatchAnchor
+import com.core.table.SpeechDegeneration
+import com.core.table.ThinkingBubbleCoordinator
 import com.feature.werewolf.decision.SeatChoice
 import com.feature.werewolf.decision.DirectionChoice
 import com.feature.werewolf.decision.ExplodeChoice
@@ -3259,109 +3262,33 @@ class WerewolfDirector(
      * 所以先开口的那个占着，他结束了下一个才接手——同一时刻屏幕上永远只有一段完整的思路。
      * 没抢到的照样把思维链写进自己的消息里，复盘时一行都不少。
      */
-    private var thinkingOwner: Int? = null
-    private val thinkingLock = Any()
+    private val bubbleCoordinator = ThinkingBubbleCoordinator()
 
-    private fun claimThinking(seat: Int): Boolean = synchronized(thinkingLock) {
-        if (thinkingOwner == null || thinkingOwner == seat) {
-            thinkingOwner = seat
-            true
-        } else {
-            false
-        }
-    }
+    private fun claimThinking(seat: Int): Boolean = bubbleCoordinator.claim(seat)
 
-    private fun releaseThinking(seat: Int) {
-        synchronized(thinkingLock) {
-            if (thinkingOwner == seat) thinkingOwner = null
-        }
-    }
+    private fun releaseThinking(seat: Int) = bubbleCoordinator.release(seat)
 
     /** 收回桌面 live 气泡并在持有锁时让位；无人持锁（如空流回落）时也安全清空。 */
-    private suspend fun clearLiveAndRelease(seat: Int, holdsBubble: Boolean) {
-        if (holdsBubble) {
-            withContext(NonCancellable) { onLive(null) }
-            releaseThinking(seat)
-        } else if (synchronized(thinkingLock) { thinkingOwner == null }) {
-            withContext(NonCancellable) { onLive(null) }
-        }
-    }
+    private suspend fun clearLiveAndRelease(seat: Int, holdsBubble: Boolean) =
+        bubbleCoordinator.clearAndRelease(seat, holdsBubble) { onLive(null) }
 
     /**
-     * 滑动窗口并发。
-     *
-     * 全量并发在**深度思考**模型上会互相拖死：十二个人同时思考，服务端要排队，
-     * 本机带宽也要分，每个请求都慢到超时——而且十二个全超时比一个一个来还慢。
-     *
-     * 早期是按批上报（每批 4 个、**整批收齐**才发下一批），但批处理有队头阻塞：
-     * 同一批里最慢的那个请求会拖住另外三个，快的干等慢的。改成固定窗口后，
-     * 谁的请求先回来谁出队，等待中的下一个立刻补位——总时长不再取决于
-     * 「最慢的一批」，而只取决于最慢的那一个。
-     *
-     * 窗口取 3：够并行又不至于把服务打爆。
-     *
-     * 三车道调度：传了 [slowLane] 时，那一个 item 独占一条「慢车道」，不跟别人抢许可，
-     * 从启动就一路跑到底；其余 item 在剩下 window-1 条「快车道」里按原顺序并发、空出补位。
-     * 这样历史最慢的 AI 不会被排在队尾拖尾，也不会和快 AI 抢车道——总时长≈
-     * max(慢车道, 快车道并发)，而不是把所有请求塞进同一个窗口排队。
+     * 滑动窗口并发（委托至 `:core:table` 的 [com.core.table.windowedAsync]）。
      */
     internal suspend fun <T, R> windowedAsync(
         items: List<T>,
         window: Int = 3,
-        /** 历史耗时最长、要走慢车道的 item；null 表示不设慢车道。 */
         slowLane: T? = null,
-        /**
-         * 进度回调：(已完成数, 总数, 这一批还没回话的人)。
-         *
-         * 「还没回话的人」就是界面上要显示的「谁在忙」——并发阶段同时有好几个请求
-         * 在飞，只报一个座位会指错，只报总数又看不出在等谁。
-         */
         onTick: suspend (done: Int, total: Int, pending: List<T>) -> Unit = { _, _, _ -> },
         block: suspend (T) -> R,
-    ): List<R> {
-        // 「还没回话的人」= 还在排队的 + 正在飞的座位，都算在等他。
-        val pending = items.toMutableList()
-        val lock = Any()
-        var done = 0
-        // 只有 3 个以上 item 且确实指定了慢车道时才启用；否则退化为普通窗口并发
-        val useSlowLane = slowLane != null && items.size > window
-        val fastWindow = if (useSlowLane) (window - 1).coerceAtLeast(1) else window
-        val gate = Semaphore(fastWindow)
-        onTick(0, items.size, pending.toList())
-        val batchAnchor = NudgeBatchAnchor(pacing.nudgeEpoch.value)
-        return coroutineScope {
-            withContext(batchAnchor) {
-                items.map { item ->
-                    async {
-                        if (useSlowLane && item == slowLane) {
-                            // 慢车道：不占 gate，独占运行
-                            val result = block(item)
-                            synchronized(lock) {
-                                done++
-                                pending.remove(item)
-                            }
-                            onTick(done, items.size, pending.toList())
-                            result
-                        } else {
-                            // 快车道：抢许可，空出补位。acquire 在 try 外，取消时不多 release。
-                            gate.acquire()
-                            try {
-                                val result = block(item)
-                                synchronized(lock) {
-                                    done++
-                                    pending.remove(item)
-                                }
-                                onTick(done, items.size, pending.toList())
-                                result
-                            } finally {
-                                gate.release()
-                            }
-                        }
-                    }
-                }.awaitAll()
-            }
-        }
-    }
+    ): List<R> = com.core.table.windowedAsync(
+        items = items,
+        window = window,
+        slowLane = slowLane,
+        nudgeEpoch = pacing.nudgeEpoch.value,
+        onTick = onTick,
+        block = block,
+    )
 
     /** 从座位列表里挑历史平均决策耗时最长的一个走慢车道；没有账本时返回 null（退化普通并发）。 */
     private fun slowestSeat(seats: List<Int>): Int? {
@@ -3476,8 +3403,4 @@ class WerewolfDirector(
          */
         const val SILENT_SPEECH = "……我这轮先听大家的。"
     }
-}
-
-private data class NudgeBatchAnchor(val epoch: Long) : kotlin.coroutines.AbstractCoroutineContextElement(Key) {
-    companion object Key : kotlin.coroutines.CoroutineContext.Key<NudgeBatchAnchor>
 }

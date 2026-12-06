@@ -1,4 +1,4 @@
-package com.feature.werewolf.engine
+package com.core.table
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -17,7 +17,6 @@ class SpeechDegenerationTest {
 
     @Test
     fun `字符间夹换行也算连续 不漏检刷屏`() {
-        // 截图里那种一格一格换行排列的刷屏
         val text = "我先说两句。" + (0 until 40).joinToString("\n") { "▮" }
         val cut = SpeechDegeneration.cutIndex(text)
         assertTrue("夹换行照样检出", cut != null)
@@ -39,14 +38,13 @@ class SpeechDegenerationTest {
             "哈哈哈哈哈，可笑死我了。",
             "好好好，就这么定了。",
             "你你你你怎么回事？",
-            "不不不不不，我不是这个意思。",  // 5 个，远低于阈值
+            "不不不不不，我不是这个意思。",
             "看看看，来了来了。",
         ).forEach { assertTrue("不该截断：$it", SpeechDegeneration.cutIndex(it) == null) }
     }
 
     @Test
     fun `喊口号式排比不误伤`() {
-        // 只有 3 轮，够不着「循环 10 轮」的门槛
         val text = "加油加油加油，坚持坚持坚持，我们能赢！"
         assertNull(SpeechDegeneration.cutIndex(text))
     }
@@ -69,9 +67,7 @@ class SpeechDegenerationTest {
 
     @Test
     fun `情绪字放宽阈值 超长才截断`() {
-        // 12 个哈是正常笑，不能砍
         assertNull(SpeechDegeneration.cutIndex("哈哈哈哈哈哈哈哈哈哈哈，太逗了"))
-        // 但刷够 24 个还是故障
         assertTrue(SpeechDegeneration.cutIndex("哈".repeat(30)) != null)
     }
 

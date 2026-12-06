@@ -15,6 +15,7 @@ dependencies {
     implementation(project(":core:ai"))
     implementation(project(":core:avatar"))
     implementation(project(":core:common"))
+    implementation(project(":core:table"))
     // 自动朗读：系统 TTS 引擎 + 朗读队列
     implementation(project(":core:tts"))
     // 取好友列表（选参与者、拿人设与模型配置）
