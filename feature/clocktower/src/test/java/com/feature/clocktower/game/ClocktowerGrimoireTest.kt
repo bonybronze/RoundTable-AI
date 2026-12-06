@@ -339,4 +339,61 @@ class ClocktowerGrimoireTest {
         assertTrue(evilPrompt.contains("你代表【邪恶阵营】作战"))
         assertTrue(evilPrompt.contains("不超过 2 人"))
     }
+
+    @Test
+    fun `说书人自定义分配校验含男爵调整外来者名额且拒绝重复角色`() {
+        val dupCheck = ClocktowerSetupRules.validateManualDistribution(
+            listOf(
+                ClocktowerRole.EMPATH,
+                ClocktowerRole.EMPATH,
+                ClocktowerRole.CHEF,
+                ClocktowerRole.POISONER,
+                ClocktowerRole.IMP,
+            ),
+        )
+        assertFalse(dupCheck.valid)
+
+        // 5人标准为 3镇民/0外来/1爪牙/1恶魔；选男爵后自动调平为 1镇民/2外来/1爪牙/1恶魔
+        val baronOk = ClocktowerSetupRules.validateManualDistribution(
+            listOf(
+                ClocktowerRole.FORTUNE_TELLER,
+                ClocktowerRole.DRUNK,
+                ClocktowerRole.RECLUSE,
+                ClocktowerRole.BARON,
+                ClocktowerRole.IMP,
+            ),
+        )
+        assertTrue(baronOk.error ?: "unexpected invalid", baronOk.valid)
+        assertEquals(1, baronOk.expectedDistribution.townsfolk)
+        assertEquals(2, baronOk.expectedDistribution.outsiders)
+    }
+
+    @Test
+    fun `说书人手动发牌保留指定酒鬼假身份与占卜师宿敌且恶魔伪装不撞酒鬼`() {
+        val roster = (1..6).map { i ->
+            ClocktowerSeatProfile(friendId = "f$i", name = "P$i", isHuman = false)
+        }
+        val roleMap = mapOf(
+            1 to ClocktowerRole.FORTUNE_TELLER,
+            2 to ClocktowerRole.CHEF,
+            3 to ClocktowerRole.EMPATH,
+            4 to ClocktowerRole.DRUNK,
+            5 to ClocktowerRole.POISONER,
+            6 to ClocktowerRole.IMP,
+        )
+        val dealt = ClocktowerSetupRules.dealManual(
+            roster = roster,
+            rolesBySeat = roleMap,
+            drunkApparentRole = ClocktowerRole.WASHERWOMAN,
+            explicitRedHerringSeat = 2,
+            random = Random(42),
+        )
+        assertEquals(6, dealt.players.size)
+        assertTrue(dealt.players.none { it.isHuman })
+        assertEquals(ClocktowerRole.DRUNK, dealt.players[3].trueRole)
+        assertEquals(ClocktowerRole.WASHERWOMAN, dealt.players[3].apparentRole)
+        assertEquals(2, dealt.redHerringSeat)
+        assertEquals(3, dealt.demonBluffs.size)
+        assertFalse(ClocktowerRole.WASHERWOMAN in dealt.demonBluffs)
+    }
 }

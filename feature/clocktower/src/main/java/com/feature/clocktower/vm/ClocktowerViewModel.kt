@@ -115,6 +115,7 @@ class ClocktowerViewModel(application: Application) : AndroidViewModel(applicati
         store = store,
         agentsFor = ::buildSeatAgent,
         awaitSpeechCatchUp = { t -> speechPlayer.awaitCaughtUp(t.transcript.size) },
+        storytellerAi = humanSeatAi,
     )
     val state: StateFlow<ClocktowerUiState> = controller.state
     val retryPrompt: StateFlow<TableRetryPrompt?> = controller.retryCoordinator.prompt
@@ -188,19 +189,52 @@ class ClocktowerViewModel(application: Application) : AndroidViewModel(applicati
         turnLimitKey: String,
         forcedRoleKey: String?,
         customPrompt: String,
+        humanStoryteller: Boolean = false,
+        manualRolesByFriendId: Map<String, String> = emptyMap(),
+        drunkApparentRoleKey: String? = null,
+        redHerringSeat: Int? = null,
     ) {
         if (_starting.value || _probing.value) return
         _setupError.value = null
+        val actualHumanPlays = humanPlays && !humanStoryteller
         val pickedFriends = selectedFriendIds.mapNotNull { friendById[it] }
         val roster = buildList {
-            if (humanPlays) add(ClocktowerSeatProfile(friendId = SELF_PLAYER_ID, name = "我", isHuman = true))
+            if (actualHumanPlays) add(ClocktowerSeatProfile(friendId = SELF_PLAYER_ID, name = "我", isHuman = true))
             pickedFriends.forEach { f -> add(ClocktowerSeatProfile(friendId = f.id, name = f.name, avatarPath = f.avatarPath, isHuman = false)) }
         }
         if (roster.size !in ClocktowerSetupRules.MIN_PLAYERS..ClocktowerSetupRules.MAX_PLAYERS) {
             _setupError.value = "暗流涌动需要 ${ClocktowerSetupRules.MIN_PLAYERS}–${ClocktowerSetupRules.MAX_PLAYERS} 名玩家"
             return
         }
-        val forcedRole = forcedRoleKey?.let { key -> ClocktowerRole.entries.firstOrNull { it.name == key } }
+        val manualRolesBySeat = if (humanStoryteller) {
+            val mapped = pickedFriends.mapIndexedNotNull { idx, f ->
+                val roleKey = manualRolesByFriendId[f.id] ?: return@mapIndexedNotNull null
+                val role = ClocktowerRole.entries.firstOrNull { it.name == roleKey } ?: return@mapIndexedNotNull null
+                (idx + 1) to role
+            }.toMap()
+            if (mapped.size != pickedFriends.size) {
+                _setupError.value = "请为全部 ${pickedFriends.size} 位玩家指定有效角色"
+                return
+            }
+            val check = ClocktowerSetupRules.validateManualDistribution(
+                pickedFriends.indices.map { mapped.getValue(it + 1) },
+            )
+            if (!check.valid) {
+                _setupError.value = check.error ?: "角色配比不符合暗流涌动规则"
+                return
+            }
+            mapped
+        } else {
+            null
+        }
+        val drunkApparentRole = drunkApparentRoleKey?.let { key ->
+            ClocktowerRole.entries.firstOrNull { it.name == key }
+        }
+        val forcedRole = if (actualHumanPlays) {
+            forcedRoleKey?.let { key -> ClocktowerRole.entries.firstOrNull { it.name == key } }
+        } else {
+            null
+        }
 
         playJob?.cancel()
         playJob = viewModelScope.launch {
@@ -227,13 +261,17 @@ class ClocktowerViewModel(application: Application) : AndroidViewModel(applicati
             _seatThinking.value = roster.mapIndexed { idx, p ->
                 (idx + 1) to (!p.isHuman && (friendById[p.friendId]?.thinkingEnabled == true))
             }.toMap()
-            configureSeatVoices(pickedFriends, humanPlays)
+            configureSeatVoices(pickedFriends, actualHumanPlays)
             try {
                 controller.startNew(
                     roster = roster,
                     limitName = turnLimitKey,
                     customPrompt = customPrompt.trim().takeIf { it.isNotEmpty() },
                     forcedHumanRole = forcedRole,
+                    humanStoryteller = humanStoryteller,
+                    manualRolesBySeat = manualRolesBySeat,
+                    drunkApparentRole = drunkApparentRole,
+                    redHerringSeat = redHerringSeat,
                 )
             } catch (ce: CancellationException) {
                 throw ce

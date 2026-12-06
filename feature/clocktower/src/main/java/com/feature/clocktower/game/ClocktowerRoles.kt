@@ -87,6 +87,13 @@ data class DealtGrimoire(
     val redHerringSeat: Int?,
 )
 
+data class ManualSetupValidation(
+    val valid: Boolean,
+    val error: String? = null,
+    val expectedDistribution: RoleDistribution,
+    val actualDistribution: RoleDistribution,
+)
+
 object ClocktowerSetupRules {
 
     const val MIN_PLAYERS = 5
@@ -200,6 +207,125 @@ object ClocktowerSetupRules {
         }
 
         val bluffCandidates = (unusedTownsfolk.filter { it != drunkDisguise } + unusedOutsiders)
+            .distinct()
+            .shuffled(random)
+        val demonBluffs = bluffCandidates.take(3)
+
+        return DealtGrimoire(
+            players = players,
+            demonBluffs = demonBluffs,
+            redHerringSeat = redHerring,
+        )
+    }
+
+    /** 根据当前所选角色集合（是否含男爵）校验自定义身份分配是否合法。 */
+    fun validateManualDistribution(roles: List<ClocktowerRole>): ManualSetupValidation {
+        val base = baseDistribution(roles.size)
+        val allOutsidersCount = ClocktowerRole.entries.count { it.team == ClocktowerTeam.OUTSIDER }
+        val hasBaron = ClocktowerRole.BARON in roles
+        val expected = if (hasBaron) {
+            val added = minOf(2, allOutsidersCount - base.outsiders)
+            base.copy(
+                townsfolk = base.townsfolk - added,
+                outsiders = base.outsiders + added,
+            )
+        } else {
+            base
+        }
+        val actual = RoleDistribution(
+            townsfolk = roles.count { it.team == ClocktowerTeam.TOWNSFOLK },
+            outsiders = roles.count { it.team == ClocktowerTeam.OUTSIDER },
+            minions = roles.count { it.team == ClocktowerTeam.MINION },
+            demons = roles.count { it.team == ClocktowerTeam.DEMON },
+        )
+        val error = when {
+            roles.distinct().size != roles.size ->
+                "存在重复分配的角色，请确保每位玩家角色唯一"
+            actual.demons != expected.demons ->
+                "恶魔人数需为 ${expected.demons} 名（当前 ${actual.demons} 名）"
+            actual.minions != expected.minions ->
+                "爪牙人数需为 ${expected.minions} 名（当前 ${actual.minions} 名）"
+            actual.outsiders != expected.outsiders ->
+                if (hasBaron) {
+                    "场上含男爵，外来者需调整为 ${expected.outsiders} 名（当前 ${actual.outsiders} 名）"
+                } else {
+                    "外来者人数需为 ${expected.outsiders} 名（当前 ${actual.outsiders} 名）"
+                }
+            actual.townsfolk != expected.townsfolk ->
+                if (hasBaron) {
+                    "场上含男爵，镇民需调整为 ${expected.townsfolk} 名（当前 ${actual.townsfolk} 名）"
+                } else {
+                    "镇民人数需为 ${expected.townsfolk} 名（当前 ${actual.townsfolk} 名）"
+                }
+            else -> null
+        }
+        return ManualSetupValidation(
+            valid = error == null,
+            error = error,
+            expectedDistribution = expected,
+            actualDistribution = actual,
+        )
+    }
+
+    /** 说书人模式：按指定座位角色与可选酒鬼伪装/宿敌座位构建魔典。 */
+    fun dealManual(
+        roster: List<ClocktowerSeatProfile>,
+        rolesBySeat: Map<Int, ClocktowerRole>,
+        drunkApparentRole: ClocktowerRole? = null,
+        explicitRedHerringSeat: Int? = null,
+        random: Random = Random.Default,
+    ): DealtGrimoire {
+        require(roster.size in MIN_PLAYERS..MAX_PLAYERS) {
+            "暗流涌动仅支持 $MIN_PLAYERS–$MAX_PLAYERS 人（当前 ${roster.size}）"
+        }
+        val assignedRoles = roster.indices.map { idx ->
+            val seat = idx + 1
+            rolesBySeat[seat] ?: throw IllegalArgumentException("第 $seat 号尚未分配角色")
+        }
+        val check = validateManualDistribution(assignedRoles)
+        require(check.valid) { check.error ?: "角色配置不符合暗流涌动规则" }
+
+        val allTownsfolk = ClocktowerRole.entries.filter { it.team == ClocktowerTeam.TOWNSFOLK }
+        val allOutsiders = ClocktowerRole.entries.filter { it.team == ClocktowerTeam.OUTSIDER }
+        val unusedTownsfolk = (allTownsfolk - assignedRoles.toSet()).shuffled(random)
+        val unusedOutsiders = (allOutsiders - assignedRoles.toSet()).shuffled(random)
+
+        var resolvedDrunkDisguise: ClocktowerRole? = null
+        val players = roster.mapIndexed { idx, profile ->
+            val seat = idx + 1
+            val role = assignedRoles[idx]
+            val apparent = if (role == ClocktowerRole.DRUNK) {
+                val chosen = drunkApparentRole?.takeIf {
+                    it.team == ClocktowerTeam.TOWNSFOLK && it !in assignedRoles
+                } ?: unusedTownsfolk.firstOrNull() ?: ClocktowerRole.EMPATH
+                resolvedDrunkDisguise = chosen
+                chosen
+            } else {
+                role
+            }
+            ClocktowerPlayer(
+                seat = seat,
+                friendId = profile.friendId,
+                name = profile.name,
+                avatarPath = profile.avatarPath,
+                trueRole = role,
+                effectiveRole = role,
+                apparentRole = apparent,
+                alive = true,
+                ghostVoteUsed = false,
+                isHuman = false,
+            )
+        }
+
+        val goodSeats = players.filter { !it.trueRole.team.isEvil }
+        val redHerring = if (players.any { it.apparentRole == ClocktowerRole.FORTUNE_TELLER }) {
+            explicitRedHerringSeat?.takeIf { seatNum -> goodSeats.any { it.seat == seatNum } }
+                ?: goodSeats.randomOrNull(random)?.seat
+        } else {
+            null
+        }
+
+        val bluffCandidates = (unusedTownsfolk.filter { it != resolvedDrunkDisguise } + unusedOutsiders)
             .distinct()
             .shuffled(random)
         val demonBluffs = bluffCandidates.take(3)

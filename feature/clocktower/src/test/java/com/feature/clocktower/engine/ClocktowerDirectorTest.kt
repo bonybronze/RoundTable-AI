@@ -20,6 +20,7 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -1598,5 +1599,166 @@ class ClocktowerDirectorTest {
         // 完毕后所有密室都应从活跃列表中移除关闭
         val lastWhisperProg = roomEndProgresses.last()
         assertTrue("密室全部完毕后 activeRooms 必须为空", lastWhisperProg.activeRooms.isEmpty())
+    }
+
+    @Test
+    fun `扮演说书人模式在首夜展示角色技能状态并支持直接发出与修改信息`() = runBlocking {
+        val players = listOf(
+            ClocktowerRole.EMPATH,
+            ClocktowerRole.WASHERWOMAN,
+            ClocktowerRole.SOLDIER,
+            ClocktowerRole.POISONER,
+            ClocktowerRole.IMP,
+        ).mapIndexed { idx, role ->
+            ClocktowerPlayer(
+                seat = idx + 1,
+                friendId = "f${idx + 1}",
+                name = "P${idx + 1}",
+                trueRole = role,
+                effectiveRole = role,
+                apparentRole = role,
+                isHuman = false,
+            )
+        }
+        val initial = ClocktowerTable(
+            game = ClocktowerGame(
+                day = 1,
+                phase = ClocktowerPhase.FIRST_NIGHT,
+                players = players,
+                demonBluffs = listOf(ClocktowerRole.CHEF, ClocktowerRole.SLAYER, ClocktowerRole.MAYOR),
+                humanStoryteller = true,
+            ),
+        )
+        val capturedRequests = mutableListOf<ClocktowerHumanRequest.StorytellerInfo>()
+        val storytellerMockAi = object : IAI {
+            override var brandName = "测试"
+            override var company = "测试"
+            override var modelSet = mutableSetOf<String>()
+            override val supportsJsonMode = true
+            override suspend fun requestModel() = Unit
+
+            @Suppress("DEPRECATION")
+            override suspend fun chat(message: String, model: String) =
+                chat(listOf(ChatMessage.user(message)), model)
+
+            override suspend fun chat(
+                messages: List<ChatMessage>,
+                model: String,
+                systemPrompt: String?,
+                enableThinking: Boolean,
+                jsonMode: Boolean,
+                webSearch: Boolean,
+            ): String {
+                val suggested = messages.last().content
+                val lastReq = capturedRequests.last()
+                // 对 1 号共情者修改信息，对其余角色直接按建议发出
+                return if (lastReq.seat == 1) {
+                    "【说书人手写密信】你身边共有 2 名邪恶邻座！"
+                } else {
+                    suggested
+                }
+            }
+
+            override fun chatStream(
+                messages: List<ChatMessage>,
+                model: String,
+                systemPrompt: String?,
+                enableThinking: Boolean,
+                jsonMode: Boolean,
+                webSearch: Boolean,
+            ): Flow<ChatDelta> = flow {
+                emit(ChatDelta(content = chat(messages, model, systemPrompt, enableThinking, jsonMode, webSearch)))
+            }
+        }
+        val agents = players.associate { p ->
+            p.seat to ClocktowerSeatAgent(
+                friendId = p.friendId,
+                model = "mock",
+                thinkingEnabled = false,
+                ai = object : IAI {
+                    override var brandName = "测试"
+                    override var company = "测试"
+                    override var modelSet = mutableSetOf<String>()
+                    override val supportsJsonMode = true
+                    override suspend fun requestModel() = Unit
+
+                    @Suppress("DEPRECATION")
+                    override suspend fun chat(message: String, model: String) =
+                        chat(listOf(ChatMessage.user(message)), model)
+
+                    override suspend fun chat(
+                        messages: List<ChatMessage>,
+                        model: String,
+                        systemPrompt: String?,
+                        enableThinking: Boolean,
+                        jsonMode: Boolean,
+                        webSearch: Boolean,
+                    ): String {
+                        val sys = systemPrompt.orEmpty()
+                        if (!jsonMode && !sys.contains("【输出要求】")) {
+                            return "收到夜里信息，先听大家盘一轮。"
+                        }
+                        val actionPart = sys.substringAfterLast("行动说明：", "")
+                        return when {
+                            actionPart.contains("投毒者") -> """{"target":1,"reason":"毒1号"}"""
+                            sys.contains("target 可填 null") && actionPart.contains("自由私聊") -> """{"target":null,"reason":"略"}"""
+                            sys.contains("是否同意进入私聊") -> """{"accept":false,"reason":"略"}"""
+                            sys.contains("target 可填 null") && actionPart.contains("提名阶段") ->
+                                if (p.seat == 1) """{"target":5,"reason":"提名5"}""" else """{"target":null,"reason":"跳过"}"""
+                            sys.contains("是否投出赞成处决票") ->
+                                if (p.seat != 5) """{"vote":true,"reason":"投5"}""" else """{"vote":false,"reason":"反对"}"""
+                            else -> """{"target":null,"reason":"跳过"}"""
+                        }
+                    }
+
+                    override fun chatStream(
+                        messages: List<ChatMessage>,
+                        model: String,
+                        systemPrompt: String?,
+                        enableThinking: Boolean,
+                        jsonMode: Boolean,
+                        webSearch: Boolean,
+                    ): Flow<ChatDelta> = flow {
+                        emit(ChatDelta(content = chat(messages, model, systemPrompt, enableThinking, jsonMode, webSearch)))
+                    }
+                },
+            )
+        }
+        val director = ClocktowerDirector(
+            agents = agents,
+            random = Random(9),
+            pacing = TablePacing(TableTurnLimit.FAST),
+            streamIntervalMs = 0L,
+            duskPauseMs = 0L,
+            whisperDurationMs = 1_000L,
+            publicDurationMs = 1_000L,
+            storytellerAi = storytellerMockAi,
+            onHumanRequest = { req ->
+                if (req is ClocktowerHumanRequest.StorytellerInfo) {
+                    capturedRequests += req
+                }
+            },
+        )
+        val endTable = director.play(initial)
+        assertTrue(endTable.game.isFinished)
+
+        // 首夜至少唤醒过爪牙(4)、恶魔(5)、洗衣妇(2)、共情者(1)
+        val empathReq = capturedRequests.firstOrNull { it.seat == 1 }
+        assertNotNull("应当为共情者弹出说书人审核请求", empathReq)
+        assertTrue(empathReq!!.abilitySummary.contains("邻居"))
+        assertTrue("1号被投毒者毒害后状态应提示中毒", empathReq.statusSummary.contains("中毒"))
+        assertFalse(empathReq.isHealthyAndSober)
+        assertTrue(empathReq.suggestedInfo.contains("共情者"))
+
+        val washerReq = capturedRequests.firstOrNull { it.seat == 2 }
+        assertNotNull(washerReq)
+        assertTrue(washerReq!!.isHealthyAndSober)
+        assertTrue(washerReq.statusSummary.contains("清醒健康"))
+
+        // 验证 1 号收到了说书人修改后的信息，而 2 号/4 号/5 号收到了原建议信息
+        val empathHint = endTable.game.storyHints[1].orEmpty().joinToString("\n")
+        assertTrue(empathHint.contains("【说书人手写密信】你身边共有 2 名邪恶邻座！"))
+        val washerHint = endTable.game.storyHints[2].orEmpty().joinToString("\n")
+        assertTrue(washerHint.contains(washerReq.suggestedInfo))
     }
 }

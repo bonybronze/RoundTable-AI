@@ -15,9 +15,11 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material3.Icon
@@ -43,6 +45,7 @@ import androidx.compose.ui.unit.sp
 import com.ui.clocktower.data.UIClocktowerHumanAction
 import com.ui.clocktower.data.UIClocktowerSeat
 import com.ui.clocktower.data.UIClocktowerTableState
+import com.ui.clocktower.data.accentColor
 import com.ui.common.UIAvatar
 import com.ui.common.pageInsetsBottom
 import com.ui.common.table.UITableTokens
@@ -466,6 +469,179 @@ internal fun ClocktowerTurnPanel(
                             tint = Color.White,
                             modifier = Modifier.size(18.dp),
                         )
+                    }
+                }
+            }
+
+            is UIClocktowerHumanAction.StorytellerInfo -> {
+                var editedInfo by remember(action.seat, action.suggestedInfo, action.roleTitle) {
+                    mutableStateOf(action.suggestedInfo)
+                }
+                val modified = editedInfo != action.suggestedInfo
+                val teamColor = action.team.accentColor(night = night)
+                val statusColor = if (action.isHealthyAndSober) {
+                    if (night) UITableTokens.SelfBlueNight else UITableTokens.SelfBlue
+                } else {
+                    if (night) Color(0xFFB88AF7) else UITableTokens.PoisonPurple
+                }
+
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        UIAvatar(name = action.targetName, avatarPath = action.targetAvatarPath, size = 34.dp)
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "说书人裁定 · ${action.seat}号「${action.targetName}」",
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = textColor,
+                            )
+                            Spacer(Modifier.height(2.dp))
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                Text(
+                                    text = "${action.teamLabel} · ${action.roleTitle}",
+                                    fontSize = 11.5.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = teamColor,
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(50))
+                                        .background(teamColor.copy(alpha = 0.14f))
+                                        .padding(horizontal = 8.dp, vertical = 2.dp),
+                                )
+                                Text(
+                                    text = action.statusSummary,
+                                    fontSize = 11.5.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    color = statusColor,
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(50))
+                                        .background(statusColor.copy(alpha = 0.14f))
+                                        .padding(horizontal = 8.dp, vertical = 2.dp),
+                                )
+                            }
+                        }
+                    }
+
+                    // 角色技能与场上参照信息
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(UIRadiusControl))
+                            .background(ctrlFill)
+                            .border(0.75.dp, ctrlBorder, RoundedCornerShape(UIRadiusControl))
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        Text(
+                            text = "角色技能：${action.abilitySummary}",
+                            fontSize = 12.sp,
+                            color = textColor,
+                            lineHeight = 16.sp,
+                        )
+                        if (action.contextSummary.isNotBlank()) {
+                            Text(
+                                text = "判定参考：${action.contextSummary}",
+                                fontSize = 11.5.sp,
+                                color = dimColor,
+                                lineHeight = 15.sp,
+                            )
+                        }
+                    }
+
+                    // 程序给出的默认信息（可不修改或编辑后发出）
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = if (modified) "已编辑信息（说书人自定义）" else "程序本次给出信息（可直接发送或修改）",
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = dimColor,
+                        )
+                        if (modified) {
+                            Text(
+                                text = "恢复程序建议",
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = accent,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(50))
+                                    .clickable { editedInfo = action.suggestedInfo }
+                                    .padding(horizontal = 6.dp, vertical = 2.dp),
+                            )
+                        }
+                    }
+
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(UIRadiusControl))
+                            .background(ctrlFill)
+                            .border(0.75.dp, ctrlBorder, RoundedCornerShape(UIRadiusControl))
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                    ) {
+                        BasicTextField(
+                            value = editedInfo,
+                            onValueChange = { editedInfo = it },
+                            textStyle = TextStyle(fontSize = 13.sp, color = textColor, lineHeight = 18.sp),
+                            cursorBrush = SolidColor(accent),
+                            maxLines = 5,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(UIRadiusControl))
+                                .background(ctrlFill)
+                                .border(0.8.dp, ctrlBorder, RoundedCornerShape(UIRadiusControl))
+                                .clickable { onSubmitText(action.suggestedInfo) }
+                                .padding(vertical = 10.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                text = "不修改直接给出",
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = textColor,
+                            )
+                        }
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(UIRadiusControl))
+                                .background(UIActionBrush)
+                                .clickable {
+                                    onSubmitText(editedInfo.trim().ifBlank { action.suggestedInfo })
+                                }
+                                .padding(vertical = 10.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                text = if (modified) "按修改后发出" else "确认发出",
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = Color.White,
+                            )
+                        }
                     }
                 }
             }

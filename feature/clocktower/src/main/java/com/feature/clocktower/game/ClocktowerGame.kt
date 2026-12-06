@@ -110,6 +110,7 @@ data class ClocktowerGame(
     val publicHistory: List<String> = emptyList(),
     val winner: ClocktowerWinner? = null,
     val winReason: String? = null,
+    val humanStoryteller: Boolean = false,
 ) {
     val isFinished: Boolean get() = phase == ClocktowerPhase.FINISHED || winner != null
     val alivePlayers: List<ClocktowerPlayer> get() = players.filter { it.alive }

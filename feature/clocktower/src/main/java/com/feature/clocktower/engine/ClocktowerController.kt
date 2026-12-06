@@ -1,5 +1,6 @@
 package com.feature.clocktower.engine
 
+import com.core.ai.entity.IAI
 import com.core.table.TablePacing
 import com.core.table.TableRetryCoordinator
 import com.core.table.TableTurnLimit
@@ -36,6 +37,7 @@ class ClocktowerController(
     private val clock: () -> Long = System::currentTimeMillis,
     val pacing: TablePacing = TablePacing(),
     private val awaitSpeechCatchUp: suspend (ClocktowerTable) -> Unit = {},
+    private val storytellerAi: IAI? = null,
 ) {
     private val _state = MutableStateFlow(ClocktowerUiState())
     val state: StateFlow<ClocktowerUiState> = _state.asStateFlow()
@@ -56,12 +58,27 @@ class ClocktowerController(
         limitName: String = "STANDARD",
         customPrompt: String? = null,
         forcedHumanRole: ClocktowerRole? = null,
+        humanStoryteller: Boolean = false,
+        manualRolesBySeat: Map<Int, ClocktowerRole>? = null,
+        drunkApparentRole: ClocktowerRole? = null,
+        redHerringSeat: Int? = null,
     ) {
-        val dealt = ClocktowerSetupRules.deal(roster, random, forcedHumanRole)
+        val dealt = if (humanStoryteller && manualRolesBySeat != null) {
+            ClocktowerSetupRules.dealManual(
+                roster = roster,
+                rolesBySeat = manualRolesBySeat,
+                drunkApparentRole = drunkApparentRole,
+                explicitRedHerringSeat = redHerringSeat,
+                random = random,
+            )
+        } else {
+            ClocktowerSetupRules.deal(roster, random, forcedHumanRole)
+        }
         val game = com.feature.clocktower.game.ClocktowerGame(
             players = dealt.players,
             demonBluffs = dealt.demonBluffs,
             redHerringSeat = dealt.redHerringSeat,
+            humanStoryteller = humanStoryteller,
         )
         val table = ClocktowerTable(game = game)
         val id = UUID.randomUUID().toString()
@@ -157,6 +174,7 @@ class ClocktowerController(
             pacing = pacing,
             customPrompt = customPrompt,
             controls = liveControls,
+            storytellerAi = if (initial.game.humanStoryteller) storytellerAi else null,
             onProgress = { progress ->
                 _state.update { it.copy(progress = progress) }
             },

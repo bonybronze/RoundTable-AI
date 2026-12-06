@@ -36,6 +36,20 @@ enum class UIClocktowerTeam { UNKNOWN, TOWNSFOLK, OUTSIDER, MINION, DEMON }
 
 enum class UIClocktowerTimeOfDay { DAY, DUSK, NIGHT }
 
+enum class UIClocktowerParticipationMode { PLAYER, STORYTELLER, SPECTATE }
+
+data class UIClocktowerManualDeal(
+    val rolesByFriendId: Map<String, String> = emptyMap(),
+    val drunkApparentRoleKey: String? = null,
+    val redHerringSeat: Int? = null,
+)
+
+data class UIClocktowerManualCheck(
+    val valid: Boolean,
+    val summary: String,
+    val error: String? = null,
+)
+
 data class UIClocktowerSeat(
     val seat: Int,
     val name: String,
@@ -140,6 +154,20 @@ sealed interface UIClocktowerHumanAction {
         val isGhostVote: Boolean,
         val mustAbstainByButler: Boolean,
     ) : UIClocktowerHumanAction
+
+    data class StorytellerInfo(
+        val seat: Int,
+        val targetName: String,
+        val targetAvatarPath: String? = null,
+        val roleTitle: String,
+        val teamLabel: String,
+        val team: UIClocktowerTeam,
+        val abilitySummary: String,
+        val statusSummary: String,
+        val isHealthyAndSober: Boolean,
+        val contextSummary: String,
+        val suggestedInfo: String,
+    ) : UIClocktowerHumanAction
 }
 
 data class UIClocktowerWhisperPair(
@@ -226,6 +254,7 @@ data class UIClocktowerTableState(
     val isNight: Boolean = false,
     val timeOfDay: UIClocktowerTimeOfDay = if (isNight) UIClocktowerTimeOfDay.NIGHT else UIClocktowerTimeOfDay.DAY,
     val spectating: Boolean = false,
+    val isStoryteller: Boolean = false,
     val selfSeat: Int? = null,
     val selfRoleLabel: String? = null,
     val selfTeamLabel: String? = null,

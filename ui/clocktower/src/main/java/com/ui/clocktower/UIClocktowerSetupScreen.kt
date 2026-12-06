@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -29,9 +30,11 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -49,9 +52,17 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
 import com.ui.clocktower.data.UIClocktowerApiState
 import com.ui.clocktower.data.UIClocktowerFriend
+import com.ui.clocktower.data.UIClocktowerManualCheck
+import com.ui.clocktower.data.UIClocktowerManualDeal
 import com.ui.clocktower.data.UIClocktowerOption
+import com.ui.clocktower.data.UIClocktowerParticipationMode
+import com.ui.clocktower.data.UIClocktowerScriptRole
+import com.ui.clocktower.data.UIClocktowerTeam
+import com.ui.clocktower.data.accentColor
+import com.ui.clocktower.data.zhLabel
 import com.ui.common.UIAvatar
 import com.ui.common.pageInsetsBottom
 import com.ui.common.pageInsetsTop
@@ -84,6 +95,9 @@ fun UIClocktowerSetupScreen(
     turnLimits: List<UIClocktowerOption>,
     rolePreferences: List<UIClocktowerOption>,
     distributionSummaryForCount: (Int) -> String,
+    scriptRoles: List<UIClocktowerScriptRole> = emptyList(),
+    validateManualRoles: (List<String>) -> UIClocktowerManualCheck = { UIClocktowerManualCheck(true, "") },
+    randomizeManualRoles: (List<String>) -> UIClocktowerManualDeal = { UIClocktowerManualDeal() },
     probing: Boolean,
     starting: Boolean,
     speechOn: Boolean = true,
@@ -98,25 +112,65 @@ fun UIClocktowerSetupScreen(
     onPersonaOnChange: (Boolean) -> Unit = {},
     onStart: (
         selectedFriendIds: List<String>,
-        humanPlays: Boolean,
+        mode: UIClocktowerParticipationMode,
         turnLimitKey: String,
         forcedRoleKey: String?,
         customPrompt: String,
+        manualDeal: UIClocktowerManualDeal?,
     ) -> Unit,
 ) {
     var setupTab by rememberSaveable { mutableIntStateOf(0) }
     var search by rememberSaveable { mutableStateOf("") }
-    var humanPlays by rememberSaveable { mutableStateOf(true) }
+    var modeName by rememberSaveable { mutableStateOf(UIClocktowerParticipationMode.PLAYER.name) }
+    val mode = runCatching { UIClocktowerParticipationMode.valueOf(modeName) }
+        .getOrDefault(UIClocktowerParticipationMode.PLAYER)
+    val humanPlays = mode == UIClocktowerParticipationMode.PLAYER
+    val isStoryteller = mode == UIClocktowerParticipationMode.STORYTELLER
     var selectedIds by rememberSaveable {
         mutableStateOf(friends.take(6).map { it.id })
     }
     var limitKey by rememberSaveable { mutableStateOf("STANDARD") }
     var rolePrefKey by rememberSaveable { mutableStateOf("RANDOM") }
     var customPrompt by rememberSaveable { mutableStateOf("") }
+    var manualRolesEncoded by rememberSaveable { mutableStateOf("") }
+    var drunkDisguiseKey by rememberSaveable { mutableStateOf<String?>(null) }
+    var redHerringSeat by rememberSaveable { mutableStateOf<Int?>(null) }
+    var editingSeatFriendId by remember { mutableStateOf<String?>(null) }
+
+    val manualRolesMap = remember(manualRolesEncoded) {
+        decodeRoleAssignments(manualRolesEncoded)
+    }
+
+    LaunchedEffect(isStoryteller, selectedIds) {
+        if (isStoryteller && selectedIds.size in 5..12) {
+            val needsReseed = manualRolesMap.keys != selectedIds.toSet() ||
+                manualRolesMap.values.any { k -> scriptRoles.none { it.key == k } }
+            if (needsReseed) {
+                val seeded = randomizeManualRoles(selectedIds)
+                manualRolesEncoded = encodeRoleAssignments(seeded.rolesByFriendId)
+                drunkDisguiseKey = seeded.drunkApparentRoleKey
+                redHerringSeat = seeded.redHerringSeat
+            }
+        }
+    }
+
+    val assignedKeysInOrder = remember(selectedIds, manualRolesMap) {
+        selectedIds.mapNotNull { manualRolesMap[it] }
+    }
+    val manualCheck = remember(isStoryteller, selectedIds, assignedKeysInOrder) {
+        if (!isStoryteller || selectedIds.size !in 5..12) {
+            UIClocktowerManualCheck(valid = true, summary = "")
+        } else if (assignedKeysInOrder.size < selectedIds.size) {
+            UIClocktowerManualCheck(valid = false, summary = "", error = "请为全部 ${selectedIds.size} 位玩家指定角色")
+        } else {
+            validateManualRoles(assignedKeysInOrder)
+        }
+    }
 
     val totalCount = selectedIds.size + if (humanPlays) 1 else 0
     val countValid = totalCount in 5..12
     val missing = (5 - totalCount).coerceAtLeast(0)
+    val canStartNow = countValid && (!isStoryteller || manualCheck.valid)
     val failedCount = selectedIds.count { id ->
         friends.firstOrNull { it.id == id }?.checkState == UIClocktowerApiState.FAILED
     }
@@ -175,24 +229,34 @@ fun UIClocktowerSetupScreen(
                 }
 
                 if (setupTab == 0) {
-                    SetupSectionTitle(title = "参与方式", subtitle = "占 1 号位亲历魔典，或旁观纯 AI 暗流博弈")
+                    SetupSectionTitle(
+                        title = "参与方式",
+                        subtitle = "亲自参战占 1 号位、化身说书人主持暗流，或上帝观战纯 AI 博弈",
+                    )
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         SetupModeCard(
                             title = "亲自参战",
-                            hint = "占 1 号位，含自由私聊、投票与技能行动",
-                            selected = humanPlays,
+                            hint = "占 1 号位，自由私聊、投票与发动技能",
+                            selected = mode == UIClocktowerParticipationMode.PLAYER,
                             modifier = Modifier.weight(1f),
-                            onClick = { humanPlays = true },
+                            onClick = { modeName = UIClocktowerParticipationMode.PLAYER.name },
+                        )
+                        SetupModeCard(
+                            title = "扮演说书人",
+                            hint = "自定全员身份，审核与修改夜间信息",
+                            selected = mode == UIClocktowerParticipationMode.STORYTELLER,
+                            modifier = Modifier.weight(1f),
+                            onClick = { modeName = UIClocktowerParticipationMode.STORYTELLER.name },
                         )
                         SetupModeCard(
                             title = "上帝观战",
                             hint = "纯 AI 博弈，实时俯瞰全部魔典与醉毒",
-                            selected = !humanPlays,
+                            selected = mode == UIClocktowerParticipationMode.SPECTATE,
                             modifier = Modifier.weight(1f),
-                            onClick = { humanPlays = false },
+                            onClick = { modeName = UIClocktowerParticipationMode.SPECTATE.name },
                         )
                     }
 
@@ -261,6 +325,27 @@ fun UIClocktowerSetupScreen(
                                 )
                             }
                         }
+                    }
+
+                    if (isStoryteller && selectedIds.isNotEmpty() && scriptRoles.isNotEmpty()) {
+                        StorytellerSetupAssignmentCard(
+                            selectedIds = selectedIds,
+                            friends = friends,
+                            scriptRoles = scriptRoles,
+                            assignedByFriendId = manualRolesMap,
+                            drunkDisguiseKey = drunkDisguiseKey,
+                            redHerringSeat = redHerringSeat,
+                            check = manualCheck,
+                            onRandomize = {
+                                val seeded = randomizeManualRoles(selectedIds)
+                                manualRolesEncoded = encodeRoleAssignments(seeded.rolesByFriendId)
+                                drunkDisguiseKey = seeded.drunkApparentRoleKey
+                                redHerringSeat = seeded.redHerringSeat
+                            },
+                            onPickRoleForFriend = { fid -> editingSeatFriendId = fid },
+                            onSelectDrunkDisguise = { drunkDisguiseKey = it },
+                            onSelectRedHerring = { redHerringSeat = it },
+                        )
                     }
 
                     Row(
@@ -436,23 +521,64 @@ fun UIClocktowerSetupScreen(
             }
 
             SetupStartBar(
-                canStart = countValid,
+                canStart = canStartNow,
                 missing = missing,
+                invalidReason = if (countValid && isStoryteller && !manualCheck.valid) "角色配比待调整（见发牌卡片）" else null,
                 starting = starting,
                 nextStep = setupTab == 0 && !countValid,
                 onNext = { setupTab = 1 },
                 onStart = {
+                    val manualDeal = if (isStoryteller) {
+                        UIClocktowerManualDeal(
+                            rolesByFriendId = manualRolesMap,
+                            drunkApparentRoleKey = drunkDisguiseKey,
+                            redHerringSeat = redHerringSeat,
+                        )
+                    } else {
+                        null
+                    }
                     onStart(
                         selectedIds,
-                        humanPlays,
+                        mode,
                         limitKey,
-                        rolePrefKey.takeIf { it != "RANDOM" },
+                        rolePrefKey.takeIf { humanPlays && it != "RANDOM" },
                         customPrompt,
+                        manualDeal,
                     )
                 },
                 onCancelStart = onCancelStart,
             )
         }
+    }
+
+    val editingFriendId = editingSeatFriendId
+    if (isStoryteller && editingFriendId != null && editingFriendId in selectedIds) {
+        val seatNum = selectedIds.indexOf(editingFriendId) + 1
+        val friendName = friends.firstOrNull { it.id == editingFriendId }?.name ?: "${seatNum}号"
+        StorytellerRolePickerDialog(
+            seatNum = seatNum,
+            friendName = friendName,
+            selectedIds = selectedIds,
+            friends = friends,
+            scriptRoles = scriptRoles,
+            assignedByFriendId = manualRolesMap,
+            onDismiss = { editingSeatFriendId = null },
+            onSelectRole = { pickedKey ->
+                val updated = assignOrSwapRole(
+                    current = manualRolesMap,
+                    targetFriendId = editingFriendId,
+                    pickedRoleKey = pickedKey,
+                )
+                manualRolesEncoded = encodeRoleAssignments(updated)
+                if (pickedKey == "DRUNK" && drunkDisguiseKey == null) {
+                    val used = updated.values.toSet()
+                    drunkDisguiseKey = scriptRoles.firstOrNull {
+                        it.team == UIClocktowerTeam.TOWNSFOLK && it.key !in used
+                    }?.key
+                }
+                editingSeatFriendId = null
+            },
+        )
     }
 }
 
@@ -713,6 +839,7 @@ private fun SetupErrorStrip(text: String, onDismiss: () -> Unit) {
 private fun SetupStartBar(
     canStart: Boolean,
     missing: Int,
+    invalidReason: String? = null,
     starting: Boolean,
     nextStep: Boolean,
     onNext: () -> Unit,
@@ -772,6 +899,7 @@ private fun SetupStartBar(
                 Text(
                     text = when {
                         missing > 0 -> "还差 $missing 人开局（5–12 人）"
+                        invalidReason != null -> invalidReason
                         !canStart -> "人数超出 12 人上限"
                         else -> "进入《暗流涌动》"
                     },
@@ -820,5 +948,371 @@ private fun ClocktowerSetupSwitchCard(
                 checkedTrackColor = UIFriendBarTagTextBlue,
             ),
         )
+    }
+}
+
+private fun encodeRoleAssignments(map: Map<String, String>): String =
+    map.entries.joinToString("\n") { "${it.key}\t${it.value}" }
+
+private fun decodeRoleAssignments(raw: String): Map<String, String> {
+    if (raw.isBlank()) return emptyMap()
+    return raw.lineSequence()
+        .mapNotNull { line ->
+            val parts = line.split('\t')
+            if (parts.size == 2 && parts[0].isNotBlank() && parts[1].isNotBlank()) {
+                parts[0] to parts[1]
+            } else null
+        }
+        .toMap()
+}
+
+private fun assignOrSwapRole(
+    current: Map<String, String>,
+    targetFriendId: String,
+    pickedRoleKey: String,
+): Map<String, String> {
+    val holder = current.entries.firstOrNull { it.value == pickedRoleKey }?.key
+    val prevRole = current[targetFriendId]
+    val next = current.toMutableMap()
+    if (holder != null && holder != targetFriendId && prevRole != null) {
+        next[holder] = prevRole
+    }
+    next[targetFriendId] = pickedRoleKey
+    return next
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun StorytellerSetupAssignmentCard(
+    selectedIds: List<String>,
+    friends: List<UIClocktowerFriend>,
+    scriptRoles: List<UIClocktowerScriptRole>,
+    assignedByFriendId: Map<String, String>,
+    drunkDisguiseKey: String?,
+    redHerringSeat: Int?,
+    check: UIClocktowerManualCheck,
+    onRandomize: () -> Unit,
+    onPickRoleForFriend: (String) -> Unit,
+    onSelectDrunkDisguise: (String) -> Unit,
+    onSelectRedHerring: (Int) -> Unit,
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .uiCard(shape = RoundedCornerShape(UIRadiusCard))
+            .padding(horizontal = 14.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "说书人发牌配置",
+                    fontSize = 14.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = UIFriendBarTitleColor,
+                )
+                if (check.summary.isNotBlank()) {
+                    Text(
+                        text = check.summary,
+                        fontSize = 11.5.sp,
+                        color = if (check.valid) UIFriendBarOnlineGreen else UIFriendBarRed,
+                    )
+                }
+            }
+            Text(
+                text = "随机配平",
+                fontSize = 12.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = UIFriendBarTagTextBlue,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(50))
+                    .background(UIFriendBarTagTextBlue.copy(alpha = 0.12f))
+                    .clickable(onClick = onRandomize)
+                    .padding(horizontal = 12.dp, vertical = 6.dp),
+            )
+        }
+
+        if (!check.error.isNullOrBlank()) {
+            Text(
+                text = check.error,
+                fontSize = 12.sp,
+                color = UIFriendBarRed,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(UIRadiusControl))
+                    .background(UIFriendBarRed.copy(alpha = 0.08f))
+                    .border(0.7.dp, UIFriendBarRed.copy(alpha = 0.3f), RoundedCornerShape(UIRadiusControl))
+                    .padding(horizontal = 10.dp, vertical = 8.dp),
+            )
+        }
+
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            selectedIds.forEachIndexed { idx, fid ->
+                val seatNum = idx + 1
+                val friend = friends.firstOrNull { it.id == fid }
+                val roleKey = assignedByFriendId[fid]
+                val role = scriptRoles.firstOrNull { it.key == roleKey }
+                val teamColor = role?.team?.accentColor(night = false) ?: UIFriendBarItemSubtitleColor
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(UIRadiusControl))
+                        .background(UIGlassSurfaceStrong)
+                        .border(0.7.dp, UIGlassStroke, RoundedCornerShape(UIRadiusControl))
+                        .clickable { onPickRoleForFriend(fid) }
+                        .padding(horizontal = 10.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    UIAvatar(name = friend?.name ?: "${seatNum}号", avatarPath = friend?.avatarPath, size = 28.dp)
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "${seatNum}号 · ${friend?.name ?: fid}",
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = UIFriendBarTitleColor,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        if (role != null) {
+                            Text(
+                                text = role.abilitySummary,
+                                fontSize = 10.5.sp,
+                                color = UIFriendBarItemSubtitleColor,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                    Text(
+                        text = role?.let { "${it.team.zhLabel()}·${it.name}" } ?: "点击指定",
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = teamColor,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(50))
+                            .background(teamColor.copy(alpha = 0.12f))
+                            .padding(horizontal = 9.dp, vertical = 4.dp),
+                    )
+                }
+            }
+        }
+
+        val usedKeys = assignedByFriendId.values.toSet()
+        if ("DRUNK" in usedKeys) {
+            val unusedTownsfolk = scriptRoles.filter {
+                it.team == UIClocktowerTeam.TOWNSFOLK && it.key !in usedKeys
+            }
+            if (unusedTownsfolk.isNotEmpty()) {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        text = "酒鬼自以为的身份（场外镇民）",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = UIFriendBarTitleColor,
+                    )
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        unusedTownsfolk.forEach { opt ->
+                            val selected = drunkDisguiseKey == opt.key
+                            Text(
+                                text = opt.name,
+                                fontSize = 11.5.sp,
+                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                                color = if (selected) Color.White else UIFriendBarTitleColor,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(50))
+                                    .then(
+                                        if (selected) Modifier.background(UIActionBrush)
+                                        else Modifier
+                                            .background(UIGlassSurfaceStrong)
+                                            .border(0.7.dp, UIGlassStroke, RoundedCornerShape(50)),
+                                    )
+                                    .clickable { onSelectDrunkDisguise(opt.key) }
+                                    .padding(horizontal = 10.dp, vertical = 5.dp),
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        val hasFortuneTeller = "FORTUNE_TELLER" in usedKeys || drunkDisguiseKey == "FORTUNE_TELLER"
+        if (hasFortuneTeller) {
+            val goodSeats = selectedIds.mapIndexedNotNull { idx, fid ->
+                val role = scriptRoles.firstOrNull { it.key == assignedByFriendId[fid] }
+                if (role != null && (role.team == UIClocktowerTeam.TOWNSFOLK || role.team == UIClocktowerTeam.OUTSIDER)) {
+                    val name = friends.firstOrNull { it.id == fid }?.name ?: "${idx + 1}号"
+                    (idx + 1) to "${idx + 1}号 $name"
+                } else null
+            }
+            if (goodSeats.isNotEmpty()) {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        text = "占卜师宿敌（会被查验为恶魔）",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = UIFriendBarTitleColor,
+                    )
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        goodSeats.forEach { (seatNum, label) ->
+                            val selected = redHerringSeat == seatNum
+                            Text(
+                                text = label,
+                                fontSize = 11.5.sp,
+                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                                color = if (selected) Color.White else UIFriendBarTitleColor,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(50))
+                                    .then(
+                                        if (selected) Modifier.background(UIActionBrush)
+                                        else Modifier
+                                            .background(UIGlassSurfaceStrong)
+                                            .border(0.7.dp, UIGlassStroke, RoundedCornerShape(50)),
+                                    )
+                                    .clickable { onSelectRedHerring(seatNum) }
+                                    .padding(horizontal = 10.dp, vertical = 5.dp),
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun StorytellerRolePickerDialog(
+    seatNum: Int,
+    friendName: String,
+    selectedIds: List<String>,
+    friends: List<UIClocktowerFriend>,
+    scriptRoles: List<UIClocktowerScriptRole>,
+    assignedByFriendId: Map<String, String>,
+    onDismiss: () -> Unit,
+    onSelectRole: (String) -> Unit,
+) {
+    val currentKey = assignedByFriendId[selectedIds.getOrNull(seatNum - 1)]
+    val groups = listOf(
+        UIClocktowerTeam.TOWNSFOLK,
+        UIClocktowerTeam.OUTSIDER,
+        UIClocktowerTeam.MINION,
+        UIClocktowerTeam.DEMON,
+    )
+    Dialog(onDismissRequest = onDismiss) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(max = 560.dp)
+                .uiCard(shape = RoundedCornerShape(UIRadiusCard), elevation = 16.dp)
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = "为 ${seatNum}号「$friendName」指定身份",
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = UIFriendBarTitleColor,
+                )
+                Text(
+                    text = "关闭",
+                    fontSize = 12.5.sp,
+                    color = UIFriendBarTagTextBlue,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(50))
+                        .clickable(onClick = onDismiss)
+                        .padding(horizontal = 8.dp, vertical = 4.dp),
+                )
+            }
+            Text(
+                text = "选择其他玩家已持有的角色会自动与之互换，避免重复",
+                fontSize = 11.5.sp,
+                color = UIFriendBarItemSubtitleColor,
+            )
+            Column(
+                modifier = Modifier
+                    .weight(1f, fill = false)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                groups.forEach { team ->
+                    val teamRoles = scriptRoles.filter { it.team == team }
+                    val teamColor = team.accentColor(night = false)
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(
+                            text = team.zhLabel(),
+                            fontSize = 12.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = teamColor,
+                        )
+                        teamRoles.forEach { role ->
+                            val holderFid = assignedByFriendId.entries.firstOrNull { it.value == role.key }?.key
+                            val holderSeat = holderFid?.let { selectedIds.indexOf(it) + 1 }?.takeIf { it > 0 }
+                            val holderName = holderFid?.let { id -> friends.firstOrNull { it.id == id }?.name }
+                            val isSelected = role.key == currentKey
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(UIRadiusControl))
+                                    .background(
+                                        if (isSelected) teamColor.copy(alpha = 0.14f) else UIGlassSurfaceStrong,
+                                    )
+                                    .border(
+                                        width = if (isSelected) 1.2.dp else 0.7.dp,
+                                        color = if (isSelected) teamColor else UIGlassStroke,
+                                        shape = RoundedCornerShape(UIRadiusControl),
+                                    )
+                                    .clickable { onSelectRole(role.key) }
+                                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = role.name,
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = UIFriendBarTitleColor,
+                                    )
+                                    Text(
+                                        text = role.abilitySummary,
+                                        fontSize = 11.sp,
+                                        color = UIFriendBarItemSubtitleColor,
+                                    )
+                                }
+                                if (isSelected) {
+                                    Text(
+                                        text = "当前",
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = teamColor,
+                                    )
+                                } else if (holderSeat != null) {
+                                    Text(
+                                        text = "${holderSeat}号${holderName?.let { "·$it" }.orEmpty()} (互换)",
+                                        fontSize = 10.5.sp,
+                                        color = UIFriendBarItemSubtitleColor,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 }
