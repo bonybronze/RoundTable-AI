@@ -119,6 +119,8 @@ sealed interface UIClocktowerHumanAction {
     data class Speak(
         val title: String,
         val hint: String,
+        val endRoomLabel: String? = null,
+        val endRoomValue: String? = null,
     ) : UIClocktowerHumanAction
 
     data class WhisperInviteConfirm(

@@ -380,12 +380,41 @@ internal fun ClocktowerTurnPanel(
                         input = draftText
                     }
                 }
-                Text(
-                    text = action.title,
-                    fontSize = 13.5.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = textColor,
-                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = action.title,
+                        fontSize = 13.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = textColor,
+                        modifier = Modifier.weight(1f),
+                    )
+                    val endLabel = action.endRoomLabel
+                    val endValue = action.endRoomValue
+                    if (endLabel != null && endValue != null) {
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(50))
+                                .background(ctrlFill)
+                                .border(0.75.dp, ctrlBorder, RoundedCornerShape(50))
+                                .clickable {
+                                    input = ""
+                                    onDraftChange("")
+                                    onSubmitText(endValue)
+                                }
+                                .padding(horizontal = 10.dp, vertical = 4.dp),
+                        ) {
+                            Text(
+                                text = endLabel,
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = dimColor,
+                            )
+                        }
+                    }
+                }
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,

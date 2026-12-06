@@ -20,6 +20,7 @@ import com.core.avatar.AvatarSkin
 import com.core.table.SeatTiming
 import com.core.table.TableTurnLimit
 import com.core.table.TableVisibility
+import com.feature.clocktower.engine.ClocktowerDirector
 import com.feature.clocktower.engine.ClocktowerHumanRequest
 import com.feature.clocktower.engine.ClocktowerMessage
 import com.feature.clocktower.engine.ClocktowerMsgKind
@@ -557,8 +558,10 @@ private fun mapTableState(
                 targets = req.candidates.mapNotNull { seatMap[it] },
             )
             is ClocktowerHumanRequest.WhisperSay -> UIClocktowerHumanAction.Speak(
-                title = "悄悄话 → ${req.roomDesc ?: "${req.partnerSeat}号 ${req.partnerName}"}",
-                hint = "输入私聊内容（旁人听不到）",
+                title = "悄悄话 · 第${req.turnRound}/${ClocktowerDirector.WHISPER_ROOM_MAX_ROUNDS}轮 → ${req.roomDesc ?: "${req.partnerSeat}号 ${req.partnerName}"}",
+                hint = if (req.canEndRoom) "输入第 ${req.turnRound} 轮私聊内容，或点结束密室" else "输入私聊内容（旁人听不到）",
+                endRoomLabel = if (req.canEndRoom) "结束密室" else null,
+                endRoomValue = if (req.canEndRoom) ClocktowerDirector.WHISPER_END_TOKEN else null,
             )
             is ClocktowerHumanRequest.WhisperInviteConfirm -> UIClocktowerHumanAction.WhisperInviteConfirm(
                 inviterSeat = req.inviterSeat,

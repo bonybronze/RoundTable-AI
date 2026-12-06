@@ -87,6 +87,8 @@ sealed interface ClocktowerHumanRequest {
         val partnerSeat: Int,
         val partnerName: String,
         val roomDesc: String? = null,
+        val turnRound: Int = 1,
+        val canEndRoom: Boolean = false,
     ) : ClocktowerHumanRequest
 
     data class WhisperInviteConfirm(
@@ -730,52 +732,63 @@ class ClocktowerDirector(
                     try {
                         val visibility = TableVisibility.Participants(room.toSet())
                         val roomTag = room.joinToString("↔") { "${it}号" }
-                        for (idx in room.indices) {
-                            val speaker = room[idx]
-                            val snapshot = tableMutex.withLock { table }
-                            val others = room.filter { it != speaker }
-                            val othersNames = others.joinToString("、") { seatNum ->
-                                "$seatNum 号「${snapshot.game.player(seatNum).name}」"
-                            }
-                            val firstOther = others.first()
-                            val firstOtherName = snapshot.game.player(firstOther).name
-                            val prompt = when {
-                                idx == 0 && room.size >= 3 ->
-                                    "你正在和 $othersNames 进行 3 人私密悄悄话（密室外的人听不到，但参与者可能转述）。请说一句试探或交换信息的话（35–80字）。"
-                                idx == 0 ->
-                                    "你正在和 $othersNames 进行私密悄悄话（旁人听不到，但对方可能转述）。请说一句试探或交换信息的话（35–80字）。"
-                                room.size >= 3 ->
-                                    "密室内 $othersNames 刚才已发言（密室外的人听不到）。请针对上述内容简洁回应一句（35–80字）。"
-                                else ->
-                                    "$othersNames 刚在私聊中对你说了上述内容（旁人听不到）。请简洁回应一句（35–80字）。"
-                            }
-                            val roomDesc = if (room.size >= 3) {
-                                others.joinToString("、") { "${it}号" } + "（3人密室）"
-                            } else {
-                                null
-                            }
-                            emitWhisperProgress("私聊 $roomTag", activeSeat = speaker, activeSeats = room)
-                            val reply = askFreeText(
-                                snapshot, speaker, isWhisper = true,
-                                prompt = prompt,
-                                humanRequest = ClocktowerHumanRequest.WhisperSay(
-                                    seat = speaker,
-                                    day = day,
-                                    phase = ClocktowerPhase.DAY_WHISPER,
-                                    partnerSeat = firstOther,
-                                    partnerName = firstOtherName,
-                                    roomDesc = roomDesc,
-                                ),
-                            )
-                            tableMutex.withLock {
-                                table = table.append(
-                                    ClocktowerMessage(
-                                        day = day, phase = ClocktowerPhase.DAY_WHISPER, seat = speaker,
-                                        kind = ClocktowerMsgKind.WHISPER, visibility = visibility,
-                                        text = reply.text, reasoning = reply.reasoning, usage = reply.usage, createdAt = clock(),
+                        var roomClosed = false
+                        for (turnRound in 1..WHISPER_ROOM_MAX_ROUNDS) {
+                            if (roomClosed) break
+                            for (idx in room.indices) {
+                                val speaker = room[idx]
+                                val snapshot = tableMutex.withLock { table }
+                                val others = room.filter { it != speaker }
+                                val othersNames = others.joinToString("、") { seatNum ->
+                                    "$seatNum 号「${snapshot.game.player(seatNum).name}」"
+                                }
+                                val firstOther = others.first()
+                                val firstOtherName = snapshot.game.player(firstOther).name
+                                val isSecondRound = turnRound >= WHISPER_ROOM_MAX_ROUNDS
+                                val prompt = buildWhisperRoomPrompt(
+                                    roomSize = room.size,
+                                    speakerIndex = idx,
+                                    turnRound = turnRound,
+                                    othersNames = othersNames,
+                                )
+                                val roomDesc = if (room.size >= 3) {
+                                    others.joinToString("、") { "${it}号" } + "（3人密室）"
+                                } else {
+                                    null
+                                }
+                                emitWhisperProgress(
+                                    note = "私聊 $roomTag · 第${turnRound}/${WHISPER_ROOM_MAX_ROUNDS}轮",
+                                    activeSeat = speaker,
+                                    activeSeats = room,
+                                )
+                                val reply = askFreeText(
+                                    snapshot, speaker, isWhisper = true,
+                                    prompt = prompt,
+                                    humanRequest = ClocktowerHumanRequest.WhisperSay(
+                                        seat = speaker,
+                                        day = day,
+                                        phase = ClocktowerPhase.DAY_WHISPER,
+                                        partnerSeat = firstOther,
+                                        partnerName = firstOtherName,
+                                        roomDesc = roomDesc,
+                                        turnRound = turnRound,
+                                        canEndRoom = isSecondRound,
                                     ),
                                 )
-                                onTranscript(table)
+                                if (isSecondRound && isWhisperEndSignal(reply.text)) {
+                                    roomClosed = true
+                                    break
+                                }
+                                tableMutex.withLock {
+                                    table = table.append(
+                                        ClocktowerMessage(
+                                            day = day, phase = ClocktowerPhase.DAY_WHISPER, seat = speaker,
+                                            kind = ClocktowerMsgKind.WHISPER, visibility = visibility,
+                                            text = reply.text, reasoning = reply.reasoning, usage = reply.usage, createdAt = clock(),
+                                        ),
+                                    )
+                                    onTranscript(table)
+                                }
                             }
                         }
                     } finally {
@@ -2044,9 +2057,11 @@ class ClocktowerDirector(
         add(ChatMessage.user(directive))
     }
 
-    private companion object {
+    companion object {
         private const val CONCLUDE_REASONING_CHARS = 1200
         private const val CONCLUDE_TIMEOUT_MS = 18_000L
+        const val WHISPER_ROOM_MAX_ROUNDS = 2
+        const val WHISPER_END_TOKEN = "【结束私聊】"
     }
 
     private fun ClocktowerTable.appendStoryteller(text: String): ClocktowerTable = append(
@@ -2143,4 +2158,42 @@ internal fun partitionVoteWaves(
         if (dependsOnOtherVote) wave2 += seat else wave1 += seat
     }
     return wave1 to wave2
+}
+
+private fun buildWhisperRoomPrompt(
+    roomSize: Int,
+    speakerIndex: Int,
+    turnRound: Int,
+    othersNames: String,
+): String {
+    if (turnRound >= ClocktowerDirector.WHISPER_ROOM_MAX_ROUNDS) {
+        val roomLabel = if (roomSize >= 3) "3 人密室" else "私聊密室"
+        return "${roomLabel}进入第 $turnRound/${ClocktowerDirector.WHISPER_ROOM_MAX_ROUNDS} 轮对话（每人最多两轮，聊完即关闭密室）。" +
+            "请针对 $othersNames 的发言补充追问或回应（35–80字）；若无需继续，只回复「${ClocktowerDirector.WHISPER_END_TOKEN}」即可直接结束并关闭本间密室。"
+    }
+    return when {
+        speakerIndex == 0 && roomSize >= 3 ->
+            "你正在和 $othersNames 进行 3 人私密悄悄话（密室外的人听不到，但参与者可能转述；本间密室最多每人两轮，完毕后关闭）。请说一句试探或交换信息的话（35–80字）。"
+        speakerIndex == 0 ->
+            "你正在和 $othersNames 进行私密悄悄话（旁人听不到，但对方可能转述；本间密室最多每人两轮，完毕后关闭）。请说一句试探或交换信息的话（35–80字）。"
+        roomSize >= 3 ->
+            "密室内 $othersNames 刚才已发言（密室外的人听不到；本间密室最多每人两轮）。请针对上述内容简洁回应一句（35–80字）。"
+        else ->
+            "$othersNames 刚在私聊中对你说了上述内容（旁人听不到；本间密室最多每人两轮）。请简洁回应一句（35–80字）。"
+    }
+}
+
+private val WHISPER_END_SIGNALS = setOf(
+    ClocktowerDirector.WHISPER_END_TOKEN,
+    "【结束】",
+    "[结束私聊]",
+    "[结束]",
+    "结束私聊",
+)
+
+internal fun isWhisperEndSignal(raw: String): Boolean {
+    val normalized = raw.trim()
+        .removeSurrounding("\"")
+        .trimEnd('。', '！', '!', '.', ' ')
+    return normalized in WHISPER_END_SIGNALS
 }
