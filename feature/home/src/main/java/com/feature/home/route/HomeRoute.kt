@@ -30,6 +30,8 @@ import com.feature.agent.route.AgentRoute
 import com.feature.home.contract.HomeScreen
 import com.feature.home.contract.HomeTab
 import com.feature.home.vm.HomeViewModel
+import com.feature.clocktower.route.ClocktowerRoute
+import com.feature.clocktower.store.ClocktowerStore
 import com.feature.room.contract.RoomScreen
 import com.feature.room.route.RoomRoute
 import com.feature.undercover.route.UndercoverRoute
@@ -69,6 +71,7 @@ fun HomeRoute(viewModel: HomeViewModel = viewModel()) {
     var selectedGame by rememberSaveable { mutableStateOf<String?>(null) }
     var werewolfLaunchSetupSignal by remember { mutableIntStateOf(0) }
     var undercoverLaunchSetupSignal by remember { mutableIntStateOf(0) }
+    var clocktowerLaunchSetupSignal by remember { mutableIntStateOf(0) }
     var showQuickCreateSheet by remember { mutableStateOf(false) }
 
     val context = LocalContext.current
@@ -76,15 +79,20 @@ fun HomeRoute(viewModel: HomeViewModel = viewModel()) {
     var werewolfTotalCount by remember { mutableIntStateOf(0) }
     var undercoverActiveCount by remember { mutableIntStateOf(0) }
     var undercoverTotalCount by remember { mutableIntStateOf(0) }
+    var clocktowerActiveCount by remember { mutableIntStateOf(0) }
+    var clocktowerTotalCount by remember { mutableIntStateOf(0) }
 
     LaunchedEffect(state.tab, selectedGame) {
         if (state.tab == HomeTab.WEREWOLF && selectedGame == null) {
             val ww = runCatching { WerewolfStore(context).summaries() }.getOrDefault(emptyList())
             val uc = runCatching { UndercoverStore(context).summaries() }.getOrDefault(emptyList())
+            val ct = runCatching { ClocktowerStore(context).summaries() }.getOrDefault(emptyList())
             werewolfTotalCount = ww.size
             werewolfActiveCount = ww.count { !it.finished }
             undercoverTotalCount = uc.size
             undercoverActiveCount = uc.count { !it.finished }
+            clocktowerTotalCount = ct.size
+            clocktowerActiveCount = ct.count { !it.finished }
         }
     }
 
@@ -135,6 +143,15 @@ fun HomeRoute(viewModel: HomeViewModel = viewModel()) {
                         selectedGame = "UNDERCOVER"
                         viewModel.selectTab(HomeTab.WEREWOLF)
                         undercoverLaunchSetupSignal++
+                    }
+                ),
+                UIActionSheetItem(
+                    label = "新开血染钟楼",
+                    onClick = {
+                        showQuickCreateSheet = false
+                        selectedGame = "CLOCKTOWER"
+                        viewModel.selectTab(HomeTab.WEREWOLF)
+                        clocktowerLaunchSetupSignal++
                     }
                 ),
             )
@@ -243,6 +260,15 @@ fun HomeRoute(viewModel: HomeViewModel = viewModel()) {
                         launchSetupSignal = undercoverLaunchSetupSignal,
                     )
 
+                    "CLOCKTOWER" -> ClocktowerRoute(
+                        onExit = {
+                            clocktowerLaunchSetupSignal = 0
+                            selectedGame = null
+                        },
+                        userAvatarPath = state.userAvatarPath,
+                        launchSetupSignal = clocktowerLaunchSetupSignal,
+                    )
+
                     else -> UIGamesHubPage(
                         userAvatarPath = state.userAvatarPath,
                         onPickUserAvatar = pickUserAvatar,
@@ -250,6 +276,8 @@ fun HomeRoute(viewModel: HomeViewModel = viewModel()) {
                         werewolfTotalCount = werewolfTotalCount,
                         undercoverActiveCount = undercoverActiveCount,
                         undercoverTotalCount = undercoverTotalCount,
+                        clocktowerActiveCount = clocktowerActiveCount,
+                        clocktowerTotalCount = clocktowerTotalCount,
                         onOpenWerewolf = {
                             werewolfLaunchSetupSignal = 0
                             selectedGame = "WEREWOLF"
@@ -265,6 +293,14 @@ fun HomeRoute(viewModel: HomeViewModel = viewModel()) {
                         onNewUndercover = {
                             undercoverLaunchSetupSignal++
                             selectedGame = "UNDERCOVER"
+                        },
+                        onOpenClocktower = {
+                            clocktowerLaunchSetupSignal = 0
+                            selectedGame = "CLOCKTOWER"
+                        },
+                        onNewClocktower = {
+                            clocktowerLaunchSetupSignal++
+                            selectedGame = "CLOCKTOWER"
                         },
                     )
                 }

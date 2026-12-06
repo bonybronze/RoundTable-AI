@@ -488,4 +488,22 @@ class WerewolfReviewMappingTest {
         assertEquals(1000 + 900 + 550, review.tokenTotal.input)
         assertEquals(200 + 100 + 90, review.tokenTotal.output)
     }
+
+    @Test
+    fun `复盘底牌附带当前牌桌全部角色技能介绍且逐席绑定技能`() {
+        val start = WerewolfGame.deal(
+            com.feature.werewolf.game.WerewolfBoards.configOf(com.feature.werewolf.game.WerewolfBoards.STANDARD_9),
+            roster(9),
+            Random(7),
+        )
+        val finished = playOut(start, Random(8))
+        val review = WerewolfUiState(table = WerewolfTable(game = finished), finished = true)
+            .toReview(humanSeat = null, avatars = emptyMap())!!
+
+        val allSeats = review.groups.flatMap { it.members }
+        assertTrue(allSeats.all { it.roleAbility.isNotBlank() })
+        val expectedRoles = finished.players.map { it.role.displayName }.distinct().toSet()
+        assertEquals(expectedRoles, review.roleAbilities.map { it.roleLabel }.toSet())
+        assertTrue(review.roleAbilities.all { it.ability.isNotBlank() })
+    }
 }

@@ -1,0 +1,824 @@
+package com.ui.clocktower
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.ui.clocktower.data.UIClocktowerApiState
+import com.ui.clocktower.data.UIClocktowerFriend
+import com.ui.clocktower.data.UIClocktowerOption
+import com.ui.common.UIAvatar
+import com.ui.common.pageInsetsBottom
+import com.ui.common.pageInsetsTop
+import com.ui.common.theme.UIActionBrush
+import com.ui.common.theme.UIBlobBlue
+import com.ui.common.theme.UIFieldFill
+import com.ui.common.theme.UIFriendBarCreateButtonText
+import com.ui.common.theme.UIFriendBarItemMetaColor
+import com.ui.common.theme.UIFriendBarItemSubtitleColor
+import com.ui.common.theme.UIFriendBarOnlineGreen
+import com.ui.common.theme.UIFriendBarRed
+import com.ui.common.theme.UIFriendBarTagTextBlue
+import com.ui.common.theme.UIFriendBarTitleColor
+import com.ui.common.theme.UIGlassStroke
+import com.ui.common.theme.UIGlassSurfaceStrong
+import com.ui.common.theme.UIGradientBackground
+import com.ui.common.theme.UIRadiusCard
+import com.ui.common.theme.UIRadiusControl
+import com.ui.common.theme.UISeparator
+import com.ui.common.theme.UITopBar
+import com.ui.common.theme.UIUnderlineTabItem
+import com.ui.common.theme.UIUnderlineTabs
+import com.ui.common.theme.uiCard
+import com.ui.common.theme.uiControl
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun UIClocktowerSetupScreen(
+    friends: List<UIClocktowerFriend>,
+    turnLimits: List<UIClocktowerOption>,
+    rolePreferences: List<UIClocktowerOption>,
+    distributionSummaryForCount: (Int) -> String,
+    probing: Boolean,
+    starting: Boolean,
+    speechOn: Boolean = true,
+    speechReady: Boolean = true,
+    personaOn: Boolean = true,
+    error: String?,
+    onBack: () -> Unit,
+    onProbeAll: () -> Unit,
+    onCancelStart: () -> Unit,
+    onDismissError: () -> Unit,
+    onSpeechChange: (Boolean) -> Unit = {},
+    onPersonaOnChange: (Boolean) -> Unit = {},
+    onStart: (
+        selectedFriendIds: List<String>,
+        humanPlays: Boolean,
+        turnLimitKey: String,
+        forcedRoleKey: String?,
+        customPrompt: String,
+    ) -> Unit,
+) {
+    var setupTab by rememberSaveable { mutableIntStateOf(0) }
+    var search by rememberSaveable { mutableStateOf("") }
+    var humanPlays by rememberSaveable { mutableStateOf(true) }
+    var selectedIds by rememberSaveable {
+        mutableStateOf(friends.take(6).map { it.id })
+    }
+    var limitKey by rememberSaveable { mutableStateOf("STANDARD") }
+    var rolePrefKey by rememberSaveable { mutableStateOf("RANDOM") }
+    var customPrompt by rememberSaveable { mutableStateOf("") }
+
+    val totalCount = selectedIds.size + if (humanPlays) 1 else 0
+    val countValid = totalCount in 5..12
+    val missing = (5 - totalCount).coerceAtLeast(0)
+    val failedCount = selectedIds.count { id ->
+        friends.firstOrNull { it.id == id }?.checkState == UIClocktowerApiState.FAILED
+    }
+    val visibleFriends = if (search.isBlank()) {
+        friends
+    } else {
+        friends.filter { f ->
+            f.name.contains(search, ignoreCase = true) ||
+                f.role.contains(search, ignoreCase = true) ||
+                f.modelLabel.contains(search, ignoreCase = true)
+        }
+    }
+
+    UIGradientBackground(modifier = Modifier.pageInsetsTop()) {
+        Column(modifier = Modifier.fillMaxSize()) {
+            UITopBar(title = "新开一局", subtitle = "暗流涌动", onBack = onBack) {
+                Text(
+                    text = when {
+                        missing > 0 -> "差 $missing 位"
+                        totalCount > 12 -> "超员"
+                        failedCount > 0 -> "$failedCount 个异常"
+                        else -> "已就绪"
+                    },
+                    modifier = Modifier.padding(end = 12.dp),
+                    fontSize = 13.sp,
+                    color = when {
+                        failedCount > 0 || totalCount > 12 -> UIFriendBarRed
+                        countValid -> UIFriendBarTagTextBlue
+                        else -> UIFriendBarItemSubtitleColor
+                    },
+                )
+            }
+
+            UIUnderlineTabs(
+                tabs = listOf(
+                    UIUnderlineTabItem("0", "组局"),
+                    UIUnderlineTabItem("1", "AI 与规则"),
+                ),
+                selectedKey = setupTab.toString(),
+                onSelect = { setupTab = it.toIntOrNull() ?: 0 },
+                modifier = Modifier.padding(horizontal = 18.dp, vertical = 8.dp),
+                horizontalSpacing = 24.dp,
+            )
+
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 16.dp)
+                    .padding(top = 4.dp, bottom = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(16.dp),
+            ) {
+                if (!error.isNullOrBlank()) {
+                    SetupErrorStrip(text = error, onDismiss = onDismissError)
+                }
+
+                if (setupTab == 0) {
+                    SetupSectionTitle(title = "参与方式", subtitle = "占 1 号位亲历魔典，或旁观纯 AI 暗流博弈")
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        SetupModeCard(
+                            title = "亲自参战",
+                            hint = "占 1 号位，含自由私聊、投票与技能行动",
+                            selected = humanPlays,
+                            modifier = Modifier.weight(1f),
+                            onClick = { humanPlays = true },
+                        )
+                        SetupModeCard(
+                            title = "上帝观战",
+                            hint = "纯 AI 博弈，实时俯瞰全部魔典与醉毒",
+                            selected = !humanPlays,
+                            modifier = Modifier.weight(1f),
+                            onClick = { humanPlays = false },
+                        )
+                    }
+
+                    // 席位预览条：对齐狼人杀圆圈席位预览
+                    val displayCount = maxOf(5, totalCount.coerceAtMost(12))
+                    val seatPreviews = buildList {
+                        if (humanPlays) add(SetupSeatPreview(isSelf = true, name = "我", avatarPath = null))
+                        selectedIds.forEach { id ->
+                            friends.firstOrNull { it.id == id }?.let { f ->
+                                add(SetupSeatPreview(isSelf = false, name = f.name, avatarPath = f.avatarPath))
+                            }
+                        }
+                        while (size < displayCount) {
+                            add(SetupSeatPreview(isSelf = false, name = null, avatarPath = null))
+                        }
+                    }
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.Bottom,
+                        ) {
+                            Text(
+                                text = "本局 $totalCount 席（5–12 人）",
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = UIFriendBarTitleColor,
+                            )
+                            Text(
+                                text = distributionSummaryForCount(totalCount.coerceIn(5, 12)),
+                                fontSize = 11.sp,
+                                color = UIFriendBarItemSubtitleColor,
+                            )
+                        }
+                        SetupSeatStrip(seats = seatPreviews)
+                    }
+
+                    if (humanPlays && rolePreferences.isNotEmpty()) {
+                        SetupSectionTitle(
+                            title = "我的身份",
+                            subtitle = "点击选定，再点一次恢复随机",
+                        )
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            rolePreferences.forEach { opt ->
+                                val selected = rolePrefKey == opt.key
+                                Text(
+                                    text = opt.label,
+                                    fontSize = 12.5.sp,
+                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                                    color = if (selected) Color.White else UIFriendBarTitleColor,
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(50))
+                                        .then(
+                                            if (selected) Modifier.background(UIActionBrush)
+                                            else Modifier
+                                                .background(UIGlassSurfaceStrong)
+                                                .border(0.75.dp, UIGlassStroke, RoundedCornerShape(50)),
+                                        )
+                                        .clickable {
+                                            rolePrefKey = if (selected && opt.key != "RANDOM") "RANDOM" else opt.key
+                                        }
+                                        .padding(horizontal = 13.dp, vertical = 7.dp),
+                                )
+                            }
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.Bottom,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        SetupSectionTitle(
+                            modifier = Modifier.weight(1f),
+                            title = "选人",
+                            subtitle = "已选 ${selectedIds.size} 位 AI（至多 ${if (humanPlays) 11 else 12} 位）",
+                        )
+                        Text(
+                            text = "全选",
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(50))
+                                .background(UIFieldFill)
+                                .border(0.75.dp, UIGlassStroke, RoundedCornerShape(50))
+                                .clickable {
+                                    val maxAi = if (humanPlays) 11 else 12
+                                    selectedIds = if (selectedIds.size >= minOf(friends.size, maxAi)) {
+                                        emptyList()
+                                    } else {
+                                        friends.take(maxAi).map { it.id }
+                                    }
+                                }
+                                .padding(horizontal = 11.dp, vertical = 5.dp),
+                            fontSize = 12.sp,
+                            color = UIFriendBarItemSubtitleColor,
+                        )
+                        Text(
+                            text = if (probing) "探活中…" else "探活",
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(50))
+                                .background(UIFriendBarTagTextBlue.copy(alpha = 0.12f))
+                                .clickable(enabled = !probing && !starting, onClick = onProbeAll)
+                                .padding(horizontal = 12.dp, vertical = 5.dp),
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = UIFriendBarTagTextBlue,
+                        )
+                    }
+
+                    SetupSearchField(value = search, onValueChange = { search = it })
+
+                    if (visibleFriends.isEmpty()) {
+                        Text(
+                            text = if (friends.isEmpty()) "还没有 AI 好友，请先在首页创建好友" else "没有匹配的好友",
+                            fontSize = 13.sp,
+                            color = UIFriendBarItemSubtitleColor,
+                        )
+                    } else {
+                        val maxAi = if (humanPlays) 11 else 12
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .uiCard(shape = RoundedCornerShape(UIRadiusCard))
+                                .padding(vertical = 4.dp),
+                        ) {
+                            visibleFriends.forEachIndexed { idx, friend ->
+                                if (idx > 0) {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 14.dp)
+                                            .height(0.6.dp)
+                                            .background(UISeparator),
+                                    )
+                                }
+                                val picked = friend.id in selectedIds
+                                val enabled = picked || selectedIds.size < maxAi
+                                SetupFriendRow(
+                                    friend = friend,
+                                    checked = picked,
+                                    enabled = enabled,
+                                    onClick = {
+                                        selectedIds = if (picked) {
+                                            selectedIds - friend.id
+                                        } else if (selectedIds.size < maxAi) {
+                                            selectedIds + friend.id
+                                        } else {
+                                            selectedIds
+                                        }
+                                    },
+                                )
+                            }
+                        }
+                    }
+                } else {
+                    SetupSectionTitle(
+                        title = "单步思考时限",
+                        subtitle = "超时会催促模型直接出结果，避免卡住桌面节奏",
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        turnLimits.forEach { opt ->
+                            val selected = opt.key == limitKey
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clip(RoundedCornerShape(UIRadiusControl))
+                                    .background(
+                                        if (selected) UIFriendBarCreateButtonText.copy(alpha = 0.10f)
+                                        else UIGlassSurfaceStrong,
+                                    )
+                                    .border(
+                                        width = if (selected) 1.5.dp else 0.75.dp,
+                                        color = if (selected) UIFriendBarCreateButtonText.copy(alpha = 0.50f) else UIGlassStroke,
+                                        shape = RoundedCornerShape(UIRadiusControl),
+                                    )
+                                    .clickable { limitKey = opt.key }
+                                    .padding(horizontal = 6.dp, vertical = 10.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text(
+                                    text = opt.label.substringBefore(" "),
+                                    fontSize = 13.sp,
+                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                    color = if (selected) UIFriendBarCreateButtonText else UIFriendBarTitleColor,
+                                    maxLines = 1,
+                                )
+                            }
+                        }
+                    }
+
+                    SetupSectionTitle(
+                        title = "本局要求与氛围（可选）",
+                        subtitle = "追加到所有 AI 玩家的开局系统提示中",
+                    )
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .uiControl(shape = RoundedCornerShape(UIRadiusControl))
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                    ) {
+                        if (customPrompt.isEmpty()) {
+                            Text(
+                                text = "例如：第一天鼓励积极私聊换身份、发言更口语化一些",
+                                fontSize = 13.sp,
+                                color = UIFriendBarItemMetaColor,
+                            )
+                        }
+                        BasicTextField(
+                            value = customPrompt,
+                            onValueChange = { customPrompt = it },
+                            textStyle = TextStyle(fontSize = 13.5.sp, lineHeight = 20.sp, color = UIFriendBarTitleColor),
+                            cursorBrush = SolidColor(UIFriendBarTagTextBlue),
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
+
+                    ClocktowerSetupSwitchCard(
+                        title = "带入人设",
+                        subtitle = "开启后将好友性格与说话风格传入对局；关闭则不传人设",
+                        checked = personaOn,
+                        onCheckedChange = onPersonaOnChange,
+                    )
+
+                    ClocktowerSetupSwitchCard(
+                        title = "朗读发言",
+                        subtitle = if (speechReady) {
+                            "公开发言与说书人公告按不同角色声线自动朗读"
+                        } else {
+                            "语音引擎未就绪，打开将重试初始化"
+                        },
+                        checked = speechOn,
+                        onCheckedChange = onSpeechChange,
+                    )
+                }
+                Spacer(Modifier.height(4.dp))
+            }
+
+            SetupStartBar(
+                canStart = countValid,
+                missing = missing,
+                starting = starting,
+                nextStep = setupTab == 0 && !countValid,
+                onNext = { setupTab = 1 },
+                onStart = {
+                    onStart(
+                        selectedIds,
+                        humanPlays,
+                        limitKey,
+                        rolePrefKey.takeIf { it != "RANDOM" },
+                        customPrompt,
+                    )
+                },
+                onCancelStart = onCancelStart,
+            )
+        }
+    }
+}
+
+private data class SetupSeatPreview(
+    val isSelf: Boolean,
+    val name: String?,
+    val avatarPath: String?,
+)
+
+@Composable
+private fun SetupSeatStrip(seats: List<SetupSeatPreview>) {
+    val diameter = if (seats.size >= 11) 24.dp else if (seats.size >= 9) 27.dp else 30.dp
+    val emptySeatColor = UIFriendBarItemSubtitleColor.copy(alpha = 0.35f)
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .uiCard(shape = RoundedCornerShape(UIRadiusControl))
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        seats.forEach { seat ->
+            if (seat.name == null) {
+                Box(
+                    modifier = Modifier
+                        .size(diameter)
+                        .drawBehind {
+                            drawCircle(
+                                color = emptySeatColor,
+                                radius = size.minDimension / 2f - 1.dp.toPx(),
+                                style = Stroke(
+                                    width = 1.2.dp.toPx(),
+                                    pathEffect = PathEffect.dashPathEffect(floatArrayOf(4.dp.toPx(), 4.dp.toPx())),
+                                ),
+                            )
+                        },
+                )
+            } else {
+                Box(
+                    modifier = Modifier
+                        .size(diameter)
+                        .then(
+                            if (seat.isSelf) Modifier.border(2.dp, UIFriendBarCreateButtonText, CircleShape)
+                            else Modifier,
+                        ),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    UIAvatar(
+                        name = seat.name,
+                        avatarPath = seat.avatarPath,
+                        size = if (seat.isSelf) diameter - 4.dp else diameter,
+                        shape = CircleShape,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SetupSectionTitle(
+    title: String,
+    subtitle: String,
+    modifier: Modifier = Modifier,
+) {
+    Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Text(
+            text = title,
+            fontSize = 15.sp,
+            fontWeight = FontWeight.SemiBold,
+            color = UIFriendBarTitleColor,
+        )
+        if (subtitle.isNotBlank()) {
+            Text(
+                text = subtitle,
+                fontSize = 11.5.sp,
+                color = UIFriendBarItemSubtitleColor,
+            )
+        }
+    }
+}
+
+@Composable
+private fun SetupModeCard(
+    title: String,
+    hint: String,
+    selected: Boolean,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit,
+) {
+    Column(
+        modifier = modifier
+            .clip(RoundedCornerShape(UIRadiusControl))
+            .background(if (selected) UIFriendBarCreateButtonText.copy(alpha = 0.08f) else UIGlassSurfaceStrong)
+            .border(
+                width = if (selected) 1.5.dp else 0.75.dp,
+                color = if (selected) UIFriendBarCreateButtonText.copy(alpha = 0.45f) else UIGlassStroke,
+                shape = RoundedCornerShape(UIRadiusControl),
+            )
+            .clickable(onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        Text(
+            text = title,
+            fontSize = 14.sp,
+            fontWeight = FontWeight.SemiBold,
+            color = if (selected) UIFriendBarCreateButtonText else UIFriendBarTitleColor,
+        )
+        Text(
+            text = hint,
+            fontSize = 11.sp,
+            lineHeight = 15.sp,
+            color = UIFriendBarItemSubtitleColor,
+        )
+    }
+}
+
+@Composable
+private fun SetupSearchField(value: String, onValueChange: (String) -> Unit) {
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .uiControl(shape = RoundedCornerShape(50))
+            .background(UIFieldFill)
+            .padding(horizontal = 16.dp, vertical = 9.dp),
+    ) {
+        if (value.isEmpty()) {
+            Text(
+                text = "搜索昵称 / 角色 / 模型",
+                fontSize = 13.sp,
+                color = UIFriendBarItemSubtitleColor.copy(alpha = 0.7f),
+            )
+        }
+        BasicTextField(
+            value = value,
+            onValueChange = onValueChange,
+            modifier = Modifier.fillMaxWidth(),
+            singleLine = true,
+            textStyle = TextStyle(fontSize = 13.sp, color = UIFriendBarTitleColor),
+            cursorBrush = SolidColor(UIFriendBarCreateButtonText),
+        )
+    }
+}
+
+@Composable
+private fun SetupFriendRow(
+    friend: UIClocktowerFriend,
+    checked: Boolean,
+    enabled: Boolean,
+    onClick: () -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .alpha(if (enabled) 1f else 0.45f)
+            .clickable(enabled = enabled, onClick = onClick)
+            .padding(horizontal = 14.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        UIAvatar(name = friend.name, avatarPath = friend.avatarPath, size = 36.dp, shape = CircleShape)
+        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(
+                    text = friend.name,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = UIFriendBarTitleColor,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                if (friend.role.isNotBlank()) {
+                    Text(
+                        text = friend.role,
+                        fontSize = 11.sp,
+                        color = UIFriendBarItemMetaColor,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+            Text(
+                text = friend.modelLabel,
+                fontSize = 11.5.sp,
+                color = UIFriendBarItemSubtitleColor,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        val stateLabel = when (friend.checkState) {
+            UIClocktowerApiState.OK -> "连通" to UIFriendBarOnlineGreen
+            UIClocktowerApiState.FAILED -> "异常" to UIFriendBarRed
+            UIClocktowerApiState.CHECKING -> "探活" to UIFriendBarTagTextBlue
+            UIClocktowerApiState.UNCHECKED -> null
+        }
+        stateLabel?.let { (label, color) ->
+            Text(
+                text = label,
+                fontSize = 10.5.sp,
+                fontWeight = FontWeight.Medium,
+                color = color,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(50))
+                    .background(color.copy(alpha = 0.12f))
+                    .padding(horizontal = 7.dp, vertical = 2.dp),
+            )
+        }
+        Box(
+            modifier = Modifier
+                .size(22.dp)
+                .clip(CircleShape)
+                .background(if (checked) UIFriendBarCreateButtonText else Color.Transparent)
+                .border(
+                    width = if (checked) 0.dp else 1.2.dp,
+                    color = if (checked) Color.Transparent else UIGlassStroke,
+                    shape = CircleShape,
+                ),
+            contentAlignment = Alignment.Center,
+        ) {
+            if (checked) {
+                Icon(
+                    imageVector = Icons.Filled.Check,
+                    contentDescription = null,
+                    tint = Color.White,
+                    modifier = Modifier.size(14.dp),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun SetupErrorStrip(text: String, onDismiss: () -> Unit) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(UIRadiusControl))
+            .background(UIFriendBarRed.copy(alpha = 0.08f))
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(text = text, modifier = Modifier.weight(1f), fontSize = 12.sp, color = UIFriendBarRed)
+        Text(
+            text = "知道了",
+            modifier = Modifier
+                .clip(RoundedCornerShape(50))
+                .clickable(onClick = onDismiss)
+                .padding(horizontal = 8.dp, vertical = 2.dp),
+            fontSize = 12.sp,
+            fontWeight = FontWeight.Medium,
+            color = UIFriendBarRed,
+        )
+    }
+}
+
+@Composable
+private fun SetupStartBar(
+    canStart: Boolean,
+    missing: Int,
+    starting: Boolean,
+    nextStep: Boolean,
+    onNext: () -> Unit,
+    onStart: () -> Unit,
+    onCancelStart: () -> Unit,
+) {
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 12.dp, vertical = 6.dp)
+            .uiCard(shape = RoundedCornerShape(UIRadiusCard), elevation = 12.dp)
+            .pageInsetsBottom()
+            .padding(horizontal = 10.dp, vertical = 6.dp),
+    ) {
+        val enabled = canStart || starting || nextStep
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(48.dp)
+                .shadow(
+                    elevation = if (enabled) 10.dp else 0.dp,
+                    shape = RoundedCornerShape(UIRadiusControl),
+                    clip = false,
+                    ambientColor = UIBlobBlue,
+                    spotColor = UIBlobBlue,
+                )
+                .clip(RoundedCornerShape(UIRadiusControl))
+                .then(
+                    if (enabled) Modifier.background(UIActionBrush)
+                    else Modifier.background(UIFriendBarItemMetaColor.copy(alpha = 0.28f)),
+                )
+                .clickable(enabled = enabled) {
+                    when {
+                        starting -> onCancelStart()
+                        nextStep -> onNext()
+                        else -> onStart()
+                    }
+                },
+            contentAlignment = Alignment.Center,
+        ) {
+            if (starting) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    CircularProgressIndicator(
+                        strokeWidth = 2.dp,
+                        color = Color.White,
+                        modifier = Modifier.size(16.dp),
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        text = "探活并初始化魔典中…（点击取消）",
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = Color.White,
+                    )
+                }
+            } else {
+                Text(
+                    text = when {
+                        missing > 0 -> "还差 $missing 人开局（5–12 人）"
+                        !canStart -> "人数超出 12 人上限"
+                        else -> "进入《暗流涌动》"
+                    },
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = Color.White,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ClocktowerSetupSwitchCard(
+    title: String,
+    subtitle: String,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .uiCard(shape = RoundedCornerShape(UIRadiusCard))
+            .padding(horizontal = 14.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = title,
+                fontSize = 14.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = UIFriendBarTitleColor,
+            )
+            Text(
+                text = subtitle,
+                fontSize = 11.5.sp,
+                color = UIFriendBarItemSubtitleColor,
+            )
+        }
+        Spacer(Modifier.width(10.dp))
+        Switch(
+            checked = checked,
+            onCheckedChange = onCheckedChange,
+            colors = SwitchDefaults.colors(
+                checkedThumbColor = Color.White,
+                checkedTrackColor = UIFriendBarTagTextBlue,
+            ),
+        )
+    }
+}

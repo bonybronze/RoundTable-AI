@@ -1,0 +1,213 @@
+package com.feature.clocktower.engine
+
+import com.core.table.TablePacing
+import com.core.table.TableRetryCoordinator
+import com.core.table.TableTurnLimit
+import com.feature.clocktower.game.ClocktowerPlayer
+import com.feature.clocktower.game.ClocktowerRole
+import com.feature.clocktower.game.ClocktowerSeatProfile
+import com.feature.clocktower.game.ClocktowerSetupRules
+import com.feature.clocktower.store.ClocktowerGameStore
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import java.util.UUID
+import kotlin.random.Random
+
+data class ClocktowerUiState(
+    val gameId: String? = null,
+    val table: ClocktowerTable? = null,
+    val progress: ClocktowerProgress? = null,
+    val live: ClocktowerLive? = null,
+    val humanRequest: ClocktowerHumanRequest? = null,
+    val customPrompt: String? = null,
+    val limitName: String = "STANDARD",
+    val running: Boolean = false,
+    val finished: Boolean = false,
+    val error: String? = null,
+)
+
+class ClocktowerController(
+    private val store: ClocktowerGameStore,
+    private val agentsFor: (ClocktowerPlayer) -> ClocktowerSeatAgent,
+    private val random: Random = Random.Default,
+    private val clock: () -> Long = System::currentTimeMillis,
+    val pacing: TablePacing = TablePacing(),
+    private val awaitSpeechCatchUp: suspend (ClocktowerTable) -> Unit = {},
+) {
+    private val _state = MutableStateFlow(ClocktowerUiState())
+    val state: StateFlow<ClocktowerUiState> = _state.asStateFlow()
+
+    val retryCoordinator = TableRetryCoordinator()
+    val liveControls = ClocktowerLiveControls()
+
+    private var createdAt: Long = 0L
+
+    fun closeTable() {
+        retryCoordinator.cancelAll()
+        liveControls.reset()
+        _state.value = ClocktowerUiState()
+    }
+
+    suspend fun startNew(
+        roster: List<ClocktowerSeatProfile>,
+        limitName: String = "STANDARD",
+        customPrompt: String? = null,
+        forcedHumanRole: ClocktowerRole? = null,
+    ) {
+        val dealt = ClocktowerSetupRules.deal(roster, random, forcedHumanRole)
+        val game = com.feature.clocktower.game.ClocktowerGame(
+            players = dealt.players,
+            demonBluffs = dealt.demonBluffs,
+            redHerringSeat = dealt.redHerringSeat,
+        )
+        val table = ClocktowerTable(game = game)
+        val id = UUID.randomUUID().toString()
+        createdAt = clock()
+        liveControls.reset()
+        pacing.reset(limitFromName(limitName))
+        store.save(id, table, createdAt, customPrompt, limitName, pacing.allThinkingOff)
+        _state.value = ClocktowerUiState(
+            gameId = id,
+            table = table,
+            customPrompt = customPrompt,
+            limitName = limitName,
+            running = true,
+            finished = false,
+        )
+        runLoop(id, table, customPrompt, limitName)
+    }
+
+    suspend fun resume(id: String): Boolean {
+        val snap = store.load(id) ?: return false
+        val summary = store.summaries().firstOrNull { it.id == id }
+        createdAt = summary?.createdAt ?: clock()
+        liveControls.reset()
+        pacing.restore(limitFromName(snap.limitName), snap.thinkingOff)
+        _state.value = ClocktowerUiState(
+            gameId = id,
+            table = snap.table,
+            customPrompt = snap.customPrompt,
+            limitName = snap.limitName,
+            running = !snap.table.game.isFinished,
+            finished = snap.table.game.isFinished,
+        )
+        if (!snap.table.game.isFinished) {
+            runLoop(id, snap.table, snap.customPrompt, snap.limitName)
+        }
+        return true
+    }
+
+    fun setLimit(limitName: String) {
+        pacing.setLimit(limitFromName(limitName))
+        _state.update { it.copy(limitName = limitName) }
+    }
+
+    suspend fun updateLimitAndSave(limitName: String) {
+        setLimit(limitName)
+        val cur = _state.value
+        val id = cur.gameId ?: return
+        val t = cur.table ?: return
+        store.save(id, t, createdAt, cur.customPrompt, limitName, pacing.allThinkingOff)
+    }
+
+    suspend fun setSeatThinking(seat: Int, on: Boolean) {
+        pacing.setThinking(seat, on)
+        val cur = _state.value
+        val id = cur.gameId ?: return
+        val t = cur.table ?: return
+        store.save(id, t, createdAt, cur.customPrompt, cur.limitName, pacing.allThinkingOff)
+    }
+
+    suspend fun swapSeatAndResume(newTable: ClocktowerTable) {
+        val cur = _state.value
+        val id = cur.gameId ?: return
+        if (newTable.game.isFinished) return
+        liveControls.reset()
+        store.save(id, newTable, createdAt, cur.customPrompt, cur.limitName, pacing.allThinkingOff)
+        _state.update {
+            it.copy(
+                table = newTable,
+                progress = null,
+                live = null,
+                humanRequest = null,
+                running = true,
+                finished = false,
+                error = null,
+            )
+        }
+        runLoop(id, newTable, cur.customPrompt, cur.limitName)
+    }
+
+    fun nudgeThinking() = pacing.nudge()
+
+    private suspend fun runLoop(
+        id: String,
+        initial: ClocktowerTable,
+        customPrompt: String?,
+        limitName: String,
+    ) {
+        val agents = initial.game.players.associate { p -> p.seat to agentsFor(p) }
+        val director = ClocktowerDirector(
+            agents = agents,
+            random = random,
+            clock = clock,
+            pacing = pacing,
+            customPrompt = customPrompt,
+            controls = liveControls,
+            onProgress = { progress ->
+                _state.update { it.copy(progress = progress) }
+            },
+            onTranscript = { t ->
+                _state.update { it.copy(table = t) }
+            },
+            onLive = { live ->
+                _state.update { it.copy(live = live) }
+            },
+            onHumanRequest = { req ->
+                _state.update { it.copy(humanRequest = req) }
+            },
+            awaitSpeechCatchUp = awaitSpeechCatchUp,
+        )
+        try {
+            val endTable = director.play(initial) { updated ->
+                store.save(id, updated, createdAt, customPrompt, limitName, pacing.allThinkingOff)
+                _state.update { it.copy(table = updated, finished = updated.game.isFinished) }
+            }
+            store.save(id, endTable, createdAt, customPrompt, limitName, pacing.allThinkingOff)
+            _state.update {
+                it.copy(
+                    table = endTable,
+                    progress = null,
+                    live = null,
+                    humanRequest = null,
+                    running = false,
+                    finished = true,
+                )
+            }
+        } catch (ce: CancellationException) {
+            _state.update { it.copy(running = false, live = null, humanRequest = null) }
+            throw ce
+        } catch (t: Throwable) {
+            _state.update {
+                it.copy(
+                    running = false,
+                    live = null,
+                    humanRequest = null,
+                    error = t.message ?: t::class.simpleName ?: "请求失败",
+                )
+            }
+        }
+    }
+
+    companion object {
+        fun limitFromName(name: String): TableTurnLimit = when (name) {
+            "FAST" -> TableTurnLimit.FAST
+            "RELAXED" -> TableTurnLimit.RELAXED
+            "UNLIMITED" -> TableTurnLimit.UNLIMITED
+            else -> TableTurnLimit.STANDARD
+        }
+    }
+}

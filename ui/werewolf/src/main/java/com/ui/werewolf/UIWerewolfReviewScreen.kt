@@ -14,18 +14,22 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -41,6 +45,8 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import com.ui.common.UIAvatar
 import com.ui.common.pageInsetsBottom
 import com.ui.common.pageInsetsTop
@@ -51,9 +57,11 @@ import com.ui.common.theme.UIGlassStroke
 import com.ui.common.theme.UIGlassSurfaceStrong
 import com.ui.common.theme.UIGradientBackground
 import com.ui.common.theme.UIIsDarkTheme
+import com.ui.common.theme.UIIsStarryTheme
 import com.ui.common.theme.UIRadiusCard
 import com.ui.common.theme.UIRadiusControl
 import com.ui.common.theme.UISeparator
+import com.ui.common.theme.UIShadowSoft
 import com.ui.common.theme.UITopBar
 import com.ui.common.theme.UIUnderlineTabItem
 import com.ui.common.theme.UIUnderlineTabs
@@ -69,6 +77,7 @@ import com.ui.werewolf.data.UIWerewolfNightReport
 import com.ui.werewolf.data.UIWerewolfNightDetail
 import com.ui.werewolf.data.UIWerewolfReview
 import com.ui.werewolf.data.UIWerewolfRevealedSeat
+import com.ui.werewolf.data.UIWerewolfRoleAbility
 import com.ui.werewolf.data.UIWerewolfRoleGroup
 import com.ui.werewolf.data.UIWerewolfSpeechLine
 import com.ui.werewolf.data.bubbleStyle
@@ -135,7 +144,9 @@ fun UIWerewolfReviewScreen(
     var reviewTab by rememberSaveable { mutableIntStateOf(0) }
     var godView by rememberSaveable { mutableStateOf(false) }
     var filterSeat by rememberSaveable { mutableStateOf<Int?>(null) }
+    var inspectingSeat by remember { mutableStateOf<UIWerewolfRevealedSeat?>(null) }
     val allSeats = review.groups.flatMap { it.members }.sortedBy { it.seat }
+    val seatLookup = remember(allSeats) { allSeats.associateBy { it.seat } }
     val dialogueDays = review.dialogues.mapNotNull { day ->
         val base = if (godView) day.lines else day.open
         val filtered = if (filterSeat == null) base else base.filter { it.seat == filterSeat }
@@ -201,9 +212,26 @@ fun UIWerewolfReviewScreen(
                             item { WolfStyleReviewCard(card) }
                         }
 
-                        item { SectionTitle(title = "底牌", hint = "") }
+                        item { SectionTitle(title = "底牌", hint = "点击头像看技能与全部发言") }
                         review.groups.forEach { group ->
-                            item(key = "group-${group.title}") { RoleGroupCard(group) }
+                            item(key = "group-${group.title}") {
+                                RoleGroupCard(
+                                    group = group,
+                                    onSeatClick = { inspectingSeat = it },
+                                )
+                            }
+                        }
+
+                        if (review.roleAbilities.isNotEmpty()) {
+                            item(key = "board-abilities-title") {
+                                SectionTitle(
+                                    title = "本局角色技能介绍",
+                                    hint = "共 ${review.roleAbilities.size} 种身份",
+                                )
+                            }
+                            item(key = "board-abilities-card") {
+                                BoardRoleAbilitiesCard(review.roleAbilities)
+                            }
                         }
 
                         if (review.incomplete) {
@@ -303,6 +331,7 @@ fun UIWerewolfReviewScreen(
                                         lines = filteredLines,
                                         showSecret = godView,
                                         defaultExpanded = filterSeat != null,
+                                        onSeatClick = { seatNum -> inspectingSeat = seatLookup[seatNum] },
                                     )
                                 }
                             }
@@ -331,6 +360,17 @@ fun UIWerewolfReviewScreen(
                         action()
                     }
                 },
+            )
+        }
+
+        inspectingSeat?.let { target ->
+            val groupKind = review.groups.firstOrNull { g -> g.members.any { it.seat == target.seat } }?.kind
+                ?: UIWerewolfGroupKind.VILLAGER
+            WerewolfReviewSeatDialog(
+                seat = target,
+                groupKind = groupKind,
+                review = review,
+                onDismiss = { inspectingSeat = null },
             )
         }
     }
@@ -641,7 +681,10 @@ private fun SectionTitle(title: String, hint: String? = null) {
 // ---------------------------------------------------------------------------
 
 @Composable
-private fun RoleGroupCard(group: UIWerewolfRoleGroup) {
+private fun RoleGroupCard(
+    group: UIWerewolfRoleGroup,
+    onSeatClick: (UIWerewolfRevealedSeat) -> Unit,
+) {
     val accent = when (group.kind) {
         UIWerewolfGroupKind.WOLF -> WolfRed
         UIWerewolfGroupKind.GOD -> GodBlue
@@ -687,23 +730,29 @@ private fun RoleGroupCard(group: UIWerewolfRoleGroup) {
             } else {
                 Spacer(Modifier.height(6.dp))
             }
-            RevealedSeatRow(seat = seat, accent = accent)
+            RevealedSeatRow(seat = seat, accent = accent, onClick = { onSeatClick(seat) })
         }
     }
 }
 
 @Composable
-private fun RevealedSeatRow(seat: UIWerewolfRevealedSeat, accent: Color) {
+private fun RevealedSeatRow(
+    seat: UIWerewolfRevealedSeat,
+    accent: Color,
+    onClick: () -> Unit,
+) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
+            .clip(RoundedCornerShape(8.dp))
+            .clickable(onClick = onClick)
             .padding(vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         UIAvatar(
             name = seat.name,
             avatarPath = seat.avatarPath,
-            size = 28.dp,
+            size = 30.dp,
             shape = CircleShape
         )
         Spacer(Modifier.width(9.dp))
@@ -737,11 +786,24 @@ private fun RevealedSeatRow(seat: UIWerewolfRevealedSeat, accent: Color) {
                     seat.fate?.let { append(" · ").append(it) }
                 },
                 modifier = Modifier.padding(top = 1.dp),
-                fontSize = 10.sp,
-                color = if (seat.alive) ReviewDim else ReviewDim.copy(alpha = 0.8f)
+                fontSize = 10.5.sp,
+                fontWeight = FontWeight.Medium,
+                color = accent.copy(alpha = 0.9f),
             )
+            if (seat.roleAbility.isNotBlank()) {
+                Text(
+                    text = seat.roleAbility,
+                    modifier = Modifier.padding(top = 2.dp),
+                    fontSize = 10.5.sp,
+                    lineHeight = 15.sp,
+                    color = ReviewDim,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
         }
         if (seat.votes > 0) {
+            Spacer(Modifier.width(6.dp))
             Text(
                 text = "${seat.votes} 票",
                 fontSize = 10.sp,
@@ -1040,7 +1102,7 @@ private fun NightDetailCard(detail: UIWerewolfNightDetail) {
                 color = GodBlue
             )
             if (expanded) {
-                detail.lines.forEach { line ->
+                detail.lines.forEachIndexed { idx, line ->
                     val style = bubbleStyle(line.kind, night = UIIsDarkTheme)
                     UIWerewolfBubble(
                         style = style,
@@ -1071,6 +1133,13 @@ private fun NightDetailCard(detail: UIWerewolfNightDetail) {
                             lineHeight = 16.sp,
                             color = ReviewBody
                         )
+                        if (line.reasoning.isNotBlank()) {
+                            Spacer(Modifier.height(4.dp))
+                            ReviewThought(
+                                reasoning = line.reasoning,
+                                stateKey = "night-${detail.day}-$idx-${line.seat ?: 0}",
+                            )
+                        }
                     }
                 }
             }
@@ -1263,6 +1332,7 @@ private fun DialogueDayCard(
     lines: List<UIWerewolfSpeechLine>,
     showSecret: Boolean,
     defaultExpanded: Boolean = false,
+    onSeatClick: ((Int) -> Unit)? = null,
 ) {
     var expanded by rememberSaveable(day.day, defaultExpanded) { mutableStateOf(defaultExpanded) }
 
@@ -1316,7 +1386,13 @@ private fun DialogueDayCard(
 
         if (expanded) {
             Spacer(Modifier.height(4.dp))
-            lines.forEach { line -> DialogueLine(line) }
+            lines.forEachIndexed { idx, line ->
+                DialogueLine(
+                    line = line,
+                    thoughtKey = "day-${day.day}-$idx-${line.seat ?: 0}-${line.label}",
+                    onSeatClick = onSeatClick,
+                )
+            }
         }
     }
 }
@@ -1420,7 +1496,11 @@ private fun SeatFilterPill(
  * 而夜里的话解释了白天的一切。混在一列里读，三句就分不清了。
  */
 @Composable
-private fun DialogueLine(line: UIWerewolfSpeechLine) {
+private fun DialogueLine(
+    line: UIWerewolfSpeechLine,
+    thoughtKey: Any = line.speaker + line.label + line.text.hashCode(),
+    onSeatClick: ((Int) -> Unit)? = null,
+) {
     val kind = line.kind
     if (kind == UIWerewolfBubbleKind.BROADCAST || line.seat == null) {
         Text(
@@ -1454,7 +1534,16 @@ private fun DialogueLine(line: UIWerewolfSpeechLine) {
                 name = line.speaker,
                 avatarPath = line.avatarPath,
                 size = 20.dp,
-                shape = CircleShape
+                shape = CircleShape,
+                modifier = Modifier
+                    .clip(CircleShape)
+                    .then(
+                        if (onSeatClick != null) {
+                            Modifier.clickable { onSeatClick(line.seat) }
+                        } else {
+                            Modifier
+                        },
+                    ),
             )
             Spacer(Modifier.width(6.dp))
             Text(
@@ -1489,7 +1578,7 @@ private fun DialogueLine(line: UIWerewolfSpeechLine) {
         }
         if (line.reasoning.isNotBlank()) {
             Spacer(Modifier.height(5.dp))
-            ReviewThought(reasoning = line.reasoning)
+            ReviewThought(reasoning = line.reasoning, stateKey = thoughtKey)
         }
     }
 }
@@ -1502,8 +1591,11 @@ private fun DialogueLine(line: UIWerewolfSpeechLine) {
  * 想看的人自己点开——多半是想验证「他嘴上说一套、心里想的是另一套」。
  */
 @Composable
-private fun ReviewThought(reasoning: String) {
-    var expanded by rememberSaveable { mutableStateOf(false) }
+private fun ReviewThought(
+    reasoning: String,
+    stateKey: Any = reasoning.hashCode(),
+) {
+    var expanded by rememberSaveable(stateKey) { mutableStateOf(false) }
     val style = bubbleStyle(UIWerewolfBubbleKind.THOUGHT, night = UIIsDarkTheme)
 
     // 虚线框：这是「他说出口的话之外的东西」，实线框会和发言气泡混在一起
@@ -1523,7 +1615,7 @@ private fun ReviewThought(reasoning: String) {
             BubbleTag(text = style.tag, accent = style.accent)
             Spacer(Modifier.width(6.dp))
             Text(
-                text = if (expanded) "收起" else "展开",
+                text = if (expanded) "隐藏" else "展开",
                 modifier = Modifier.weight(1f),
                 fontSize = 9.sp,
                 color = ReviewDim
@@ -1557,15 +1649,208 @@ private fun RoleTag(text: String, kind: UIWerewolfGroupKind?) {
     Text(
         text = text,
         modifier = Modifier
-            .padding(start = 4.dp)
+            .padding(start = 5.dp)
             .clip(RoundedCornerShape(4.dp))
-            .background(color.copy(alpha = 0.10f))
-            .padding(horizontal = 4.dp, vertical = 1.dp),
-        fontSize = 9.sp,
+            .background(color.copy(alpha = 0.12f))
+            .border(0.6.dp, color.copy(alpha = 0.32f), RoundedCornerShape(4.dp))
+            .padding(horizontal = 5.dp, vertical = 1.dp),
+        fontSize = 9.5.sp,
+        fontWeight = FontWeight.Medium,
         lineHeight = 12.sp,
         color = color,
         maxLines = 1
     )
+}
+
+@Composable
+private fun BoardRoleAbilitiesCard(abilities: List<UIWerewolfRoleAbility>) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .uiCard(shape = RoundedCornerShape(UIRadiusCard), elevation = 6.dp)
+            .padding(horizontal = 14.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        abilities.forEachIndexed { idx, item ->
+            if (idx > 0) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(0.5.dp)
+                        .background(UISeparator),
+                )
+            }
+            val accent = when (item.kind) {
+                UIWerewolfGroupKind.WOLF -> WolfRed
+                UIWerewolfGroupKind.GOD -> GodBlue
+                UIWerewolfGroupKind.VILLAGER -> VillagerGray
+            }
+            Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Box(
+                        modifier = Modifier
+                            .size(6.dp)
+                            .background(accent, CircleShape),
+                    )
+                    Text(
+                        text = item.roleLabel,
+                        fontSize = 12.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = accent,
+                    )
+                }
+                Text(
+                    text = item.ability,
+                    fontSize = 11.5.sp,
+                    lineHeight = 16.5.sp,
+                    color = ReviewBody,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun WerewolfReviewSeatDialog(
+    seat: UIWerewolfRevealedSeat,
+    groupKind: UIWerewolfGroupKind,
+    review: UIWerewolfReview,
+    onDismiss: () -> Unit,
+) {
+    val accent = when (groupKind) {
+        UIWerewolfGroupKind.WOLF -> WolfRed
+        UIWerewolfGroupKind.GOD -> GodBlue
+        UIWerewolfGroupKind.VILLAGER -> VillagerGray
+    }
+    val seatEntries = remember(review.dialogues, seat.seat) {
+        review.dialogues.flatMap { day ->
+            day.lines.filter { it.seat == seat.seat }.map { day.day to it }
+        }
+    }
+    val surfaceColor = when {
+        UIIsStarryTheme -> Color(0xF2121638)
+        UIIsDarkTheme -> UIGlassSurfaceStrong
+        else -> UIGlassSurfaceStrong
+    }
+    val borderColor = if (UIIsStarryTheme) UIGlassStroke else UISeparator
+
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 18.dp)
+                .shadow(16.dp, RoundedCornerShape(UIRadiusCard), clip = false, UIShadowSoft, UIShadowSoft)
+                .clip(RoundedCornerShape(UIRadiusCard))
+                .background(surfaceColor)
+                .border(0.8.dp, borderColor, RoundedCornerShape(UIRadiusCard))
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                UIAvatar(name = seat.name, avatarPath = seat.avatarPath, size = 42.dp, shape = CircleShape)
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        text = "${seat.seat} 号 ${seat.name}",
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = ReviewTitle,
+                    )
+                    Text(
+                        text = buildString {
+                            append(seat.roleLabel)
+                            seat.fate?.let { append(" · ").append(it) } ?: append(" · 存活至终局")
+                            if (seat.votes > 0) append(" · 累计被投 ${seat.votes} 票")
+                        },
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = accent,
+                    )
+                }
+            }
+
+            if (seat.roleAbility.isNotBlank()) {
+                Text(
+                    text = seat.roleAbility,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(UIFieldFill)
+                        .padding(horizontal = 10.dp, vertical = 8.dp),
+                    fontSize = 12.sp,
+                    lineHeight = 17.sp,
+                    color = ReviewBody,
+                )
+            }
+
+            Text(
+                text = "对局发言与行动记录（${seatEntries.size} 条）",
+                fontSize = 12.5.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = ReviewTitle,
+            )
+
+            if (seatEntries.isEmpty()) {
+                Text(
+                    text = "该玩家本局暂无发言或行动记录。",
+                    fontSize = 12.sp,
+                    color = ReviewDim,
+                )
+            } else {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 280.dp)
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    seatEntries.forEachIndexed { idx, (dayNum, entry) ->
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(UIFieldFill)
+                                .padding(horizontal = 10.dp, vertical = 8.dp),
+                            verticalArrangement = Arrangement.spacedBy(3.dp),
+                        ) {
+                            Text(
+                                text = "第 $dayNum 天 · ${entry.label}",
+                                fontSize = 10.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = accent,
+                            )
+                            if (entry.reasoning.isNotBlank()) {
+                                ReviewThought(
+                                    reasoning = entry.reasoning,
+                                    stateKey = "ww-seat-${seat.seat}-$dayNum-$idx",
+                                )
+                            }
+                            Text(
+                                text = entry.text,
+                                fontSize = 12.sp,
+                                lineHeight = 17.sp,
+                                color = ReviewBody,
+                            )
+                        }
+                    }
+                }
+            }
+
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(UIRadiusControl))
+                    .background(UIFieldFill)
+                    .clickable(onClick = onDismiss)
+                    .padding(vertical = 10.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(text = "关闭", fontSize = 13.5.sp, fontWeight = FontWeight.Medium, color = ReviewTitle)
+            }
+        }
+    }
 }
 
 /**

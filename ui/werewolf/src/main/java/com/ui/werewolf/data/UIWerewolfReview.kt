@@ -30,6 +30,8 @@ data class UIWerewolfReview(
     val wolfStyleCard: String? = null,
     /** 按阵营分好组的底牌。 */
     val groups: List<UIWerewolfRoleGroup> = emptyList(),
+    /** 本局实际登场角色（去重）的技能介绍。 */
+    val roleAbilities: List<UIWerewolfRoleAbility> = emptyList(),
     /** 逐日票型，按天正序。 */
     val days: List<UIWerewolfDayReport> = emptyList(),
     /** 逐夜行动，按夜正序。 */
@@ -81,12 +83,19 @@ data class UIWerewolfRoleGroup(
     val members: List<UIWerewolfRevealedSeat> = emptyList(),
 )
 
+data class UIWerewolfRoleAbility(
+    val roleLabel: String,
+    val kind: UIWerewolfGroupKind,
+    val ability: String,
+)
+
 /** 一位玩家的最终归宿。 */
 data class UIWerewolfRevealedSeat(
     val seat: Int,
     val name: String,
     val avatarPath: String? = null,
     val roleLabel: String,
+    val roleAbility: String = "",
     val isSelf: Boolean = false,
     /** 活到最后。 */
     val alive: Boolean = true,

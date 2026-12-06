@@ -95,4 +95,13 @@ class AvatarCatalogTest {
         assertEquals("Seed-san", AvatarCatalog.displayLabel(skins, "b", null))
         assertEquals("未知皮套（已回落：A）", AvatarCatalog.displayLabel(skins, "deleted", null))
     }
+
+    @Test
+    fun `deriveId and formatDisplayName preserve CJK, spaces, and dotted folder names`() {
+        assertEquals("椿", AvatarCatalog.deriveId("椿", "椿.model3.json"))
+        assertEquals("椿", AvatarCatalog.formatDisplayName("椿"))
+        assertEquals("March 7th", AvatarCatalog.deriveId("March 7th", "march 7th.model3.json"))
+        assertEquals("March 7th", AvatarCatalog.formatDisplayName("March 7th"))
+        assertEquals("Ellen.Joe", AvatarCatalog.deriveId("Ellen.Joe", "model.model3.json"))
+    }
 }

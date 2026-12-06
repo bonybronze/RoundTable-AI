@@ -10,6 +10,7 @@ import com.feature.werewolf.game.WerewolfPromptStyle
 import com.feature.werewolf.game.WerewolfRole
 import com.feature.werewolf.game.WerewolfSpeechLength
 import com.feature.werewolf.game.WerewolfTurnLimit
+import com.feature.werewolf.game.WinRule
 import com.feature.werewolf.game.formatVotes
 import com.feature.werewolf.prompt.boards.Boards
 import com.feature.werewolf.prompt.roles.Roles
@@ -64,12 +65,13 @@ object WerewolfPrompt {
             append("你正在玩一局狼人杀，全程用简体中文说话，一次只说自己的话。\n")
             append("你是 ").append(seat).append(" 号玩家「").append(player.name).append("」。\n")
             if (player.role == WerewolfRole.WEREWOLF) {
-                append("你的身份是狼人，这个身份只有你自己知道。\n\n")
+                append("你的身份是狼人（狼人阵营），这个身份只有你自己知道。\n")
             } else {
                 append("你的身份是").append(player.role.displayName)
                     .append("（").append(player.faction.displayName).append("阵营），")
-                    .append("这个身份只有你自己知道。\n\n")
+                    .append("这个身份只有你自己知道。\n")
             }
+            append(factionGoalBrief(game.config, isWolf = player.role.isWerewolf)).append("\n\n")
 
             if (style == WerewolfPromptStyle.SEARCH) {
                 append(boardAndWinBrief(game.config).trimEnd()).append("\n\n")
@@ -419,6 +421,54 @@ object WerewolfPrompt {
                 }
             }
             .joinToString("、")
+
+    private fun factionGoalBrief(config: WerewolfConfig, isWolf: Boolean): String = buildString {
+        val wolfCount = config.composition.entries
+            .filter { (role, count) -> count > 0 && role.isWerewolf }
+            .sumOf { it.value }
+        val gods = WerewolfRole.entries.filter { it.isGod && config.has(it) }
+        val villagerCount = config.composition[WerewolfRole.VILLAGER] ?: 0
+        val sheriffNote = if (config.hasSheriff) "（警长一票算 1.5 票${if (config.has(WerewolfRole.IDIOT)) "，翻牌白痴失去投票权" else ""}）" else ""
+        val hasWolfKing = config.has(WerewolfRole.WEREWOLF_KING)
+
+        append("【你的阵营胜负目标】\n")
+        if (isWolf) {
+            append("你属于【狼人阵营】：\n")
+            if (config.winRule == WinRule.SLAY_SIDE) {
+                val sideTargets = buildList {
+                    if (gods.isNotEmpty()) {
+                        val idiotNote = if (config.has(WerewolfRole.IDIOT)) "（白痴首次翻牌不出局，需再出局才算）" else ""
+                        add("屠神：令全部神职（${gods.joinToString("、") { it.displayName }}）出局$idiotNote")
+                    }
+                    if (villagerCount > 0) {
+                        add("屠民：令全部平民（共 $villagerCount 名）出局")
+                    }
+                }.joinToString("，或")
+                append("· 胜利条件（满足其一即胜）：① ").append(sideTargets)
+                    .append("；② 绑票：存活狼人总票权 ≥ 存活好人总票权").append(sheriffNote).append("。\n")
+            } else {
+                append("· 胜利条件：绑票/屠城——存活狼人总票权 ≥ 存活好人总票权即获胜").append(sheriffNote).append("。\n")
+            }
+            append("· 失利条件：全部 $wolfCount 名狼人出局")
+            if (hasWolfKing) append("且未通过狼王出局一枪达成上述胜负条件")
+            append("。")
+        } else {
+            append("你属于【好人阵营】：\n")
+            append("· 胜利条件：令全部 $wolfCount 名狼人出局")
+            if (hasWolfKing) append("（若放逐狼王时其开枪直接达成屠边或绑票，仍判狼胜）")
+            append("。\n")
+            if (config.winRule == WinRule.SLAY_SIDE) {
+                val wolfSides = buildList {
+                    if (gods.isNotEmpty()) add("全部神职出局")
+                    if (villagerCount > 0) add("全部平民出局")
+                }.joinToString("或")
+                append("· 失利条件（狼人胜）：① ").append(wolfSides)
+                    .append("；② 存活狼人总票权 ≥ 存活好人总票权").append(sheriffNote).append("。")
+            } else {
+                append("· 失利条件（狼人胜）：存活狼人总票权 ≥ 存活好人总票权").append(sheriffNote).append("。")
+            }
+        }
+    }
 
     // ---------------------------------------------------------------------
     // 基本打法与事实判据（零重复、按阶段注入）
