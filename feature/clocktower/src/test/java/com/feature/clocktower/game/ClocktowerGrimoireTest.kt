@@ -398,4 +398,33 @@ class ClocktowerGrimoireTest {
         assertEquals(3, dealt.demonBluffs.size)
         assertFalse(ClocktowerRole.WASHERWOMAN in dealt.demonBluffs)
     }
+
+    @Test
+    fun `已死亡的圣徒和贞洁者被再次提名或再次处决时不触发存活技能`() {
+        val deadPlayers = samplePlayers(
+            listOf(
+                ClocktowerRole.CHEF,
+                ClocktowerRole.SAINT,
+                ClocktowerRole.VIRGIN,
+                ClocktowerRole.POISONER,
+                ClocktowerRole.IMP,
+            ),
+        ).map { p ->
+            if (p.seat == 2 || p.seat == 3) p.copy(alive = false) else p
+        }
+        val base = ClocktowerGame(day = 2, phase = ClocktowerPhase.DAY_NOMINATION, players = deadPlayers)
+
+        // 镇民提名已死亡的贞洁者，不会触发立即处决
+        val nomDeadVirgin = base.beginNomination(1, 3, Random(1))
+        assertNull(nomDeadVirgin.virginExecutedNominator)
+        assertTrue(nomDeadVirgin.game.player(1).alive)
+
+        // 对已死亡圣徒投票上台并在黄昏再次处决，不触发圣徒败局技能，但仍记录处决给送葬者
+        val execDeadSaint = nomDeadVirgin.game.copy(onTheBlockSeat = 2, onTheBlockVotes = 2)
+            .settleDuskAndAdvanceNight()
+        assertFalse("已死亡圣徒被再次处决不应直接判邪恶胜", execDeadSaint.isFinished)
+        assertEquals(2, execDeadSaint.lastExecutedSeat)
+        assertEquals(ClocktowerRole.SAINT, execDeadSaint.lastExecutedRole)
+        assertTrue(execDeadSaint.publicHistory.any { it.contains("再次处决") })
+    }
 }

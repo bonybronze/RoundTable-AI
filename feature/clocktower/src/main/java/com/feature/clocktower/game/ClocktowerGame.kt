@@ -511,7 +511,7 @@ data class ClocktowerGame(
             nominatorsToday = nominatorsToday + nominatorSeat,
             nomineesToday = nomineesToday + nomineeSeat,
         )
-        if (nominee.trueRole == ClocktowerRole.VIRGIN && !nominee.virginUsed) {
+        if (nominee.alive && nominee.trueRole == ClocktowerRole.VIRGIN && !nominee.virginUsed) {
             val updatedPlayers = markedNom.players.map {
                 if (it.seat == nomineeSeat) it.copy(virginUsed = true) else it
             }
@@ -626,8 +626,14 @@ data class ClocktowerGame(
         }
 
         val target = player(targetSeat)
+        val targetWasAlive = target.alive
         val aliveBefore = aliveCount
         val afterExecPlayers = players.map { if (it.seat == targetSeat) it.copy(alive = false) else it }
+        val execNotice = if (targetWasAlive) {
+            "第 $day 天黄昏：$targetSeat 号被送上处决台并死亡。"
+        } else {
+            "第 $day 天黄昏：$targetSeat 号在已死亡状态下被再次处决。"
+        }
         val executedGame = copy(
             players = afterExecPlayers,
             onTheBlockSeat = null,
@@ -635,11 +641,11 @@ data class ClocktowerGame(
             executedToday = true,
             lastExecutedSeat = targetSeat,
             lastExecutedRole = target.trueRole,
-            publicHistory = publicHistory + "第 $day 天黄昏：$targetSeat 号被送上处决台并死亡。",
+            publicHistory = publicHistory + execNotice,
         )
 
-        // 圣徒被处决直接判邪恶胜（且当时圣徒清醒健康）
-        if (target.trueRole == ClocktowerRole.SAINT && isSoberAndHealthy(targetSeat)) {
+        // 圣徒被处决直接判邪恶胜（须圣徒处决前存活且清醒健康；已死角色无能力）
+        if (targetWasAlive && target.trueRole == ClocktowerRole.SAINT && isSoberAndHealthy(targetSeat)) {
             return executedGame.copy(
                 phase = ClocktowerPhase.FINISHED,
                 winner = ClocktowerWinner.EVIL,
@@ -648,7 +654,7 @@ data class ClocktowerGame(
         }
 
         // 恶魔被处决：检查红唇女郎继承（处决前存活>=5）
-        if (target.isDemon) {
+        if (targetWasAlive && target.isDemon) {
             val sw = afterExecPlayers.firstOrNull {
                 it.alive && it.effectiveRole == ClocktowerRole.SCARLET_WOMAN && !it.isDrunkOrPoisoned
             }

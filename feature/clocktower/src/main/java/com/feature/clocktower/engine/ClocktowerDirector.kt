@@ -694,7 +694,7 @@ class ClocktowerDirector(
         runPhaseInterruptible(deadlineMs = null) {
             for (round in 1..maxRounds) {
                 if (round > 1 && System.currentTimeMillis() >= deadlineMs) break
-                val alive = table.game.alivePlayers.map { it.seat }
+                val whisperSeats = table.game.players.map { it.seat }
                 val roundLabel = if (whisperMaxRounds != null && maxRounds > 1) {
                     "第 $round/$maxRounds 轮私聊 · 选择对象"
                 } else {
@@ -705,15 +705,15 @@ class ClocktowerDirector(
                         day = day,
                         phase = ClocktowerPhase.DAY_WHISPER,
                         step = 0,
-                        total = alive.size,
-                        seats = alive,
+                        total = whisperSeats.size,
+                        seats = whisperSeats,
                         note = roundLabel,
                         deadlineMs = deadlineMs,
                     ),
                 )
 
                 val invites = windowedAsync(
-                    items = alive,
+                    items = whisperSeats,
                     window = 3,
                     nudgeEpoch = pacing.nudgeEpoch.value,
                     onTick = { done, total, pending ->
@@ -731,7 +731,7 @@ class ClocktowerDirector(
                     },
                 ) { seat ->
                     val declined = declinedPartners[seat].orEmpty()
-                    val candidates = alive.filter { it != seat && it !in declined }
+                    val candidates = whisperSeats.filter { it != seat && it !in declined }
                     if (candidates.isEmpty()) {
                         seat to null
                     } else {
@@ -752,7 +752,7 @@ class ClocktowerDirector(
                 }
 
                 // 双向互选优先直接成对；单向邀请则由受邀方决定是否同意进入私聊密室
-                val humanSeats = table.game.alivePlayers.filter { it.isHuman }.map { it.seat }.toSet()
+                val humanSeats = table.game.players.filter { it.isHuman }.map { it.seat }.toSet()
                 val proposals = matchWhisperProposals(
                     invites = invites,
                     blockedPartners = declinedPartners,
@@ -853,7 +853,7 @@ class ClocktowerDirector(
                     day = day,
                     round = round,
                     deadlineMs = deadlineMs,
-                    alive = alive,
+                    alive = whisperSeats,
                     humanSeats = humanSeats,
                     invites = invites,
                     roundPairs = roundPairs,
@@ -1470,18 +1470,14 @@ class ClocktowerDirector(
 
         for ((idx, nominator) in aliveSeats.withIndex()) {
             if (table.game.isFinished || table.game.executedToday || voteRounds >= 3) break
-            val nominatorIsHuman = table.game.player(nominator).isHuman
-            val availableNominees = if (nominatorIsHuman) {
-                table.game.players.filter { it.seat !in table.game.nomineesToday }.map { it.seat }
-            } else {
-                table.game.alivePlayers.filter { it.seat !in table.game.nomineesToday }.map { it.seat }
-            }
+            // 官方规则：仅存活玩家可发起提名，但所有尚未被提名过的玩家（含已死亡玩家）均可被提名
+            val availableNominees = table.game.players.filter { it.seat !in table.game.nomineesToday }.map { it.seat }
             if (availableNominees.isEmpty()) continue
 
             onProgress(ClocktowerProgress(day, ClocktowerPhase.DAY_NOMINATION, idx + 1, aliveSeats.size, seat = nominator))
             val nomChoice = askSeatTarget(
                 table, nominator, availableNominees, allowPass = true,
-                actionDesc = "第 $day 天提名阶段，是否提名一名玩家上处决台？（每人每天最多提名一次；填 null 跳过）",
+                actionDesc = "第 $day 天提名阶段，是否提名一名玩家上处决台？（仅存活玩家可提名，每人每天最多一次；存活与已死亡玩家均可被提名；一般优先提名可疑的存活玩家，填 null 跳过）",
             ) {
                 ClocktowerHumanRequest.Nomination(nominator, day, ClocktowerPhase.DAY_NOMINATION, availableNominees)
             }

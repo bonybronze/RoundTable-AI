@@ -1761,4 +1761,127 @@ class ClocktowerDirectorTest {
         val washerHint = endTable.game.storyHints[2].orEmpty().joinToString("\n")
         assertTrue(washerHint.contains(washerReq.suggestedInfo))
     }
+
+    @Test
+    fun `已死亡玩家可参与私聊和广场发言且可被再次提名处决但不能发起提名`() = runBlocking {
+        // 第2天白天开始：1号在昨晚死亡（!alive），但仍能发起/参与私聊、发言、被存活玩家2号提名上处决台，且1号自身不能发起提名
+        val players = listOf(
+            ClocktowerRole.CHEF,
+            ClocktowerRole.EMPATH,
+            ClocktowerRole.SOLDIER,
+            ClocktowerRole.POISONER,
+            ClocktowerRole.IMP,
+        ).mapIndexed { idx, role ->
+            ClocktowerPlayer(
+                seat = idx + 1,
+                friendId = "f${idx + 1}",
+                name = "P${idx + 1}",
+                trueRole = role,
+                effectiveRole = role,
+                apparentRole = role,
+                alive = idx != 0, // 1号已死亡
+                isHuman = false,
+            )
+        }
+        val initial = ClocktowerTable(
+            game = ClocktowerGame(
+                day = 2,
+                phase = ClocktowerPhase.DAY_WHISPER,
+                players = players,
+            ),
+        )
+        val askedToNominate = mutableSetOf<Int>()
+        val trace = mutableListOf<String>()
+        val agents = players.associate { p ->
+            p.seat to ClocktowerSeatAgent(
+                friendId = p.friendId,
+                model = "mock",
+                thinkingEnabled = false,
+                ai = object : IAI {
+                    override var brandName = "测试"
+                    override var company = "测试"
+                    override var modelSet = mutableSetOf<String>()
+                    override val supportsJsonMode = true
+                    override suspend fun requestModel() = Unit
+
+                    @Suppress("DEPRECATION")
+                    override suspend fun chat(message: String, model: String) =
+                        chat(listOf(ChatMessage.user(message)), model)
+
+                    override suspend fun chat(
+                        messages: List<ChatMessage>,
+                        model: String,
+                        systemPrompt: String?,
+                        enableThinking: Boolean,
+                        jsonMode: Boolean,
+                        webSearch: Boolean,
+                    ): String {
+                        val sys = systemPrompt.orEmpty()
+                        if (!jsonMode && !sys.contains("【输出要求】")) {
+                            trace += "speech:${p.seat}"
+                            return "${p.seat}号发言。"
+                        }
+                        val actionPart = sys.substringAfterLast("行动说明：", "")
+                        return when {
+                            sys.contains("target 可填 null") && actionPart.contains("自由私聊") -> when (p.seat) {
+                                1 -> """{"target":2,"reason":"已死亡的1号邀2号私聊"}"""
+                                2 -> """{"target":1,"reason":"2号找1号私聊"}"""
+                                else -> """{"target":null,"reason":"跳过"}"""
+                            }
+                            sys.contains("是否同意进入私聊") -> """{"accept":true,"reason":"同意"}"""
+                            sys.contains("target 可填 null") && actionPart.contains("提名阶段") -> {
+                                askedToNominate += p.seat
+                                when (p.seat) {
+                                    // 存活2号先再次提名已死亡的1号，存活3号随后提名5号(IMP)终结对局
+                                    2 -> """{"target":1,"reason":"再次提名1号验尸"}"""
+                                    3 -> """{"target":5,"reason":"改投5号"}"""
+                                    else -> """{"target":null,"reason":"跳过"}"""
+                                }
+                            }
+                            sys.contains("是否投出赞成处决票") -> {
+                                if (sys.contains("被提名上处决台：1 号") || messages.any { it.content.contains("1 号") }) {
+                                    """{"vote":true,"reason":"投1号"}"""
+                                } else {
+                                    if (p.seat != 5) """{"vote":true,"reason":"投5号"}""" else """{"vote":false,"reason":"反对"}"""
+                                }
+                            }
+                            else -> """{"target":null,"reason":"跳过"}"""
+                        }
+                    }
+
+                    override fun chatStream(
+                        messages: List<ChatMessage>,
+                        model: String,
+                        systemPrompt: String?,
+                        enableThinking: Boolean,
+                        jsonMode: Boolean,
+                        webSearch: Boolean,
+                    ): Flow<ChatDelta> = flow {
+                        emit(ChatDelta(content = chat(messages, model, systemPrompt, enableThinking, jsonMode, webSearch)))
+                    }
+                },
+            )
+        }
+        val director = ClocktowerDirector(
+            agents = agents,
+            random = Random(11),
+            pacing = TablePacing(TableTurnLimit.FAST),
+            streamIntervalMs = 0L,
+            duskPauseMs = 0L,
+            whisperMaxRounds = 1,
+        )
+        val endTable = director.play(initial)
+        assertTrue(endTable.game.isFinished)
+
+        // 1) 已死亡的 1 号在第 2 天能进入私聊密室，也能在广场公聊发言
+        val day2Whispers = endTable.transcript.filter { it.day == 2 && it.kind == ClocktowerMsgKind.WHISPER }
+        assertTrue("已死亡的 1 号应当能进入私聊密室", day2Whispers.any { it.seat == 1 })
+        val day2PublicSpeeches = endTable.transcript.filter { it.day == 2 && it.phase == ClocktowerPhase.DAY_PUBLIC && it.kind == ClocktowerMsgKind.SPEECH }
+        assertTrue("已死亡的 1 号应当能在广场公聊发言", day2PublicSpeeches.any { it.seat == 1 })
+
+        // 2) 已死亡的 1 号不能发起提名，但可以被存活的 2 号提名并进投票辩护
+        assertFalse("已死亡的 1 号不能发起提名", 1 in askedToNominate)
+        val nominations = endTable.transcript.filter { it.day == 2 && it.kind == ClocktowerMsgKind.NOMINATION }
+        assertTrue("存活玩家应当能提名已死亡的 1 号", nominations.any { it.text.contains("2 号提名了 1 号") })
+    }
 }
