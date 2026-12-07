@@ -31,5 +31,13 @@
     "category": "洋装",
     "subtitle": "白金双马尾 · 黑金蕾丝哥特裙",
     "tags": ["双马尾", "哥特", "黑金"]
+  },
+  {
+    "id": "qwen",
+    "name": "Qwen 幻紫星穹",
+    "modelPath": "model_qwen/qwen.model3.json",
+    "category": "机能",
+    "subtitle": "浅紫长发 · 黑紫机能风与几何发卡",
+    "tags": ["紫瞳", "机能风", "长发"]
   }
 ]
