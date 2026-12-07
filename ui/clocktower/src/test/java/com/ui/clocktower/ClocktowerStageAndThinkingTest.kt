@@ -521,12 +521,18 @@ class ClocktowerStageAndThinkingTest {
     }
 
     @Test
-    fun `选人排序支持连通优先_已选优先_按模型_按名称与默认`() {
+    fun `选人排序支持按厂商_连通优先_已选优先_按模型_按名称与默认`() {
         val sample = listOf(
-            UIClocktowerFriend("f1", "Bob", "医生", "OpenAI · gpt-4o", checkState = UIClocktowerApiState.FAILED),
-            UIClocktowerFriend("f2", "Alice", "侦探", "DeepSeek · deepseek-chat", checkState = UIClocktowerApiState.OK),
-            UIClocktowerFriend("f3", "Charlie", "牧师", "Anthropic · claude", checkState = UIClocktowerApiState.UNCHECKED),
-            UIClocktowerFriend("f4", "David", "学者", "DeepSeek · deepseek-reasoner", checkState = UIClocktowerApiState.OK),
+            UIClocktowerFriend("f1", "Bob", "医生", "OpenAI · gpt-4o", vendor = "OpenAI", checkState = UIClocktowerApiState.FAILED),
+            UIClocktowerFriend("f2", "Alice", "侦探", "DeepSeek · deepseek-chat", vendor = "深度求索", checkState = UIClocktowerApiState.OK),
+            UIClocktowerFriend("f3", "Charlie", "牧师", "Anthropic · claude", vendor = "Anthropic", checkState = UIClocktowerApiState.UNCHECKED),
+            UIClocktowerFriend("f4", "David", "学者", "DeepSeek · deepseek-reasoner", vendor = "深度求索", checkState = UIClocktowerApiState.OK),
+        )
+
+        // 0. 按厂商（默认）：人数多的厂商组在前（深度求索 2 位），同数量按厂商名拼音（Anthropic 在 OpenAI 前）
+        assertEquals(
+            listOf("f2", "f4", "f3", "f1"),
+            sortClocktowerFriends(sample, emptyList(), UIClocktowerFriendSort.VENDOR).map { it.id },
         )
 
         // 1. 连通优先：OK（Alice, David）-> UNCHECKED（Charlie）-> FAILED（Bob）

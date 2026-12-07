@@ -8,6 +8,7 @@ import java.util.Locale
 enum class UIClocktowerApiState { UNCHECKED, CHECKING, OK, FAILED }
 
 enum class UIClocktowerFriendSort(val label: String) {
+    VENDOR("按厂商"),
     API_STATUS("连通优先"),
     SELECTED_FIRST("已选优先"),
     MODEL("按模型"),
@@ -20,6 +21,34 @@ private fun UIClocktowerApiState.sortRank(): Int = when (this) {
     UIClocktowerApiState.CHECKING -> 1
     UIClocktowerApiState.UNCHECKED -> 2
     UIClocktowerApiState.FAILED -> 3
+}
+
+private fun UIClocktowerFriend.effectiveVendor(): String =
+    vendor.trim()
+        .ifBlank { modelLabel.substringBefore("·").trim() }
+        .ifBlank { "其他" }
+
+/**
+ * 按厂商分组并排序（好友人数多的厂商组排前面，同数量按厂商名拼音排序；组内按连通状态与名称排序）。
+ */
+fun groupClocktowerFriendsByVendor(
+    friends: List<UIClocktowerFriend>,
+): List<Pair<String, List<UIClocktowerFriend>>> {
+    if (friends.isEmpty()) return emptyList()
+    val collator = Collator.getInstance(Locale.CHINA)
+    val inGroupComparator = compareBy<UIClocktowerFriend> { it.checkState.sortRank() }
+        .then { a, b ->
+            val cmp = collator.compare(a.name, b.name)
+            if (cmp != 0) cmp else a.name.compareTo(b.name, ignoreCase = true)
+        }
+    return friends
+        .groupBy { it.effectiveVendor() }
+        .entries
+        .map { (vendorName, list) -> vendorName to list.sortedWith(inGroupComparator) }
+        .sortedWith { a, b ->
+            val sizeCmp = b.second.size.compareTo(a.second.size)
+            if (sizeCmp != 0) sizeCmp else collator.compare(a.first, b.first)
+        }
 }
 
 /**
@@ -38,6 +67,7 @@ fun sortClocktowerFriends(
     }
     return when (sort) {
         UIClocktowerFriendSort.DEFAULT -> friends
+        UIClocktowerFriendSort.VENDOR -> groupClocktowerFriendsByVendor(friends).flatMap { it.second }
         UIClocktowerFriendSort.API_STATUS -> friends.sortedWith(
             compareBy<UIClocktowerFriend> { it.checkState.sortRank() }.then(nameComparator),
         )
@@ -76,6 +106,7 @@ data class UIClocktowerFriend(
     val name: String,
     val role: String,
     val modelLabel: String,
+    val vendor: String = "",
     val avatarPath: String? = null,
     val checkState: UIClocktowerApiState = UIClocktowerApiState.UNCHECKED,
     val checkMessage: String? = null,

@@ -67,6 +67,7 @@ import com.ui.clocktower.data.UIClocktowerScriptOption
 import com.ui.clocktower.data.UIClocktowerScriptRole
 import com.ui.clocktower.data.UIClocktowerTeam
 import com.ui.clocktower.data.accentColor
+import com.ui.clocktower.data.groupClocktowerFriendsByVendor
 import com.ui.clocktower.data.sortClocktowerFriends
 import com.ui.clocktower.data.zhLabel
 import com.ui.common.UIAvatar
@@ -154,14 +155,14 @@ fun UIClocktowerSetupScreen(
     var pendingPinRoleKey by rememberSaveable { mutableStateOf<String?>(null) }
     var selectedIds by rememberSaveable {
         mutableStateOf(
-            sortClocktowerFriends(friends, emptyList(), UIClocktowerFriendSort.API_STATUS)
+            sortClocktowerFriends(friends, emptyList(), UIClocktowerFriendSort.VENDOR)
                 .take(6)
                 .map { it.id },
         )
     }
-    var friendSortKey by rememberSaveable { mutableStateOf(UIClocktowerFriendSort.API_STATUS.name) }
+    var friendSortKey by rememberSaveable { mutableStateOf(UIClocktowerFriendSort.VENDOR.name) }
     val friendSort = runCatching { UIClocktowerFriendSort.valueOf(friendSortKey) }
-        .getOrDefault(UIClocktowerFriendSort.API_STATUS)
+        .getOrDefault(UIClocktowerFriendSort.VENDOR)
     var limitKey by rememberSaveable { mutableStateOf("STANDARD") }
     var rolePrefKey by rememberSaveable { mutableStateOf("RANDOM") }
     var customPrompt by rememberSaveable { mutableStateOf("") }
@@ -301,7 +302,8 @@ fun UIClocktowerSetupScreen(
             sortedFriends.filter { f ->
                 f.name.contains(search, ignoreCase = true) ||
                     f.role.contains(search, ignoreCase = true) ||
-                    f.modelLabel.contains(search, ignoreCase = true)
+                    f.modelLabel.contains(search, ignoreCase = true) ||
+                    f.vendor.contains(search, ignoreCase = true)
             }
         }
     }
@@ -681,42 +683,97 @@ fun UIClocktowerSetupScreen(
                         )
                     } else {
                         val maxAi = if (humanPlays) 11 else 12
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .uiCard(shape = RoundedCornerShape(UIRadiusCard))
-                                .padding(vertical = 4.dp),
-                        ) {
-                            visibleFriends.forEachIndexed { idx, friend ->
-                                if (idx > 0) {
-                                    Box(
+                        val onToggleSelectFriend: (UIClocktowerFriend) -> Unit = { friend ->
+                            val picked = friend.id in selectedIds
+                            val nextIds = if (picked) {
+                                selectedIds - friend.id
+                            } else if (selectedIds.size < maxAi) {
+                                selectedIds + friend.id
+                            } else {
+                                selectedIds
+                            }
+                            if (nextIds != selectedIds) {
+                                selectedIds = nextIds
+                                syncManualDeal(targetIds = nextIds)
+                            }
+                        }
+                        if (friendSort == UIClocktowerFriendSort.VENDOR) {
+                            val vendorGroups = remember(visibleFriends) {
+                                groupClocktowerFriendsByVendor(visibleFriends)
+                            }
+                            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                vendorGroups.forEach { (vendorName, groupFriends) ->
+                                    Column(
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .padding(horizontal = 14.dp)
-                                            .height(0.6.dp)
-                                            .background(UISeparator),
+                                            .uiCard(shape = RoundedCornerShape(UIRadiusCard))
+                                            .padding(vertical = 4.dp),
+                                    ) {
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(horizontal = 14.dp, vertical = 6.dp),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically,
+                                        ) {
+                                            Text(
+                                                text = vendorName,
+                                                fontSize = 11.5.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = UIFriendBarTagTextBlue,
+                                            )
+                                            Text(
+                                                text = "${groupFriends.size} 位",
+                                                fontSize = 11.sp,
+                                                color = UIFriendBarItemSubtitleColor,
+                                            )
+                                        }
+                                        groupFriends.forEach { friend ->
+                                            Box(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .padding(horizontal = 14.dp)
+                                                    .height(0.6.dp)
+                                                    .background(UISeparator),
+                                            )
+                                            val picked = friend.id in selectedIds
+                                            val enabled = picked || selectedIds.size < maxAi
+                                            SetupFriendRow(
+                                                friend = friend,
+                                                checked = picked,
+                                                enabled = enabled,
+                                                onClick = { onToggleSelectFriend(friend) },
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        } else {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .uiCard(shape = RoundedCornerShape(UIRadiusCard))
+                                    .padding(vertical = 4.dp),
+                            ) {
+                                visibleFriends.forEachIndexed { idx, friend ->
+                                    if (idx > 0) {
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(horizontal = 14.dp)
+                                                .height(0.6.dp)
+                                                .background(UISeparator),
+                                        )
+                                    }
+                                    val picked = friend.id in selectedIds
+                                    val enabled = picked || selectedIds.size < maxAi
+                                    SetupFriendRow(
+                                        friend = friend,
+                                        checked = picked,
+                                        enabled = enabled,
+                                        onClick = { onToggleSelectFriend(friend) },
                                     )
                                 }
-                                val picked = friend.id in selectedIds
-                                val enabled = picked || selectedIds.size < maxAi
-                                SetupFriendRow(
-                                    friend = friend,
-                                    checked = picked,
-                                    enabled = enabled,
-                                    onClick = {
-                                        val nextIds = if (picked) {
-                                            selectedIds - friend.id
-                                        } else if (selectedIds.size < maxAi) {
-                                            selectedIds + friend.id
-                                        } else {
-                                            selectedIds
-                                        }
-                                        if (nextIds != selectedIds) {
-                                            selectedIds = nextIds
-                                            syncManualDeal(targetIds = nextIds)
-                                        }
-                                    },
-                                )
                             }
                         }
                     }

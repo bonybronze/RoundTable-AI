@@ -202,6 +202,7 @@ fun ClocktowerRoute(
                     name = f.name,
                     role = f.role,
                     modelLabel = "${f.brand} · ${f.model}",
+                    vendor = f.company.ifBlank { f.brand }.trim(),
                     avatarPath = f.avatarPath,
                     checkState = st,
                     checkMessage = ck?.message,
