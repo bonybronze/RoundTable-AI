@@ -2319,4 +2319,84 @@ class ClocktowerDirectorTest {
         assertTrue("应正常经历提名/投票阶段", ClocktowerPhase.DAY_VOTE in seenPhases)
         assertEquals(0, phaseSequence.size)
     }
+
+    @Test
+    fun `最后一天确认无人可获更多处决票时跳过剩余提名直接结算结束`() = runBlocking {
+        // 5 人局已死 2 人且无幽灵票，剩 1, 2, 5 存活（最后一天）；1号提名5号获得全员3票后直接锁定结束，不再询问2号和5号是否提名
+        val players = listOf(
+            ClocktowerRole.CHEF,
+            ClocktowerRole.EMPATH,
+            ClocktowerRole.SOLDIER,
+            ClocktowerRole.POISONER,
+            ClocktowerRole.IMP,
+        ).mapIndexed { idx, role ->
+            val seat = idx + 1
+            ClocktowerPlayer(
+                seat = seat,
+                friendId = "f$seat",
+                name = "P$seat",
+                trueRole = role,
+                effectiveRole = role,
+                apparentRole = role,
+                alive = seat !in setOf(3, 4),
+                ghostVoteUsed = seat in setOf(3, 4),
+            )
+        }
+        val initial = ClocktowerTable(
+            game = ClocktowerGame(
+                day = 3,
+                phase = ClocktowerPhase.DAY_NOMINATION,
+                players = players,
+            ),
+        )
+        val askedNominators = mutableListOf<Int>()
+        val agents = players.associate { p ->
+            p.seat to ClocktowerSeatAgent(
+                p.friendId,
+                "mock",
+                false,
+                object : IAI {
+                    override var brandName = "AI"
+                    override var company = "AI"
+                    override var modelSet = mutableSetOf<String>()
+                    override val supportsJsonMode = true
+                    override suspend fun requestModel() = Unit
+                    @Suppress("DEPRECATION")
+                    override suspend fun chat(message: String, model: String) = ""
+                    override suspend fun chat(
+                        messages: List<ChatMessage>, model: String, systemPrompt: String?,
+                        enableThinking: Boolean, jsonMode: Boolean, webSearch: Boolean,
+                    ): String {
+                        val sys = systemPrompt.orEmpty()
+                        if (!jsonMode && !sys.contains("【输出要求】")) return "${p.seat}号发言。"
+                        val actionPart = sys.substringAfterLast("行动说明：", "")
+                        return when {
+                            sys.contains("target 可填 null") && actionPart.contains("提名阶段") -> {
+                                askedNominators += p.seat
+                                if (p.seat == 1) """{"target":5,"reason":"锁定处决5"}""" else """{"target":null,"reason":"略"}"""
+                            }
+                            sys.contains("是否投出赞成处决票") -> """{"vote":true,"reason":"全员投"}"""
+                            else -> """{"target":null,"reason":"略"}"""
+                        }
+                    }
+                    override fun chatStream(
+                        messages: List<ChatMessage>, model: String, systemPrompt: String?,
+                        enableThinking: Boolean, jsonMode: Boolean, webSearch: Boolean,
+                    ): Flow<ChatDelta> = flow { emit(ChatDelta(content = chat(messages, model, systemPrompt, enableThinking, jsonMode, webSearch))) }
+                },
+            )
+        }
+        val endTable = ClocktowerDirector(
+            agents = agents,
+            random = Random(1),
+            pacing = TablePacing(TableTurnLimit.FAST),
+            streamIntervalMs = 0L,
+            duskPauseMs = 0L,
+        ).play(initial)
+
+        assertTrue(endTable.game.isFinished)
+        assertEquals(ClocktowerWinner.GOOD, endTable.game.winner)
+        assertEquals("拿到满票后应立即锁定并跳过 2号与5号的提名询问", listOf(1), askedNominators)
+        assertTrue(endTable.transcript.any { it.text.contains("无人可获得更多处决票") })
+    }
 }

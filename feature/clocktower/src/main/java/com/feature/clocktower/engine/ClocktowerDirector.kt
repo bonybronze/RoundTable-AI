@@ -2556,7 +2556,7 @@ class ClocktowerDirector(
         var voteRounds = table.game.nominations.count { it.day == day && !it.virginTriggered }
 
         for ((idx, nominator) in aliveSeats.withIndex()) {
-            if (table.game.isFinished || table.game.executedToday || voteRounds >= 3) break
+            if (table.game.isFinished || table.game.executedToday || voteRounds >= 3 || table.game.isExecutionOutcomeLocked()) break
             // 官方规则：仅存活玩家可发起提名，但所有尚未被提名过的玩家（含已死亡玩家）均可被提名
             val availableNominees = table.game.players.filter { it.seat !in table.game.nomineesToday }.map { it.seat }
             if (availableNominees.isEmpty()) continue
@@ -2796,6 +2796,16 @@ class ClocktowerDirector(
             ).let { it.appendStoryteller(it.game.publicHistory.last()) }
             onTranscript(table)
             voteRounds++
+            if (table.game.isExecutionOutcomeLocked()) {
+                val lockSeat = table.game.onTheBlockSeat!!
+                val lockVotes = table.game.onTheBlockVotes
+                val maxVotes = table.game.maxPossibleVoteCount
+                table = table.appendStoryteller(
+                    "待处决席已锁定：${lockSeat}号当前获得 $lockVotes 票，场上最多仅剩 $maxVotes 票（无人可获得更多处决票），直接进入黄昏处决结算！",
+                )
+                onTranscript(table)
+                break
+            }
         }
 
         table = table.copy(game = table.game.copy(phase = ClocktowerPhase.DUSK_EXECUTION))

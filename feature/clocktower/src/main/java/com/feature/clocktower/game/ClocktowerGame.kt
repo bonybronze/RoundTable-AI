@@ -168,6 +168,18 @@ data class ClocktowerGame(
     val alivePlayers: List<ClocktowerPlayer> get() = players.filter { it.alive }
     val aliveCount: Int get() = players.count { it.alive }
     val requiredVotesToExecute: Int get() = ceil(aliveCount / 2.0).toInt().coerceAtLeast(1)
+    val maxPossibleVoteCount: Int get() = players.count { it.canVote }
+
+    /**
+     * 判断今日待处决席是否已彻底锁定：
+     * 1) 若场上剩余最大可投票数 < 当前最高票，后续任何提名都无法追平或反超；
+     * 2) 若已到最后一天（存活 ≤ 3 人）且剩余最大可投票数 ≤ 当前最高票，后续必不可能有人获得更多处决票，直接进入结算。
+     */
+    fun isExecutionOutcomeLocked(): Boolean {
+        onTheBlockSeat ?: return false
+        val maxVotes = maxPossibleVoteCount
+        return maxVotes < onTheBlockVotes || (aliveCount <= 3 && maxVotes <= onTheBlockVotes)
+    }
 
     fun player(seat: Int): ClocktowerPlayer = players.first { it.seat == seat }
     fun findPlayer(seat: Int): ClocktowerPlayer? = players.firstOrNull { it.seat == seat }

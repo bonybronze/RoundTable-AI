@@ -584,4 +584,48 @@ class ClocktowerGrimoireTest {
         assertEquals(ClocktowerRole.CHEF, swapped.player(5).effectiveRole)
         assertTrue("原邪恶恶魔互换后仍为邪恶阵营", swapped.player(5).isEvil)
     }
+
+    @Test
+    fun `最后一天与票数锁定判定_确定无人可获更多处决票时立即锁定结算`() {
+        // 5人局死2人进入最后一天（3人存活：1, 2, 5；3, 4已死且幽灵票已用完 -> 最大可投票数 3）
+        val finalDayPlayers = samplePlayers(
+            listOf(
+                ClocktowerRole.CHEF,
+                ClocktowerRole.EMPATH,
+                ClocktowerRole.SOLDIER,
+                ClocktowerRole.POISONER,
+                ClocktowerRole.IMP,
+            ),
+        ).map { p ->
+            when (p.seat) {
+                3, 4 -> p.copy(alive = false, ghostVoteUsed = true)
+                else -> p
+            }
+        }
+        val baseFinal = ClocktowerGame(day = 3, phase = ClocktowerPhase.DAY_NOMINATION, players = finalDayPlayers)
+        assertEquals(3, baseFinal.aliveCount)
+        assertEquals(3, baseFinal.maxPossibleVoteCount)
+        assertFalse("无人上台前不应锁定", baseFinal.isExecutionOutcomeLocked())
+
+        // 2票暂列处决席时，场上还有3票可投，不能锁定
+        val twoVotes = baseFinal.copy(onTheBlockSeat = 5, onTheBlockVotes = 2)
+        assertFalse("仍有玩家可能凑出 3 票反超，不应提前锁定", twoVotes.isExecutionOutcomeLocked())
+
+        // 3票暂列处决席时，最后一天不可能有人获得 >3 票，直接锁定
+        val threeVotes = baseFinal.copy(onTheBlockSeat = 5, onTheBlockVotes = 3)
+        assertTrue("最后一天已拿到最大可投票数 3 票，应判定锁定直接结算", threeVotes.isExecutionOutcomeLocked())
+
+        // 非最后一天（5人存活且1名死人幽灵票未用）仅在 剩余可投票数 < 当前最高票 时锁定
+        val midGamePlayers = samplePlayers(
+            listOf(
+                ClocktowerRole.CHEF,
+                ClocktowerRole.EMPATH,
+                ClocktowerRole.SOLDIER,
+                ClocktowerRole.POISONER,
+                ClocktowerRole.IMP,
+            ),
+        )
+        val fiveAlive = ClocktowerGame(day = 1, players = midGamePlayers, onTheBlockSeat = 5, onTheBlockVotes = 5)
+        assertFalse("非最后一天 5 票 == 5 可投票数仍存在平票清零可能，不锁定", fiveAlive.isExecutionOutcomeLocked())
+    }
 }
