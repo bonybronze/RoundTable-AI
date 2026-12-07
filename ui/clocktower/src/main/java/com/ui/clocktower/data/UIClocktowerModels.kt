@@ -30,6 +30,7 @@ data class UIClocktowerOption(
     val key: String,
     val label: String,
     val hint: String,
+    val requiresStoryteller: Boolean = false,
 )
 
 data class UIClocktowerScriptOption(

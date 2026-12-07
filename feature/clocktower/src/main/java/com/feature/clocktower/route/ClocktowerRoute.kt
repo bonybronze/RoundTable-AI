@@ -222,7 +222,7 @@ fun ClocktowerRoute(
                         badge = sc.badge,
                         tagline = sc.tagline,
                         roleCount = ClocktowerSetupRules.rolesFor(sc).size,
-                        requiresStoryteller = requiredRoles.isNotEmpty(),
+                        requiresStoryteller = false,
                         storytellerRequiredRoleNames = requiredRoles.map { it.zhName },
                     )
                 }
@@ -230,7 +230,13 @@ fun ClocktowerRoute(
             rolePreferencesForScript = { scriptKey ->
                 val script = ClocktowerScript.entries.firstOrNull { it.name == scriptKey } ?: ClocktowerScript.TROUBLE_BREWING
                 ClocktowerSetupRules.rolePreferencesFor(script).map { (k, label) ->
-                    UIClocktowerOption(k, label, "")
+                    val role = ClocktowerRole.entries.firstOrNull { it.name == k }
+                    UIClocktowerOption(
+                        key = k,
+                        label = label,
+                        hint = role?.storytellerRequirementReason.orEmpty(),
+                        requiresStoryteller = role?.requiresStoryteller == true,
+                    )
                 }
             },
             distributionSummaryForCount = { count ->
@@ -273,7 +279,7 @@ fun ClocktowerRoute(
                     val profiles = friendIds.mapIndexed { idx, fid ->
                         ClocktowerSeatProfile(friendId = fid, name = "${idx + 1}号", isHuman = false)
                     }
-                    val dealt = ClocktowerSetupRules.deal(profiles, script = script)
+                    val dealt = ClocktowerSetupRules.deal(profiles, script = script, allowStorytellerRoles = true)
                     val rolesMap = dealt.players.associate { p -> p.friendId to p.trueRole.name }
                     val drunkPlayer = dealt.players.firstOrNull { it.trueRole == ClocktowerRole.DRUNK }
                     UIClocktowerManualDeal(

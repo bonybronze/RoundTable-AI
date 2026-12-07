@@ -283,6 +283,7 @@ object ClocktowerSetupRules {
             ClocktowerRole.GRANDMOTHER.name to "祖母",
             ClocktowerRole.GAMBLER.name to "赌徒",
             ClocktowerRole.CHAMBERMAID.name to "侍女",
+            ClocktowerRole.GOSSIP.name to "造谣者",
             ClocktowerRole.LUNATIC.name to "疯子",
             ClocktowerRole.DEVILS_ADVOCATE.name to "魔鬼代言人",
             ClocktowerRole.PUKKA.name to "普卡",
@@ -294,6 +295,8 @@ object ClocktowerSetupRules {
             ClocktowerRole.DREAMER.name to "筑梦师",
             ClocktowerRole.ORACLE.name to "神谕者",
             ClocktowerRole.SNAKE_CHARMER.name to "舞蛇人",
+            ClocktowerRole.SAVANT.name to "博学者",
+            ClocktowerRole.ARTIST.name to "艺术家",
             ClocktowerRole.CERENOVUS.name to "洗脑师",
             ClocktowerRole.FANG_GU.name to "方古",
             ClocktowerRole.VORTEX.name to "涡流",
@@ -327,11 +330,17 @@ object ClocktowerSetupRules {
         random: Random = Random.Default,
         forcedHumanRole: ClocktowerRole? = null,
         script: ClocktowerScript = ClocktowerScript.TROUBLE_BREWING,
+        allowStorytellerRoles: Boolean = false,
     ): DealtGrimoire {
         require(roster.size in MIN_PLAYERS..MAX_PLAYERS) {
             "血染钟楼仅支持 $MIN_PLAYERS–$MAX_PLAYERS 人（当前 ${roster.size}）"
         }
-        val scriptPool = rolesFor(script)
+        if (!allowStorytellerRoles && forcedHumanRole?.requiresStoryteller == true) {
+            throw IllegalArgumentException("【${forcedHumanRole.zhName}】需要说书人现场裁定，必须选择「扮演说书人」")
+        }
+        val scriptPool = rolesFor(script).let { pool ->
+            if (allowStorytellerRoles) pool else pool.filterNot { it.requiresStoryteller }
+        }
         val validForced = forcedHumanRole?.takeIf { it in scriptPool }
         val base = baseDistribution(roster.size)
         val allTownsfolk = scriptPool.filter { it.team == ClocktowerTeam.TOWNSFOLK }

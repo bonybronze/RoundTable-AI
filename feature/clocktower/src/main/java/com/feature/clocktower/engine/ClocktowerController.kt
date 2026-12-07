@@ -78,7 +78,13 @@ class ClocktowerController(
                 script = script,
             )
         } else {
-            ClocktowerSetupRules.deal(roster, random, forcedHumanRole, script = script)
+            ClocktowerSetupRules.deal(
+                roster = roster,
+                random = random,
+                forcedHumanRole = forcedHumanRole,
+                script = script,
+                allowStorytellerRoles = humanStoryteller,
+            )
         }
         val game = com.feature.clocktower.game.ClocktowerGame(
             players = dealt.players,

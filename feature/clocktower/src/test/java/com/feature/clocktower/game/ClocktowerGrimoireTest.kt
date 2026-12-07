@@ -628,4 +628,58 @@ class ClocktowerGrimoireTest {
         val fiveAlive = ClocktowerGame(day = 1, players = midGamePlayers, onTheBlockSeat = 5, onTheBlockVotes = 5)
         assertFalse("非最后一天 5 票 == 5 可投票数仍存在平票清零可能，不锁定", fiveAlive.isExecutionOutcomeLocked())
     }
+
+    @Test
+    fun `不启用说书人时不会发出需说书人裁定角色且强制选用此类角色必抛异常`() {
+        val random = Random(2026)
+        for (script in listOf(ClocktowerScript.BAD_MOON_RISING, ClocktowerScript.SECTS_AND_VIOLETS)) {
+            for (count in 5..12) {
+                val roster = (1..count).map { ClocktowerSeatProfile("f$it", "P$it", isHuman = it == 1) }
+                repeat(10) {
+                    val dealt = ClocktowerSetupRules.deal(
+                        roster = roster,
+                        random = random,
+                        script = script,
+                        allowStorytellerRoles = false,
+                    )
+                    assertTrue(
+                        "${script.name} $count 人局未启用说书人时不应出现 requiresStoryteller 角色",
+                        dealt.players.none { it.trueRole.requiresStoryteller || it.effectiveRole.requiresStoryteller },
+                    )
+                    assertTrue(
+                        "${script.name} $count 人局未启用说书人时伪装身份不应出现 requiresStoryteller 角色",
+                        dealt.players.none { it.apparentRole.requiresStoryteller },
+                    )
+                    assertTrue(
+                        "${script.name} $count 人局未启用说书人时恶魔虚张声势不应出现 requiresStoryteller 角色",
+                        dealt.demonBluffs.none { it.requiresStoryteller },
+                    )
+                }
+            }
+        }
+
+        val roster8 = (1..8).map { ClocktowerSeatProfile("f$it", "P$it", isHuman = it == 1) }
+        var rejected = false
+        try {
+            ClocktowerSetupRules.deal(
+                roster = roster8,
+                random = Random(42),
+                forcedHumanRole = ClocktowerRole.CERENOVUS,
+                script = ClocktowerScript.SECTS_AND_VIOLETS,
+                allowStorytellerRoles = false,
+            )
+        } catch (_: IllegalArgumentException) {
+            rejected = true
+        }
+        assertTrue("未启用说书人时强制选择洗脑师必须抛出 IllegalArgumentException", rejected)
+
+        val allowed = ClocktowerSetupRules.deal(
+            roster = roster8,
+            random = Random(42),
+            forcedHumanRole = ClocktowerRole.CERENOVUS,
+            script = ClocktowerScript.SECTS_AND_VIOLETS,
+            allowStorytellerRoles = true,
+        )
+        assertEquals(ClocktowerRole.CERENOVUS, allowed.players.first { it.isHuman }.trueRole)
+    }
 }
