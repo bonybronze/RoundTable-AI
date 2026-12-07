@@ -273,13 +273,23 @@ fun ClocktowerRoute(
                     }
                 }
             },
-            randomizeManualRoles = { scriptKey, friendIds ->
+            randomizeManualRoles = { scriptKey, friendIds, lockedRolesByFriendId ->
                 val script = ClocktowerScript.entries.firstOrNull { it.name == scriptKey } ?: ClocktowerScript.TROUBLE_BREWING
                 if (friendIds.size in ClocktowerSetupRules.MIN_PLAYERS..ClocktowerSetupRules.MAX_PLAYERS) {
                     val profiles = friendIds.mapIndexed { idx, fid ->
                         ClocktowerSeatProfile(friendId = fid, name = "${idx + 1}号", isHuman = false)
                     }
-                    val dealt = ClocktowerSetupRules.deal(profiles, script = script, allowStorytellerRoles = true)
+                    val lockedBySeat = friendIds.withIndex().mapNotNull { (idx, fid) ->
+                        val roleKey = lockedRolesByFriendId[fid] ?: return@mapNotNull null
+                        val role = ClocktowerRole.entries.firstOrNull { it.name == roleKey } ?: return@mapNotNull null
+                        (idx + 1) to role
+                    }.toMap()
+                    val dealt = ClocktowerSetupRules.dealWithLocks(
+                        roster = profiles,
+                        lockedRolesBySeat = lockedBySeat,
+                        script = script,
+                        allowStorytellerRoles = true,
+                    )
                     val rolesMap = dealt.players.associate { p -> p.friendId to p.trueRole.name }
                     val drunkPlayer = dealt.players.firstOrNull { it.trueRole == ClocktowerRole.DRUNK }
                     UIClocktowerManualDeal(

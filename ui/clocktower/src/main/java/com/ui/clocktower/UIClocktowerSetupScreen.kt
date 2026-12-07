@@ -25,6 +25,8 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.outlined.LockOpen
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Switch
@@ -104,7 +106,7 @@ fun UIClocktowerSetupScreen(
     distributionSummaryForCount: (Int) -> String,
     scriptRolesForScript: (String) -> List<UIClocktowerScriptRole> = { emptyList() },
     validateManualRoles: (String, List<String>) -> UIClocktowerManualCheck = { _, _ -> UIClocktowerManualCheck(true, "") },
-    randomizeManualRoles: (String, List<String>) -> UIClocktowerManualDeal = { _, _ -> UIClocktowerManualDeal() },
+    randomizeManualRoles: (String, List<String>, Map<String, String>) -> UIClocktowerManualDeal = { _, _, _ -> UIClocktowerManualDeal() },
     probing: Boolean,
     starting: Boolean,
     speechOn: Boolean = true,
@@ -168,6 +170,7 @@ fun UIClocktowerSetupScreen(
     var redHerringSeat by rememberSaveable { mutableStateOf<Int?>(null) }
     var editingSeatFriendId by remember { mutableStateOf<String?>(null) }
     var roleTeamTabName by rememberSaveable { mutableStateOf(UIClocktowerTeam.TOWNSFOLK.name) }
+    var lockedManualFriendIds by rememberSaveable { mutableStateOf<List<String>>(emptyList()) }
 
     val manualRolesMap = remember(manualRolesEncoded) {
         decodeRoleAssignments(manualRolesEncoded)
@@ -207,7 +210,12 @@ fun UIClocktowerSetupScreen(
             manualRolesMap.keys != targetIds.toSet() ||
             manualRolesMap.values.any { k -> targetScriptRoles.none { it.key == k } }
         var currentMap = if (needsReseed) {
-            val seeded = randomizeManualRoles(targetScriptKey, targetIds)
+            val activeLocks = if (resetExisting) {
+                emptyMap()
+            } else {
+                manualRolesMap.filterKeys { it in lockedManualFriendIds && it in targetIds }
+            }
+            val seeded = randomizeManualRoles(targetScriptKey, targetIds, activeLocks)
             drunkDisguiseKey = seeded.drunkApparentRoleKey
             redHerringSeat = seeded.redHerringSeat
             seeded.rolesByFriendId
@@ -385,6 +393,7 @@ fun UIClocktowerSetupScreen(
                                                     manualRolesEncoded = ""
                                                     drunkDisguiseKey = null
                                                     redHerringSeat = null
+                                                    lockedManualFriendIds = emptyList()
                                                     explicitStorytellerPicked = false
                                                     pendingPinRoleKey = null
                                                     if (mode == UIClocktowerParticipationMode.STORYTELLER) {
@@ -907,20 +916,31 @@ fun UIClocktowerSetupScreen(
                         }
                     } else if (isStoryteller) {
                         if (selectedIds.size in 5..12 && scriptRoles.isNotEmpty()) {
+                            val activeLockSet = lockedManualFriendIds.filter { it in selectedIds }.toSet()
                             StorytellerSetupAssignmentCard(
                                 selectedIds = selectedIds,
                                 friends = friends,
                                 scriptRoles = scriptRoles,
                                 assignedByFriendId = manualRolesMap,
+                                lockedFriendIds = activeLockSet,
                                 drunkDisguiseKey = drunkDisguiseKey,
                                 redHerringSeat = redHerringSeat,
                                 check = manualCheck,
                                 onRandomize = {
-                                    val seeded = randomizeManualRoles(activeScriptKey, selectedIds)
+                                    val lockedMap = manualRolesMap.filterKeys { it in activeLockSet }
+                                    val seeded = randomizeManualRoles(activeScriptKey, selectedIds, lockedMap)
                                     manualRolesEncoded = encodeRoleAssignments(seeded.rolesByFriendId)
                                     drunkDisguiseKey = seeded.drunkApparentRoleKey
                                     redHerringSeat = seeded.redHerringSeat
                                 },
+                                onToggleLock = { fid ->
+                                    lockedManualFriendIds = if (fid in activeLockSet) {
+                                        lockedManualFriendIds - fid
+                                    } else {
+                                        lockedManualFriendIds + fid
+                                    }
+                                },
+                                onClearLocks = { lockedManualFriendIds = emptyList() },
                                 onPickRoleForFriend = { fid -> editingSeatFriendId = fid },
                                 onSelectDrunkDisguise = { drunkDisguiseKey = it },
                                 onSelectRedHerring = { redHerringSeat = it },
@@ -1625,14 +1645,18 @@ private fun StorytellerSetupAssignmentCard(
     friends: List<UIClocktowerFriend>,
     scriptRoles: List<UIClocktowerScriptRole>,
     assignedByFriendId: Map<String, String>,
+    lockedFriendIds: Set<String>,
     drunkDisguiseKey: String?,
     redHerringSeat: Int?,
     check: UIClocktowerManualCheck,
     onRandomize: () -> Unit,
+    onToggleLock: (String) -> Unit,
+    onClearLocks: () -> Unit,
     onPickRoleForFriend: (String) -> Unit,
     onSelectDrunkDisguise: (String) -> Unit,
     onSelectRedHerring: (Int) -> Unit,
 ) {
+    val allLocked = selectedIds.isNotEmpty() && selectedIds.all { it in lockedFriendIds }
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -1660,18 +1684,48 @@ private fun StorytellerSetupAssignmentCard(
                     )
                 }
             }
-            Text(
-                text = "随机配平",
-                fontSize = 12.sp,
-                fontWeight = FontWeight.SemiBold,
-                color = UIFriendBarTagTextBlue,
-                modifier = Modifier
-                    .clip(RoundedCornerShape(50))
-                    .background(UIFriendBarTagTextBlue.copy(alpha = 0.12f))
-                    .clickable(onClick = onRandomize)
-                    .padding(horizontal = 12.dp, vertical = 6.dp),
-            )
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                if (lockedFriendIds.isNotEmpty()) {
+                    Text(
+                        text = "解锁 (${lockedFriendIds.size})",
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = UIAtelierBrass,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(50))
+                            .background(UIAtelierBrassBg)
+                            .border(0.6.dp, UIAtelierBrass.copy(alpha = 0.45f), RoundedCornerShape(50))
+                            .clickable(onClick = onClearLocks)
+                            .padding(horizontal = 10.dp, vertical = 6.dp),
+                    )
+                }
+                Text(
+                    text = when {
+                        allLocked -> "全部已锁"
+                        lockedFriendIds.isNotEmpty() -> "随机未锁"
+                        else -> "随机配平"
+                    },
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = if (allLocked) UIFriendBarItemSubtitleColor else UIFriendBarTagTextBlue,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(50))
+                        .background(
+                            if (allLocked) UIFieldFill else UIFriendBarTagTextBlue.copy(alpha = 0.12f),
+                        )
+                        .clickable(enabled = !allLocked, onClick = onRandomize)
+                        .padding(horizontal = 12.dp, vertical = 6.dp),
+                )
+            }
         }
+        Text(
+            text = "点击角色可指定或互换；点右侧锁图标固定该席位，随机时只重排未锁定角色",
+            fontSize = 11.sp,
+            color = UIFriendBarItemSubtitleColor,
+        )
 
         if (!check.error.isNullOrBlank()) {
             Text(
@@ -1694,12 +1748,19 @@ private fun StorytellerSetupAssignmentCard(
                 val roleKey = assignedByFriendId[fid]
                 val role = scriptRoles.firstOrNull { it.key == roleKey }
                 val teamColor = role?.team?.accentColor(night = false) ?: UIFriendBarItemSubtitleColor
+                val locked = fid in lockedFriendIds
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(UIRadiusControl))
-                        .background(UIGlassSurfaceStrong)
-                        .border(0.7.dp, UIGlassStroke, RoundedCornerShape(UIRadiusControl))
+                        .background(
+                            if (locked) UIAtelierBrassBg.copy(alpha = 0.42f) else UIGlassSurfaceStrong,
+                        )
+                        .border(
+                            width = if (locked) 0.9.dp else 0.7.dp,
+                            color = if (locked) UIAtelierBrass.copy(alpha = 0.5f) else UIGlassStroke,
+                            shape = RoundedCornerShape(UIRadiusControl),
+                        )
                         .clickable { onPickRoleForFriend(fid) }
                         .padding(horizontal = 10.dp, vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
@@ -1735,6 +1796,26 @@ private fun StorytellerSetupAssignmentCard(
                             .background(teamColor.copy(alpha = 0.12f))
                             .padding(horizontal = 9.dp, vertical = 4.dp),
                     )
+                    Box(
+                        modifier = Modifier
+                            .size(28.dp)
+                            .clip(CircleShape)
+                            .background(if (locked) UIAtelierBrassBg else UIFieldFill)
+                            .border(
+                                width = 0.7.dp,
+                                color = if (locked) UIAtelierBrass.copy(alpha = 0.55f) else UIGlassStroke,
+                                shape = CircleShape,
+                            )
+                            .clickable { onToggleLock(fid) },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            imageVector = if (locked) Icons.Filled.Lock else Icons.Outlined.LockOpen,
+                            contentDescription = if (locked) "解除锁定" else "锁定身份",
+                            tint = if (locked) UIAtelierBrass else UIFriendBarItemSubtitleColor,
+                            modifier = Modifier.size(14.dp),
+                        )
+                    }
                 }
             }
         }

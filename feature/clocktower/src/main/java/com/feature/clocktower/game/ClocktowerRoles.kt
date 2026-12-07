@@ -370,9 +370,6 @@ object ClocktowerSetupRules {
             addAll(remainingPool.take((dist.townsfolk - size).coerceAtLeast(0)))
         }
 
-        val unusedTownsfolk = (allTownsfolk - chosenTownsfolk.toSet()).shuffled(random)
-        val unusedOutsiders = (allOutsiders - chosenOutsiders.toSet()).shuffled(random)
-
         val roleBag = (chosenTownsfolk + chosenOutsiders + chosenMinions + listOf(chosenDemon)).toMutableList()
         val assignedRoles = MutableList<ClocktowerRole?>(roster.size) { null }
 
@@ -386,56 +383,189 @@ object ClocktowerSetupRules {
             }
         }
 
-        var drunkDisguise: ClocktowerRole? = null
-        val players = roster.mapIndexed { idx, profile ->
-            val seat = idx + 1
-            val role = assignedRoles[idx]!!
-            val apparent = when (role) {
-                ClocktowerRole.DRUNK -> (unusedTownsfolk.firstOrNull() ?: allTownsfolk.first()).also {
-                    drunkDisguise = it
-                }
-                ClocktowerRole.LUNATIC -> chosenDemon
-                else -> role
+        val seatRoles: Map<Int, ClocktowerRole> = roster.indices.associate { idx ->
+            (idx + 1) to assignedRoles[idx]!!
+        }
+        return assembleGrimoire(
+            roster = roster,
+            roleBySeat = seatRoles,
+            allTownsfolk = allTownsfolk,
+            allOutsiders = allOutsiders,
+            scriptPool = scriptPool,
+            inPlayDemon = chosenDemon,
+            humanTakesControl = true,
+            drunkApparentRole = null,
+            explicitRedHerringSeat = null,
+            random = random,
+            script = script,
+        )
+    }
+
+    /**
+     * 说书人模式带锁定的随机配平：保留 [lockedRolesBySeat] 中各座位已锁定的角色，
+     * 仅对未锁定席位在当前剧本剩余角色池中重新随机，并尽量自动配平至合法阵营配比。
+     */
+    fun dealWithLocks(
+        roster: List<ClocktowerSeatProfile>,
+        lockedRolesBySeat: Map<Int, ClocktowerRole>,
+        random: Random = Random.Default,
+        script: ClocktowerScript = ClocktowerScript.TROUBLE_BREWING,
+        allowStorytellerRoles: Boolean = true,
+    ): DealtGrimoire {
+        require(roster.size in MIN_PLAYERS..MAX_PLAYERS) {
+            "血染钟楼仅支持 $MIN_PLAYERS–$MAX_PLAYERS 人（当前 ${roster.size}）"
+        }
+        if (lockedRolesBySeat.isEmpty()) {
+            return deal(
+                roster = roster,
+                random = random,
+                script = script,
+                allowStorytellerRoles = allowStorytellerRoles,
+            )
+        }
+        val scriptPool = rolesFor(script).let { pool ->
+            if (allowStorytellerRoles) pool else pool.filterNot { it.requiresStoryteller }
+        }
+        val validLocked = linkedMapOf<Int, ClocktowerRole>()
+        val usedLockedRoles = linkedSetOf<ClocktowerRole>()
+        for (seat in 1..roster.size) {
+            val role = lockedRolesBySeat[seat] ?: continue
+            if (role in scriptPool && role !in usedLockedRoles) {
+                validLocked[seat] = role
+                usedLockedRoles += role
             }
-            ClocktowerPlayer(
-                seat = seat,
-                friendId = profile.friendId,
-                name = profile.name,
-                avatarPath = profile.avatarPath,
-                trueRole = role,
-                effectiveRole = role,
-                apparentRole = apparent,
-                alive = true,
-                ghostVoteUsed = false,
-                isHuman = profile.isHuman,
+        }
+        if (validLocked.isEmpty()) {
+            return deal(
+                roster = roster,
+                random = random,
+                script = script,
+                allowStorytellerRoles = allowStorytellerRoles,
             )
         }
 
-        val goodSeats = players.filter { !it.trueRole.team.isEvil }
-        val redHerring = if (players.any { it.apparentRole == ClocktowerRole.FORTUNE_TELLER }) {
-            goodSeats.randomOrNull(random)?.seat
-        } else {
-            null
-        }
-        val evilTwin = players.firstOrNull { it.trueRole == ClocktowerRole.EVIL_TWIN }?.seat
-        val goodTwin = if (evilTwin != null) {
-            (players.filter { it.trueRole.team == ClocktowerTeam.TOWNSFOLK }.ifEmpty { goodSeats })
-                .randomOrNull(random)?.seat
-        } else {
-            null
+        val allTownsfolk = scriptPool.filter { it.team == ClocktowerTeam.TOWNSFOLK }
+        val allOutsiders = scriptPool.filter { it.team == ClocktowerTeam.OUTSIDER }
+        val allMinions = scriptPool.filter { it.team == ClocktowerTeam.MINION }
+        val allDemons = scriptPool.filter { it.team == ClocktowerTeam.DEMON }
+
+        val unlockedSeats = (1..roster.size).filter { it !in validLocked }
+        val seatRoles = validLocked.toMutableMap()
+
+        if (unlockedSeats.isNotEmpty()) {
+            val base = baseDistribution(roster.size)
+            val lockedDemons = validLocked.values.filter { it.team == ClocktowerTeam.DEMON }
+            val lockedMinions = validLocked.values.filter { it.team == ClocktowerTeam.MINION }
+            val lockedOutsiders = validLocked.values.filter { it.team == ClocktowerTeam.OUTSIDER }
+            val lockedTownsfolk = validLocked.values.filter { it.team == ClocktowerTeam.TOWNSFOLK }
+
+            val unlockedDemonsPool = (allDemons - usedLockedRoles).shuffled(random)
+            val unlockedMinionsPool = (allMinions - usedLockedRoles).shuffled(random)
+            val unlockedOutsidersPool = (allOutsiders - usedLockedRoles).shuffled(random)
+            val unlockedTownsfolkPool = (allTownsfolk - usedLockedRoles).shuffled(random)
+
+            val demonPlans: List<List<ClocktowerRole>> = when {
+                lockedDemons.isNotEmpty() -> listOf(emptyList())
+                else -> unlockedDemonsPool.map { listOf(it) }
+            }
+            val baronInLocked = ClocktowerRole.BARON in lockedMinions
+            val baronCanAdd = !baronInLocked && ClocktowerRole.BARON in unlockedMinionsPool
+            val godfatherInLocked = ClocktowerRole.GODFATHER in lockedMinions
+            val godfatherCanAdd = !godfatherInLocked && ClocktowerRole.GODFATHER in unlockedMinionsPool
+
+            val baronOpts = if (baronCanAdd) listOf(false, true) else listOf(false)
+            val godfatherOpts = if (godfatherCanAdd) listOf(false, true) else listOf(false)
+
+            val feasibleBags = mutableListOf<List<ClocktowerRole>>()
+            if (lockedDemons.size <= base.demons && lockedMinions.size <= base.minions) {
+                for (addDemons in demonPlans) {
+                    val finalDemons = lockedDemons + addDemons
+                    if (finalDemons.size != base.demons) continue
+                    for (addBaron in baronOpts) {
+                        for (addGodfather in godfatherOpts) {
+                            val forcedMinions = buildList {
+                                if (addBaron) add(ClocktowerRole.BARON)
+                                if (addGodfather) add(ClocktowerRole.GODFATHER)
+                            }
+                            val minionsNeeded = base.minions - lockedMinions.size - forcedMinions.size
+                            if (minionsNeeded < 0) continue
+                            val remainingMinions = unlockedMinionsPool.filter {
+                                it !in forcedMinions &&
+                                    (baronInLocked || addBaron || it != ClocktowerRole.BARON) &&
+                                    (godfatherInLocked || addGodfather || it != ClocktowerRole.GODFATHER)
+                            }
+                            if (remainingMinions.size < minionsNeeded) continue
+                            val addMinions = forcedMinions + remainingMinions.take(minionsNeeded)
+
+                            val hasBaron = baronInLocked || addBaron
+                            val hasGodfather = godfatherInLocked || addGodfather
+                            val demonDelta = when {
+                                ClocktowerRole.FANG_GU in finalDemons -> 1
+                                ClocktowerRole.VIGORMORTIS in finalDemons -> -1
+                                else -> 0
+                            }
+                            val baseDelta = (if (hasBaron) 2 else 0) + demonDelta
+                            val allowedOutsiderCounts = if (hasGodfather) {
+                                listOf(baseDelta - 1, baseDelta + 1).shuffled(random)
+                            } else {
+                                listOf(baseDelta)
+                            }.map { (base.outsiders + it).coerceIn(0, allOutsiders.size) }.distinct()
+
+                            for (targetOutsiders in allowedOutsiderCounts) {
+                                val targetTownsfolk = (roster.size - base.demons - base.minions - targetOutsiders).coerceAtLeast(0)
+                                val outsidersNeeded = targetOutsiders - lockedOutsiders.size
+                                val townsfolkNeeded = targetTownsfolk - lockedTownsfolk.size
+                                if (outsidersNeeded < 0 || townsfolkNeeded < 0) continue
+                                if (unlockedOutsidersPool.size < outsidersNeeded || unlockedTownsfolkPool.size < townsfolkNeeded) continue
+                                val bag = addDemons +
+                                    addMinions +
+                                    unlockedOutsidersPool.take(outsidersNeeded) +
+                                    unlockedTownsfolkPool.take(townsfolkNeeded)
+                                if (bag.size == unlockedSeats.size) {
+                                    feasibleBags += bag
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            val chosenBag = if (feasibleBags.isNotEmpty()) {
+                feasibleBags.random(random).shuffled(random)
+            } else {
+                val needDemons = (base.demons - lockedDemons.size).coerceAtLeast(0)
+                val needMinions = (base.minions - lockedMinions.size).coerceAtLeast(0)
+                val needOutsiders = (base.outsiders - lockedOutsiders.size).coerceAtLeast(0)
+                val needTownsfolk = (base.townsfolk - lockedTownsfolk.size).coerceAtLeast(0)
+                val picked = buildList {
+                    addAll(unlockedDemonsPool.take(needDemons))
+                    addAll(unlockedMinionsPool.take(needMinions))
+                    addAll(unlockedOutsidersPool.take(needOutsiders))
+                    addAll(unlockedTownsfolkPool.take(needTownsfolk))
+                }.toMutableList()
+                val rest = (scriptPool - usedLockedRoles - picked.toSet()).shuffled(random)
+                (picked + rest).take(unlockedSeats.size).shuffled(random)
+            }
+
+            unlockedSeats.forEachIndexed { idx, seat ->
+                chosenBag.getOrNull(idx)?.let { seatRoles[seat] = it }
+            }
         }
 
-        val bluffCandidates = (unusedTownsfolk.filter { it != drunkDisguise } + unusedOutsiders)
-            .distinct()
-            .shuffled(random)
-        val demonBluffs = bluffCandidates.take(3)
-
-        return DealtGrimoire(
-            players = players,
-            demonBluffs = demonBluffs,
-            redHerringSeat = redHerring,
-            evilTwinSeat = evilTwin,
-            goodTwinSeat = goodTwin,
+        val allAssigned = roster.indices.map { idx -> seatRoles.getValue(idx + 1) }
+        val inPlayDemon = allAssigned.firstOrNull { it.team == ClocktowerTeam.DEMON }
+            ?: allDemons.first()
+        return assembleGrimoire(
+            roster = roster,
+            roleBySeat = seatRoles,
+            allTownsfolk = allTownsfolk,
+            allOutsiders = allOutsiders,
+            scriptPool = scriptPool,
+            inPlayDemon = inPlayDemon,
+            humanTakesControl = false,
+            drunkApparentRole = null,
+            explicitRedHerringSeat = null,
+            random = random,
             script = script,
         )
     }
@@ -526,17 +656,50 @@ object ClocktowerSetupRules {
         val allOutsiders = scriptPool.filter { it.team == ClocktowerTeam.OUTSIDER }
         val inPlayDemon = assignedRoles.firstOrNull { it.team == ClocktowerTeam.DEMON }
             ?: scriptPool.first { it.team == ClocktowerTeam.DEMON }
-        val unusedTownsfolk = (allTownsfolk - assignedRoles.toSet()).shuffled(random)
-        val unusedOutsiders = (allOutsiders - assignedRoles.toSet()).shuffled(random)
+        val seatRoles: Map<Int, ClocktowerRole> = roster.indices.associate { idx ->
+            (idx + 1) to assignedRoles[idx]
+        }
+        return assembleGrimoire(
+            roster = roster,
+            roleBySeat = seatRoles,
+            allTownsfolk = allTownsfolk,
+            allOutsiders = allOutsiders,
+            scriptPool = scriptPool,
+            inPlayDemon = inPlayDemon,
+            humanTakesControl = false,
+            drunkApparentRole = drunkApparentRole,
+            explicitRedHerringSeat = explicitRedHerringSeat,
+            random = random,
+            script = script,
+        )
+    }
+
+    private fun assembleGrimoire(
+        roster: List<ClocktowerSeatProfile>,
+        roleBySeat: Map<Int, ClocktowerRole>,
+        allTownsfolk: List<ClocktowerRole>,
+        allOutsiders: List<ClocktowerRole>,
+        scriptPool: List<ClocktowerRole>,
+        inPlayDemon: ClocktowerRole,
+        humanTakesControl: Boolean,
+        drunkApparentRole: ClocktowerRole?,
+        explicitRedHerringSeat: Int?,
+        random: Random,
+        script: ClocktowerScript,
+    ): DealtGrimoire {
+        val assignedRoles = roster.indices.map { idx -> roleBySeat.getValue(idx + 1) }
+        val assignedSet = assignedRoles.toSet()
+        val unusedTownsfolk = (allTownsfolk - assignedSet).shuffled(random)
+        val unusedOutsiders = (allOutsiders - assignedSet).shuffled(random)
 
         var resolvedDrunkDisguise: ClocktowerRole? = null
         val players = roster.mapIndexed { idx, profile ->
             val seat = idx + 1
-            val role = assignedRoles[idx]
+            val role = roleBySeat.getValue(seat)
             val apparent = when (role) {
                 ClocktowerRole.DRUNK -> {
                     val chosen = drunkApparentRole?.takeIf {
-                        it.team == ClocktowerTeam.TOWNSFOLK && it !in assignedRoles && it in scriptPool
+                        it.team == ClocktowerTeam.TOWNSFOLK && it !in assignedSet && it in scriptPool
                     } ?: unusedTownsfolk.firstOrNull() ?: allTownsfolk.first()
                     resolvedDrunkDisguise = chosen
                     chosen
@@ -554,7 +717,7 @@ object ClocktowerSetupRules {
                 apparentRole = apparent,
                 alive = true,
                 ghostVoteUsed = false,
-                isHuman = false,
+                isHuman = humanTakesControl && profile.isHuman,
             )
         }
 

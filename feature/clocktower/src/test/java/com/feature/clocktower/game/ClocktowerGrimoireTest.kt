@@ -711,4 +711,74 @@ class ClocktowerGrimoireTest {
             }
         }
     }
+
+    @Test
+    fun `带锁定席位的随机配平仅重排未锁定角色并自动保持合法阵营配置`() {
+        val roster7 = (1..7).map { ClocktowerSeatProfile("f$it", "P$it", isHuman = false) }
+        val locks7 = mapOf(
+            2 to ClocktowerRole.SAINT,
+            5 to ClocktowerRole.IMP,
+        )
+        val rng = Random(2027)
+        val seenUnlockedRoles = mutableSetOf<ClocktowerRole>()
+        repeat(8) {
+            val dealt = ClocktowerSetupRules.dealWithLocks(
+                roster = roster7,
+                lockedRolesBySeat = locks7,
+                random = rng,
+                script = ClocktowerScript.TROUBLE_BREWING,
+                allowStorytellerRoles = true,
+            )
+            assertEquals(ClocktowerRole.SAINT, dealt.players.first { it.seat == 2 }.trueRole)
+            assertEquals(ClocktowerRole.IMP, dealt.players.first { it.seat == 5 }.trueRole)
+            val roles = dealt.players.map { it.trueRole }
+            assertEquals(7, roles.toSet().size)
+            assertTrue(
+                "锁定圣徒的 7 人暗流局应自动补男爵等以符合配比",
+                ClocktowerSetupRules.validateManualDistribution(roles, ClocktowerScript.TROUBLE_BREWING).valid,
+            )
+            seenUnlockedRoles += dealt.players.filter { it.seat !in locks7 }.map { it.trueRole }
+        }
+        assertTrue("未锁定席位在多次随机下应发生变化", seenUnlockedRoles.size > 5)
+
+        val roster8 = (1..8).map { ClocktowerSeatProfile("f$it", "P$it", isHuman = false) }
+        val locksSnv = mapOf(
+            1 to ClocktowerRole.CERENOVUS,
+            4 to ClocktowerRole.FANG_GU,
+        )
+        repeat(6) {
+            val dealt = ClocktowerSetupRules.dealWithLocks(
+                roster = roster8,
+                lockedRolesBySeat = locksSnv,
+                random = rng,
+                script = ClocktowerScript.SECTS_AND_VIOLETS,
+                allowStorytellerRoles = true,
+            )
+            assertEquals(ClocktowerRole.CERENOVUS, dealt.players.first { it.seat == 1 }.trueRole)
+            assertEquals(ClocktowerRole.FANG_GU, dealt.players.first { it.seat == 4 }.trueRole)
+            val roles = dealt.players.map { it.trueRole }
+            assertTrue(ClocktowerSetupRules.validateManualDistribution(roles, ClocktowerScript.SECTS_AND_VIOLETS).valid)
+        }
+
+        // 全锁定且存在双恶魔等非标组合时也不应崩溃，并严格保留已锁定席位
+        val allLockedOdd = (1..5).associateWith { idx ->
+            listOf(
+                ClocktowerRole.IMP,
+                ClocktowerRole.NO_DASHII,
+                ClocktowerRole.FORTUNE_TELLER,
+                ClocktowerRole.MONK,
+                ClocktowerRole.POISONER,
+            )[idx - 1]
+        }
+        val oddDealt = ClocktowerSetupRules.dealWithLocks(
+            roster = (1..5).map { ClocktowerSeatProfile("f$it", "P$it", isHuman = false) },
+            lockedRolesBySeat = allLockedOdd,
+            random = rng,
+            script = ClocktowerScript.ALL_STARS,
+            allowStorytellerRoles = true,
+        )
+        allLockedOdd.forEach { (seat, expectedRole) ->
+            assertEquals(expectedRole, oddDealt.players.first { it.seat == seat }.trueRole)
+        }
+    }
 }
