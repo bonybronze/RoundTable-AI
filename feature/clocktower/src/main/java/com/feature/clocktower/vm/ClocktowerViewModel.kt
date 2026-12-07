@@ -27,6 +27,7 @@ import com.feature.clocktower.engine.ClocktowerTable
 import com.feature.clocktower.engine.ClocktowerUiState
 import com.feature.clocktower.game.ClocktowerPlayer
 import com.feature.clocktower.game.ClocktowerRole
+import com.feature.clocktower.game.ClocktowerScript
 import com.feature.clocktower.game.ClocktowerSeatProfile
 import com.feature.clocktower.game.ClocktowerSetupRules
 import com.feature.clocktower.game.SELF_PLAYER_ID
@@ -193,9 +194,11 @@ class ClocktowerViewModel(application: Application) : AndroidViewModel(applicati
         manualRolesByFriendId: Map<String, String> = emptyMap(),
         drunkApparentRoleKey: String? = null,
         redHerringSeat: Int? = null,
+        scriptKey: String = ClocktowerScript.TROUBLE_BREWING.name,
     ) {
         if (_starting.value || _probing.value) return
         _setupError.value = null
+        val script = ClocktowerScript.entries.firstOrNull { it.name == scriptKey } ?: ClocktowerScript.TROUBLE_BREWING
         val actualHumanPlays = humanPlays && !humanStoryteller
         val pickedFriends = selectedFriendIds.mapNotNull { friendById[it] }
         val roster = buildList {
@@ -203,7 +206,7 @@ class ClocktowerViewModel(application: Application) : AndroidViewModel(applicati
             pickedFriends.forEach { f -> add(ClocktowerSeatProfile(friendId = f.id, name = f.name, avatarPath = f.avatarPath, isHuman = false)) }
         }
         if (roster.size !in ClocktowerSetupRules.MIN_PLAYERS..ClocktowerSetupRules.MAX_PLAYERS) {
-            _setupError.value = "暗流涌动需要 ${ClocktowerSetupRules.MIN_PLAYERS}–${ClocktowerSetupRules.MAX_PLAYERS} 名玩家"
+            _setupError.value = "血染钟楼需要 ${ClocktowerSetupRules.MIN_PLAYERS}–${ClocktowerSetupRules.MAX_PLAYERS} 名玩家"
             return
         }
         val manualRolesBySeat = if (humanStoryteller) {
@@ -218,9 +221,10 @@ class ClocktowerViewModel(application: Application) : AndroidViewModel(applicati
             }
             val check = ClocktowerSetupRules.validateManualDistribution(
                 pickedFriends.indices.map { mapped.getValue(it + 1) },
+                script = script,
             )
             if (!check.valid) {
-                _setupError.value = check.error ?: "角色配比不符合暗流涌动规则"
+                _setupError.value = check.error ?: "角色配比不符合《${script.zhName}》规则"
                 return
             }
             mapped
@@ -272,6 +276,7 @@ class ClocktowerViewModel(application: Application) : AndroidViewModel(applicati
                     manualRolesBySeat = manualRolesBySeat,
                     drunkApparentRole = drunkApparentRole,
                     redHerringSeat = redHerringSeat,
+                    script = script,
                 )
             } catch (ce: CancellationException) {
                 throw ce

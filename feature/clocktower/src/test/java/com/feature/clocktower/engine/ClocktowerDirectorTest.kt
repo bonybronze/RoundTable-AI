@@ -10,6 +10,8 @@ import com.feature.clocktower.game.ClocktowerGame
 import com.feature.clocktower.game.ClocktowerPhase
 import com.feature.clocktower.game.ClocktowerPlayer
 import com.feature.clocktower.game.ClocktowerRole
+import com.feature.clocktower.game.ClocktowerScript
+import com.feature.clocktower.game.ClocktowerSetupRules
 import com.feature.clocktower.game.ClocktowerWinner
 import com.feature.clocktower.prompt.ClocktowerPrompt
 import com.feature.clocktower.route.buildClocktowerReviewScriptRoles
@@ -462,7 +464,7 @@ class ClocktowerDirectorTest {
             demonBluffs = listOf(ClocktowerRole.MONK, ClocktowerRole.CHEF, ClocktowerRole.INVESTIGATOR),
         )
         val reviewRoles = buildClocktowerReviewScriptRoles(game)
-        assertEquals(ClocktowerRole.entries.size, reviewRoles.size)
+        assertEquals(ClocktowerSetupRules.rolesFor(game.script).size, reviewRoles.size)
 
         val inPlayKeys = reviewRoles.filter { it.isInPlay }.map { it.key }.toSet()
         assertEquals(setOf("DRUNK", "EMPATH", "SOLDIER", "POISONER", "IMP"), inPlayKeys)
@@ -1883,5 +1885,96 @@ class ClocktowerDirectorTest {
         assertFalse("已死亡的 1 号不能发起提名", 1 in askedToNominate)
         val nominations = endTable.transcript.filter { it.day == 2 && it.kind == ClocktowerMsgKind.NOMINATION }
         assertTrue("存活玩家应当能提名已死亡的 1 号", nominations.any { it.text.contains("2 号提名了 1 号") })
+    }
+
+    @Test
+    fun `黯月初升与梦陨春宵新剧本均可通过完整夜晚与白天引擎跑通至结算`() = runBlocking {
+        // 1. 《黯月初升》首夜（水手/教父/祖母/侍女）+ 白天提名处决 Pukka 完局
+        val bmrPlayers = listOf(
+            ClocktowerRole.GRANDMOTHER,
+            ClocktowerRole.SAILOR,
+            ClocktowerRole.CHAMBERMAID,
+            ClocktowerRole.GODFATHER,
+            ClocktowerRole.PUKKA,
+        ).mapIndexed { idx, role ->
+            ClocktowerPlayer(
+                seat = idx + 1, friendId = "b${idx + 1}", name = "B${idx + 1}",
+                trueRole = role, effectiveRole = role, apparentRole = role,
+            )
+        }
+        val bmrInit = ClocktowerTable(
+            game = ClocktowerGame(
+                day = 1, phase = ClocktowerPhase.FIRST_NIGHT, players = bmrPlayers,
+                script = ClocktowerScript.BAD_MOON_RISING,
+            ),
+        )
+        fun scriptAiFor(seat: Int): IAI = object : IAI {
+            override var brandName = "测试"
+            override var company = "测试"
+            override var modelSet = mutableSetOf<String>()
+            override val supportsJsonMode = true
+            override suspend fun requestModel() = Unit
+            @Suppress("DEPRECATION")
+            override suspend fun chat(message: String, model: String) = chat(listOf(ChatMessage.user(message)), model)
+            override suspend fun chat(
+                messages: List<ChatMessage>, model: String, systemPrompt: String?,
+                enableThinking: Boolean, jsonMode: Boolean, webSearch: Boolean,
+            ): String {
+                val sys = systemPrompt.orEmpty()
+                if (!jsonMode && !sys.contains("【输出要求】")) return "${seat}号发言。"
+                if (sys.contains("\"role\"")) return """{"target":null,"role":"","reason":"跳过"}"""
+                if (sys.contains("first") && sys.contains("second")) return """{"first":1,"second":2,"reason":"查"}"""
+                val actionPart = sys.substringAfterLast("行动说明：", "")
+                return when {
+                    sys.contains("target 可填 null") && actionPart.contains("自由私聊") -> """{"target":null,"reason":"略"}"""
+                    sys.contains("是否同意进入私聊") -> """{"accept":false,"reason":"略"}"""
+                    sys.contains("target 可填 null") && actionPart.contains("提名阶段") ->
+                        if (seat == 1) """{"target":5,"reason":"投5"}""" else """{"target":null,"reason":"略"}"""
+                    sys.contains("是否投出赞成处决票") ->
+                        if (seat != 5) """{"vote":true,"reason":"赞成"}""" else """{"vote":false,"reason":"反对"}"""
+                    else -> """{"target":1,"reason":"选1"}"""
+                }
+            }
+            override fun chatStream(
+                messages: List<ChatMessage>, model: String, systemPrompt: String?,
+                enableThinking: Boolean, jsonMode: Boolean, webSearch: Boolean,
+            ): Flow<ChatDelta> = flow { emit(ChatDelta(content = chat(messages, model, systemPrompt, enableThinking, jsonMode, webSearch))) }
+        }
+        val bmrAgents = bmrPlayers.associate { it.seat to ClocktowerSeatAgent(it.friendId, "mock", false, scriptAiFor(it.seat)) }
+        val bmrEnd = ClocktowerDirector(
+            agents = bmrAgents, random = Random(1), pacing = TablePacing(TableTurnLimit.FAST),
+            streamIntervalMs = 0L, duskPauseMs = 0L, whisperMaxRounds = 1,
+        ).play(bmrInit)
+        assertTrue("黯月初升局应当顺利结束", bmrEnd.game.isFinished)
+        assertTrue("祖母首夜密信应生成", bmrEnd.game.storyHints[1].orEmpty().any { it.contains("祖母") })
+        assertTrue("教父首夜密信应生成", bmrEnd.game.storyHints[4].orEmpty().any { it.contains("教父") })
+
+        // 2. 《梦陨春宵》首夜（钟表匠/筑梦师/数学家/女巫/博学者/No Dashii）+ 白天处决完局
+        val snvPlayers = listOf(
+            ClocktowerRole.CLOCKMAKER,
+            ClocktowerRole.DREAMER,
+            ClocktowerRole.SAVANT,
+            ClocktowerRole.WITCH,
+            ClocktowerRole.NO_DASHII,
+        ).mapIndexed { idx, role ->
+            ClocktowerPlayer(
+                seat = idx + 1, friendId = "s${idx + 1}", name = "S${idx + 1}",
+                trueRole = role, effectiveRole = role, apparentRole = role,
+            )
+        }
+        val snvInit = ClocktowerTable(
+            game = ClocktowerGame(
+                day = 1, phase = ClocktowerPhase.FIRST_NIGHT, players = snvPlayers,
+                script = ClocktowerScript.SECTS_AND_VIOLETS,
+            ).refreshPassiveAuras(),
+        )
+        val snvAgents = snvPlayers.associate { it.seat to ClocktowerSeatAgent(it.friendId, "mock", false, scriptAiFor(it.seat)) }
+        val snvEnd = ClocktowerDirector(
+            agents = snvAgents, random = Random(2), pacing = TablePacing(TableTurnLimit.FAST),
+            streamIntervalMs = 0L, duskPauseMs = 0L, whisperMaxRounds = 1,
+        ).play(snvInit)
+        assertTrue("梦陨春宵局应当顺利结束", snvEnd.game.isFinished)
+        assertTrue("钟表匠首夜密信应生成", snvEnd.game.storyHints[1].orEmpty().any { it.contains("钟表匠") })
+        assertTrue("博学者白天情报应生成", snvEnd.game.storyHints[3].orEmpty().any { it.contains("博学者") })
     }
 }

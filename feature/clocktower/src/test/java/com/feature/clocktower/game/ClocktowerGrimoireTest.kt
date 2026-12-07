@@ -427,4 +427,97 @@ class ClocktowerGrimoireTest {
         assertEquals(ClocktowerRole.SAINT, execDeadSaint.lastExecutedRole)
         assertTrue(execDeadSaint.publicHistory.any { it.contains("再次处决") })
     }
+
+    @Test
+    fun `四大经典剧本均可正确发牌且角色池与外来者人数修正符合官方规则`() {
+        val roster7 = (1..7).map { i -> ClocktowerSeatProfile("f$i", "P$i", isHuman = i == 1) }
+        for (script in ClocktowerScript.entries) {
+            val pool = ClocktowerSetupRules.rolesFor(script)
+            val expectedSize = if (script == ClocktowerScript.TROUBLE_BREWING) 22 else 25
+            assertEquals("剧本 ${script.zhName} 角色数应正确", expectedSize, pool.size)
+
+            val dealt = ClocktowerSetupRules.deal(roster7, Random(2026 + script.ordinal), script = script)
+            assertEquals(7, dealt.players.size)
+            assertEquals(1, dealt.players.count { it.isDemon })
+            assertEquals(7, dealt.players.map { it.trueRole }.distinct().size)
+            assertTrue("所有分配角色均应属于剧本 ${script.zhName}", dealt.players.all { it.trueRole in pool })
+            assertTrue("伪装应全部属于剧本 ${script.zhName}", dealt.demonBluffs.all { it in pool })
+        }
+
+        // 梦陨春宵强制方古时，5 人局应由 0 外来者变为 1 外来者
+        val roster5 = (1..5).map { i -> ClocktowerSeatProfile("f$i", "P$i", isHuman = i == 1) }
+        val fangGuDealt = ClocktowerSetupRules.deal(
+            roster5, Random(99), forcedHumanRole = ClocktowerRole.FANG_GU, script = ClocktowerScript.SECTS_AND_VIOLETS,
+        )
+        assertEquals(1, fangGuDealt.players.count { it.trueRole.team == ClocktowerTeam.OUTSIDER })
+
+        // 亡骨魔强制 6 人局时，应由 1 外来者变为 0 外来者
+        val roster6 = (1..6).map { i -> ClocktowerSeatProfile("f$i", "P$i", isHuman = i == 1) }
+        val vigorDealt = ClocktowerSetupRules.deal(
+            roster6, Random(99), forcedHumanRole = ClocktowerRole.VIGORMORTIS, script = ClocktowerScript.SECTS_AND_VIOLETS,
+        )
+        assertEquals(0, vigorDealt.players.count { it.trueRole.team == ClocktowerTeam.OUTSIDER })
+    }
+
+    @Test
+    fun `黯月初升与梦陨春宵核心机制_僵怖假死与涡流无人处决即邪恶胜与方古跳外来者`() {
+        // 1. 僵怖首次死亡呈假死，不结束对局；第二次处决才真死
+        val zomPlayers = samplePlayers(
+            listOf(
+                ClocktowerRole.GRANDMOTHER,
+                ClocktowerRole.SAILOR,
+                ClocktowerRole.FOOL,
+                ClocktowerRole.DEVILS_ADVOCATE,
+                ClocktowerRole.ZOMBUUL,
+            ),
+        )
+        val zomGame = ClocktowerGame(
+            players = zomPlayers,
+            script = ClocktowerScript.BAD_MOON_RISING,
+            onTheBlockSeat = 5,
+            onTheBlockVotes = 3,
+        )
+        val afterFirstExec = zomGame.settleDuskAndAdvanceNight(Random(1))
+        assertFalse("僵怖第一次处决应假死继续", afterFirstExec.isFinished)
+        assertFalse(afterFirstExec.player(5).alive)
+        assertTrue(afterFirstExec.player(5).zombuulPseudoDead)
+
+        // 2. 涡流在场时：镇民必然获得虚假共情数，且白天无人处决邪恶直接获胜
+        val vortoxPlayers = samplePlayers(
+            listOf(
+                ClocktowerRole.EMPATH, // 左右邻 5(VORTEX) 和 2(CLOCKMAKER) -> 真实是1邪恶，涡流应改报非1
+                ClocktowerRole.CLOCKMAKER,
+                ClocktowerRole.ORACLE,
+                ClocktowerRole.WITCH,
+                ClocktowerRole.VORTEX,
+            ),
+        )
+        val vortoxGame = ClocktowerGame(
+            players = vortoxPlayers,
+            script = ClocktowerScript.SECTS_AND_VIOLETS,
+        )
+        val empathMsg = vortoxGame.computeNightInfo(1, random = Random(3))
+        assertFalse("涡流下共情者真实值 1 不应被如实报出：$empathMsg", empathMsg.contains("有 1 人是邪恶"))
+        val vortoxNoExec = vortoxGame.copy(onTheBlockSeat = null).settleDuskAndAdvanceNight(Random(3))
+        assertTrue(vortoxNoExec.isFinished)
+        assertEquals(ClocktowerWinner.EVIL, vortoxNoExec.winner)
+
+        // 3. 方古首次击杀外来者改为宿主转换
+        val fangPlayers = samplePlayers(
+            listOf(
+                ClocktowerRole.CLOCKMAKER,
+                ClocktowerRole.DREAMER,
+                ClocktowerRole.MUTANT,
+                ClocktowerRole.WITCH,
+                ClocktowerRole.FANG_GU,
+            ),
+        )
+        val fgGame = ClocktowerGame(players = fangPlayers, script = ClocktowerScript.SECTS_AND_VIOLETS)
+        val fgOutcome = fgGame.resolveDemonNightKills(listOf(3), Random(5))
+        assertEquals(3, fgOutcome.fangGuJumpSeat)
+        assertFalse(fgOutcome.game.isFinished)
+        assertFalse(fgOutcome.game.player(5).alive)
+        assertEquals(ClocktowerRole.FANG_GU, fgOutcome.game.player(3).effectiveRole)
+        assertTrue(fgOutcome.game.player(3).isEvil)
+    }
 }

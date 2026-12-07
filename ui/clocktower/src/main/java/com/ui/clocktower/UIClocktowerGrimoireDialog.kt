@@ -143,7 +143,7 @@ internal fun ClocktowerGrimoireDialog(
                         color = textColor,
                     )
                     Text(
-                        text = "暗流涌动 · 第 ${state.day} 天 · ${state.phaseLabel}",
+                        text = "${state.scriptTitle} · 第 ${state.day} 天 · ${state.phaseLabel}",
                         fontSize = 11.5.sp,
                         color = dimColor,
                     )

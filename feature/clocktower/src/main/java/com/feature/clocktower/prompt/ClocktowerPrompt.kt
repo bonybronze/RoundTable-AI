@@ -7,6 +7,8 @@ import com.feature.clocktower.engine.ClocktowerMsgKind
 import com.feature.clocktower.engine.ClocktowerTable
 import com.feature.clocktower.game.ClocktowerGame
 import com.feature.clocktower.game.ClocktowerRole
+import com.feature.clocktower.game.ClocktowerScript
+import com.feature.clocktower.game.ClocktowerSetupRules
 import com.feature.clocktower.game.ClocktowerTeam
 
 object ClocktowerPrompt {
@@ -20,6 +22,11 @@ object ClocktowerPrompt {
         val me = game.player(seat)
         // 注意：酒鬼玩家在系统提示词中绝对不能得知自己是酒鬼，只能看到 apparentRole
         val role = me.apparentRole
+        val scriptRoles = ClocktowerSetupRules.rolesFor(game.script)
+        val towns = scriptRoles.filter { it.team == ClocktowerTeam.TOWNSFOLK }.joinToString("、") { it.zhName }
+        val outsiders = scriptRoles.filter { it.team == ClocktowerTeam.OUTSIDER }.joinToString("、") { it.zhName }
+        val minions = scriptRoles.filter { it.team == ClocktowerTeam.MINION }.joinToString("、") { it.zhName }
+        val demons = scriptRoles.filter { it.team == ClocktowerTeam.DEMON }.joinToString("、") { it.zhName }
         val teammates = if (me.isEvil) {
             game.players.filter { it.isEvil && it.seat != seat }
         } else {
@@ -27,30 +34,42 @@ object ClocktowerPrompt {
         }
 
         return buildString {
-            appendLine("你正在参加一局《血染钟楼 · 暗流涌动》桌游。")
+            appendLine("你正在参加一局《血染钟楼 · ${game.script.zhName}》桌游。")
             appendLine("你的座位：${me.seat} 号「${me.name}」。")
-            appendLine("你的身份：【${role.zhName}（${role.enName}）】，所属阵营：${role.team.label}。")
+            appendLine("你的身份：【${role.zhName}（${role.enName}）】，所属阵营：${if (me.isEvil && !role.team.isEvil) "邪恶阵营（已转变）" else role.team.label}。")
             appendLine("技能效果：${role.abilitySummary}")
             appendLine("当前生存状态：${if (me.alive) "存活（每天可正常投票与发起提名）" else if (me.ghostVoteUsed) "已死亡（幽灵票已用完，不能发起提名，但仍可参与私聊、公聊，且仍可能被存活玩家再次提名处决）" else "已死亡（保留本局唯一 1 枚幽灵票，不能发起提名，但仍可参与私聊、公聊，且仍可能被存活玩家再次提名处决）"}。")
             appendLine()
             appendLine("【你的阵营胜负目标】")
             if (me.isEvil) {
-                appendLine("- 你代表【邪恶阵营】作战：当恶魔仍在场且场上存活玩家降至不超过 2 人，或白天投票处决【圣徒】时，邪恶阵营立即获胜。")
-                appendLine("- 你需要避免：恶魔死亡且无法继位/传位（≥5 人存活且清醒健康的【红唇女郎】存活时会自动继位；小恶魔夜里击杀自己可传位给存活爪牙），或仅剩 3 名存活玩家、当日黄昏无人被处决且清醒健康的【市长】在场导致善良获胜。")
+                appendLine("- 你代表【邪恶阵营】作战：当恶魔仍在场且场上存活玩家降至不超过 2 人，或符合剧本特定邪恶获胜条件时（如处决【圣徒】、无处决触发【涡流】、处决善良【镜像双子】等），邪恶阵营立即获胜。")
+                appendLine("- 你需要避免：恶魔死亡且无法继位/传位（【红唇女郎】在 ≥5 人存活时继位、小恶魔自杀传位、【方古】首次杀外来者跳转、【主谋】触发额外一天等），或因【市长】3 人平安夜导致善良获胜。")
             } else {
-                appendLine("- 你代表【善良阵营】作战：通过白天处决或【猎手】开枪消灭恶魔（且未触发【红唇女郎】继位或小恶魔夜间自杀传位），或仅剩 3 名存活玩家、当日黄昏无人被处决且清醒健康的【市长】在场时，善良阵营获胜。")
-                appendLine("- 你需要避免：白天投票处决【圣徒】（一旦处决圣徒邪恶立即获胜），或恶魔仍在场时存活玩家降至不超过 2 人。")
+                appendLine("- 你代表【善良阵营】作战：通过白天处决或能力消灭场上所有恶魔（留意【僵怖】首次假死、【红唇女郎】继位与【方古】外来者跳转），或达成【市长】3 人无处决获胜。")
+                appendLine("- 你需要避免：触发邪恶方即时获胜条件（如处决【圣徒】、处决善良【镜像双子】、在【涡流】在场时白天无人被处决），或让存活玩家降至 ≤2 人。")
             }
             appendLine()
-            appendLine("【全局身份池（暗流涌动 22 角色参考）】")
-            appendLine("镇民：洗衣妇、图书管理员、调查员、厨师、共情者、占卜师、送葬者、僧侣、守鸦人、贞洁者、猎手、士兵、市长。")
-            appendLine("外来者：管家、酒鬼、陌客、圣徒；爪牙：投毒者、间谍、红唇女郎、男爵；恶魔：小恶魔。")
+            appendLine("【本局剧本身份池（《${game.script.zhName}》共 ${scriptRoles.size} 角色参考）】")
+            appendLine("镇民：$towns。")
+            appendLine("外来者：$outsiders；爪牙：$minions；恶魔：$demons。")
             appendLine()
             appendLine("【胜负与核心规则】")
-            appendLine("- 善良获胜：小恶魔死亡（被处决或白天被猎手射杀）且未触发红唇女郎继位/夜间传位；或场上仅剩 3 名存活玩家、当日黄昏无人被处决且清醒健康的【市长】在场。")
-            appendLine("- 邪恶获胜：存活玩家仅剩不超过 2 人且恶魔仍在场；或【圣徒】在白天被处决，邪恶阵营立即获胜。")
-            appendLine("- 传位与投票：【红唇女郎】在 ≥5 人存活且小恶魔死亡时自动继位为新小恶魔；处决需达到当前存活人数一半（向上取整）且为今日最高票（平票无人处决）；【贞洁者】在存活时首次被镇民提名会立即处决提名者；已死亡玩家仍可参与白天私聊与广场公聊、可被存活玩家再次提名处决（但不能发起提名），且死后全局仅有 1 枚幽灵票。")
-            appendLine("- 干扰机制：中毒或醉酒的玩家能力会失效或得到错误信息（酒鬼自身不会得知自己是酒鬼）；间谍可能被善良方能力视作善良角色，陌客可能被视作邪恶角色。")
+            if (game.script == ClocktowerScript.TROUBLE_BREWING) {
+                appendLine("- 善良获胜：小恶魔死亡（被处决或猎手射杀）且未触发红唇女郎继位/夜间传位，或触发【市长】3 人局平安黄昏。")
+            } else {
+                appendLine("- 善良获胜：场上已无存活恶魔（且不存在【镜像双子】共存对峙）或触发【市长】3 人局平安黄昏。")
+            }
+            appendLine("- 邪恶获胜：存活玩家降至不超过 2 人且恶魔仍在场，或触发特殊角色即胜（【圣徒】被处决 / 【涡流】局白天无人被处决 / 善良【镜像双子】被处决等）。")
+            appendLine("- 剧本机制提示：处决需达存活人数一半（向上取整）且最高票；死后仍可私聊、公聊、可被再次提名处决，不能发起提名，保留唯一 1 枚幽灵票。")
+            if (game.script == ClocktowerScript.BAD_MOON_RISING) {
+                appendLine("- 黯月初升重点：多角色具免死（水手、弄臣、茶艺师、和平主义者、魔鬼代言人）或多死（沙巴洛斯、珀、教父、造谣者、赌徒、月之子），且【僵怖】首次死亡呈假死。")
+            } else if (game.script == ClocktowerScript.SECTS_AND_VIOLETS) {
+                appendLine("- 梦陨春宵重点：【涡流】在场时全部镇民获得假信息且无人处决即邪恶胜；【诺-达鲺】毒害相邻镇民；【洗脑师】与【畸形秀演员】涉及疯狂伪装；角色可被【麻脸巫婆】【哲学家】【舞蛇人】改变。")
+            }
+            appendLine("- 干扰机制：中毒或醉酒的玩家能力失效或获得错误信息（酒鬼/疯子自身不知真实处境）。")
+            if (game.cerenovusTargetSeat == seat && game.cerenovusMadRole != null) {
+                appendLine("- 【紧急疯狂提示】你昨晚被【洗脑师】洗脑，今天必须「疯狂」伪装声称自己是【${game.cerenovusMadRole.zhName}】，否则说书人可能将你处决！")
+            }
 
             if (me.isEvil) {
                 appendLine()

@@ -231,7 +231,7 @@ fun UIClocktowerReviewScreen(
         Column(modifier = Modifier.fillMaxSize()) {
             UITopBar(
                 title = "复盘",
-                subtitle = "暗流涌动 · 魔典与全视角对白都在这儿",
+                subtitle = "${review.scriptTitle} · 魔典与全视角对白都在这儿",
                 onBack = onBack,
             )
 

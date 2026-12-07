@@ -32,6 +32,14 @@ data class UIClocktowerOption(
     val hint: String,
 )
 
+data class UIClocktowerScriptOption(
+    val key: String,
+    val name: String,
+    val badge: String,
+    val tagline: String,
+    val roleCount: Int,
+)
+
 enum class UIClocktowerTeam { UNKNOWN, TOWNSFOLK, OUTSIDER, MINION, DEMON }
 
 enum class UIClocktowerTimeOfDay { DAY, DUSK, NIGHT }
@@ -283,6 +291,7 @@ data class UIClocktowerTableState(
     val demonBluffsText: String? = null,
     val selfRoleBanner: String? = null,
     val scriptRoles: List<UIClocktowerScriptRole> = emptyList(),
+    val scriptTitle: String = "暗流涌动",
     val distributionLabel: String = "",
     val nominations: List<UIClocktowerNominationEntry> = emptyList(),
     val publicEvents: List<String> = emptyList(),
@@ -393,6 +402,7 @@ fun formatClocktowerSpent(ms: Long): String {
 
 data class UIClocktowerReviewState(
     val id: String,
+    val scriptTitle: String = "暗流涌动",
     val day: Int,
     val winnerLabel: String,
     val evilWon: Boolean = false,

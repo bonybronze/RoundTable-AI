@@ -6,6 +6,7 @@ import com.core.table.TableRetryCoordinator
 import com.core.table.TableTurnLimit
 import com.feature.clocktower.game.ClocktowerPlayer
 import com.feature.clocktower.game.ClocktowerRole
+import com.feature.clocktower.game.ClocktowerScript
 import com.feature.clocktower.game.ClocktowerSeatProfile
 import com.feature.clocktower.game.ClocktowerSetupRules
 import com.feature.clocktower.store.ClocktowerGameStore
@@ -62,6 +63,7 @@ class ClocktowerController(
         manualRolesBySeat: Map<Int, ClocktowerRole>? = null,
         drunkApparentRole: ClocktowerRole? = null,
         redHerringSeat: Int? = null,
+        script: ClocktowerScript = ClocktowerScript.TROUBLE_BREWING,
     ) {
         val dealt = if (humanStoryteller && manualRolesBySeat != null) {
             ClocktowerSetupRules.dealManual(
@@ -70,16 +72,20 @@ class ClocktowerController(
                 drunkApparentRole = drunkApparentRole,
                 explicitRedHerringSeat = redHerringSeat,
                 random = random,
+                script = script,
             )
         } else {
-            ClocktowerSetupRules.deal(roster, random, forcedHumanRole)
+            ClocktowerSetupRules.deal(roster, random, forcedHumanRole, script = script)
         }
         val game = com.feature.clocktower.game.ClocktowerGame(
             players = dealt.players,
             demonBluffs = dealt.demonBluffs,
             redHerringSeat = dealt.redHerringSeat,
             humanStoryteller = humanStoryteller,
-        )
+            script = dealt.script,
+            evilTwinSeat = dealt.evilTwinSeat,
+            goodTwinSeat = dealt.goodTwinSeat,
+        ).refreshPassiveAuras()
         val table = ClocktowerTable(game = game)
         val id = UUID.randomUUID().toString()
         createdAt = clock()

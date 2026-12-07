@@ -59,6 +59,7 @@ import com.ui.clocktower.data.UIClocktowerManualCheck
 import com.ui.clocktower.data.UIClocktowerManualDeal
 import com.ui.clocktower.data.UIClocktowerOption
 import com.ui.clocktower.data.UIClocktowerParticipationMode
+import com.ui.clocktower.data.UIClocktowerScriptOption
 import com.ui.clocktower.data.UIClocktowerScriptRole
 import com.ui.clocktower.data.UIClocktowerTeam
 import com.ui.clocktower.data.accentColor
@@ -93,11 +94,12 @@ import com.ui.common.theme.uiControl
 fun UIClocktowerSetupScreen(
     friends: List<UIClocktowerFriend>,
     turnLimits: List<UIClocktowerOption>,
-    rolePreferences: List<UIClocktowerOption>,
+    scripts: List<UIClocktowerScriptOption> = emptyList(),
+    rolePreferencesForScript: (String) -> List<UIClocktowerOption> = { emptyList() },
     distributionSummaryForCount: (Int) -> String,
-    scriptRoles: List<UIClocktowerScriptRole> = emptyList(),
-    validateManualRoles: (List<String>) -> UIClocktowerManualCheck = { UIClocktowerManualCheck(true, "") },
-    randomizeManualRoles: (List<String>) -> UIClocktowerManualDeal = { UIClocktowerManualDeal() },
+    scriptRolesForScript: (String) -> List<UIClocktowerScriptRole> = { emptyList() },
+    validateManualRoles: (String, List<String>) -> UIClocktowerManualCheck = { _, _ -> UIClocktowerManualCheck(true, "") },
+    randomizeManualRoles: (String, List<String>) -> UIClocktowerManualDeal = { _, _ -> UIClocktowerManualDeal() },
     probing: Boolean,
     starting: Boolean,
     speechOn: Boolean = true,
@@ -113,6 +115,7 @@ fun UIClocktowerSetupScreen(
     onStart: (
         selectedFriendIds: List<String>,
         mode: UIClocktowerParticipationMode,
+        scriptKey: String,
         turnLimitKey: String,
         forcedRoleKey: String?,
         customPrompt: String,
@@ -121,6 +124,21 @@ fun UIClocktowerSetupScreen(
 ) {
     var setupTab by rememberSaveable { mutableIntStateOf(0) }
     var search by rememberSaveable { mutableStateOf("") }
+    var scriptKey by rememberSaveable {
+        mutableStateOf(scripts.firstOrNull()?.key ?: "TROUBLE_BREWING")
+    }
+    val selectedScript = remember(scripts, scriptKey) {
+        scripts.firstOrNull { it.key == scriptKey } ?: scripts.firstOrNull()
+    }
+    val activeScriptKey = selectedScript?.key ?: scriptKey
+    val activeScriptName = selectedScript?.name ?: "暗流涌动"
+    val rolePreferences = remember(activeScriptKey, rolePreferencesForScript) {
+        rolePreferencesForScript(activeScriptKey)
+    }
+    val scriptRoles = remember(activeScriptKey, scriptRolesForScript) {
+        scriptRolesForScript(activeScriptKey)
+    }
+
     var modeName by rememberSaveable { mutableStateOf(UIClocktowerParticipationMode.PLAYER.name) }
     val mode = runCatching { UIClocktowerParticipationMode.valueOf(modeName) }
         .getOrDefault(UIClocktowerParticipationMode.PLAYER)
@@ -141,12 +159,18 @@ fun UIClocktowerSetupScreen(
         decodeRoleAssignments(manualRolesEncoded)
     }
 
-    LaunchedEffect(isStoryteller, selectedIds) {
+    LaunchedEffect(activeScriptKey) {
+        if (rolePreferences.none { it.key == rolePrefKey }) {
+            rolePrefKey = "RANDOM"
+        }
+    }
+
+    LaunchedEffect(isStoryteller, activeScriptKey, selectedIds) {
         if (isStoryteller && selectedIds.size in 5..12) {
             val needsReseed = manualRolesMap.keys != selectedIds.toSet() ||
                 manualRolesMap.values.any { k -> scriptRoles.none { it.key == k } }
             if (needsReseed) {
-                val seeded = randomizeManualRoles(selectedIds)
+                val seeded = randomizeManualRoles(activeScriptKey, selectedIds)
                 manualRolesEncoded = encodeRoleAssignments(seeded.rolesByFriendId)
                 drunkDisguiseKey = seeded.drunkApparentRoleKey
                 redHerringSeat = seeded.redHerringSeat
@@ -157,13 +181,13 @@ fun UIClocktowerSetupScreen(
     val assignedKeysInOrder = remember(selectedIds, manualRolesMap) {
         selectedIds.mapNotNull { manualRolesMap[it] }
     }
-    val manualCheck = remember(isStoryteller, selectedIds, assignedKeysInOrder) {
+    val manualCheck = remember(isStoryteller, activeScriptKey, selectedIds, assignedKeysInOrder) {
         if (!isStoryteller || selectedIds.size !in 5..12) {
             UIClocktowerManualCheck(valid = true, summary = "")
         } else if (assignedKeysInOrder.size < selectedIds.size) {
             UIClocktowerManualCheck(valid = false, summary = "", error = "请为全部 ${selectedIds.size} 位玩家指定角色")
         } else {
-            validateManualRoles(assignedKeysInOrder)
+            validateManualRoles(activeScriptKey, assignedKeysInOrder)
         }
     }
 
@@ -186,7 +210,7 @@ fun UIClocktowerSetupScreen(
 
     UIGradientBackground(modifier = Modifier.pageInsetsTop()) {
         Column(modifier = Modifier.fillMaxSize()) {
-            UITopBar(title = "新开一局", subtitle = "暗流涌动", onBack = onBack) {
+            UITopBar(title = "新开一局", subtitle = activeScriptName, onBack = onBack) {
                 Text(
                     text = when {
                         missing > 0 -> "差 $missing 位"
@@ -229,6 +253,73 @@ fun UIClocktowerSetupScreen(
                 }
 
                 if (setupTab == 0) {
+                    if (scripts.isNotEmpty()) {
+                        SetupSectionTitle(
+                            title = "剧本板子",
+                            subtitle = "选择本局使用的官方剧本或混编板子",
+                        )
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            scripts.chunked(2).forEach { rowScripts ->
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    rowScripts.forEach { sc ->
+                                        val selected = sc.key == activeScriptKey
+                                        Column(
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .clip(RoundedCornerShape(UIRadiusControl))
+                                                .then(
+                                                    if (selected) Modifier.background(UIActionBrush)
+                                                    else Modifier.uiCard(shape = RoundedCornerShape(UIRadiusControl)),
+                                                )
+                                                .clickable {
+                                                    scriptKey = sc.key
+                                                    rolePrefKey = "RANDOM"
+                                                    manualRolesEncoded = ""
+                                                    drunkDisguiseKey = null
+                                                    redHerringSeat = null
+                                                }
+                                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                                            verticalArrangement = Arrangement.spacedBy(3.dp),
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                horizontalArrangement = Arrangement.SpaceBetween,
+                                                verticalAlignment = Alignment.CenterVertically,
+                                            ) {
+                                                Text(
+                                                    text = sc.name,
+                                                    fontSize = 14.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = if (selected) Color.White else UIFriendBarTitleColor,
+                                                )
+                                                Text(
+                                                    text = "${sc.roleCount}角 · ${sc.badge}",
+                                                    fontSize = 10.sp,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    color = if (selected) Color.White.copy(alpha = 0.9f) else UIFriendBarTagTextBlue,
+                                                )
+                                            }
+                                            Text(
+                                                text = sc.tagline,
+                                                fontSize = 11.sp,
+                                                lineHeight = 14.sp,
+                                                color = if (selected) Color.White.copy(alpha = 0.85f) else UIFriendBarItemSubtitleColor,
+                                                maxLines = 2,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                        }
+                                    }
+                                    if (rowScripts.size == 1) {
+                                        Spacer(Modifier.weight(1f))
+                                    }
+                                }
+                            }
+                        }
+                    }
+
                     SetupSectionTitle(
                         title = "参与方式",
                         subtitle = "亲自参战占 1 号位、化身说书人主持暗流，或上帝观战纯 AI 博弈",
@@ -337,7 +428,7 @@ fun UIClocktowerSetupScreen(
                             redHerringSeat = redHerringSeat,
                             check = manualCheck,
                             onRandomize = {
-                                val seeded = randomizeManualRoles(selectedIds)
+                                val seeded = randomizeManualRoles(activeScriptKey, selectedIds)
                                 manualRolesEncoded = encodeRoleAssignments(seeded.rolesByFriendId)
                                 drunkDisguiseKey = seeded.drunkApparentRoleKey
                                 redHerringSeat = seeded.redHerringSeat
@@ -524,6 +615,7 @@ fun UIClocktowerSetupScreen(
                 canStart = canStartNow,
                 missing = missing,
                 invalidReason = if (countValid && isStoryteller && !manualCheck.valid) "角色配比待调整（见发牌卡片）" else null,
+                scriptName = activeScriptName,
                 starting = starting,
                 nextStep = setupTab == 0 && !countValid,
                 onNext = { setupTab = 1 },
@@ -540,6 +632,7 @@ fun UIClocktowerSetupScreen(
                     onStart(
                         selectedIds,
                         mode,
+                        activeScriptKey,
                         limitKey,
                         rolePrefKey.takeIf { humanPlays && it != "RANDOM" },
                         customPrompt,
@@ -840,6 +933,7 @@ private fun SetupStartBar(
     canStart: Boolean,
     missing: Int,
     invalidReason: String? = null,
+    scriptName: String = "暗流涌动",
     starting: Boolean,
     nextStep: Boolean,
     onNext: () -> Unit,
@@ -901,7 +995,7 @@ private fun SetupStartBar(
                         missing > 0 -> "还差 $missing 人开局（5–12 人）"
                         invalidReason != null -> invalidReason
                         !canStart -> "人数超出 12 人上限"
-                        else -> "进入《暗流涌动》"
+                        else -> "进入《$scriptName》"
                     },
                     fontSize = 15.sp,
                     fontWeight = FontWeight.SemiBold,

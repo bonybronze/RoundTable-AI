@@ -27,6 +27,7 @@ import com.feature.clocktower.engine.ClocktowerMsgKind
 import com.feature.clocktower.engine.ClocktowerTable
 import com.feature.clocktower.game.ClocktowerPhase
 import com.feature.clocktower.game.ClocktowerRole
+import com.feature.clocktower.game.ClocktowerScript
 import com.feature.clocktower.game.ClocktowerSeatProfile
 import com.feature.clocktower.game.ClocktowerSetupRules
 import com.feature.clocktower.game.ClocktowerTeam
@@ -52,6 +53,7 @@ import com.ui.clocktower.data.UIClocktowerParticipationMode
 import com.ui.clocktower.data.UIClocktowerRecord
 import com.ui.clocktower.data.UIClocktowerRetryPrompt
 import com.ui.clocktower.data.UIClocktowerReviewState
+import com.ui.clocktower.data.UIClocktowerScriptOption
 import com.ui.clocktower.data.UIClocktowerScriptRole
 import com.ui.clocktower.data.UIClocktowerSeat
 import com.ui.clocktower.data.UIClocktowerSeatPace
@@ -211,23 +213,33 @@ fun ClocktowerRoute(
                 UIClocktowerOption("RELAXED", "宽松 (120s/150s)", ""),
                 UIClocktowerOption("UNLIMITED", "不限时", ""),
             ),
-            rolePreferences = listOf(
-                UIClocktowerOption("RANDOM", "随机分配", ""),
-                UIClocktowerOption(ClocktowerRole.FORTUNE_TELLER.name, "占卜师", ""),
-                UIClocktowerOption(ClocktowerRole.EMPATH.name, "共情者", ""),
-                UIClocktowerOption(ClocktowerRole.DRUNK.name, "酒鬼（随机）", ""),
-                UIClocktowerOption(ClocktowerRole.SLAYER.name, "猎手", ""),
-                UIClocktowerOption(ClocktowerRole.POISONER.name, "投毒者", ""),
-                UIClocktowerOption(ClocktowerRole.IMP.name, "小恶魔", ""),
-            ),
+            scripts = remember {
+                ClocktowerScript.entries.map { sc ->
+                    UIClocktowerScriptOption(
+                        key = sc.name,
+                        name = sc.zhName,
+                        badge = sc.badge,
+                        tagline = sc.tagline,
+                        roleCount = ClocktowerSetupRules.rolesFor(sc).size,
+                    )
+                }
+            },
+            rolePreferencesForScript = { scriptKey ->
+                val script = ClocktowerScript.entries.firstOrNull { it.name == scriptKey } ?: ClocktowerScript.TROUBLE_BREWING
+                ClocktowerSetupRules.rolePreferencesFor(script).map { (k, label) ->
+                    UIClocktowerOption(k, label, "")
+                }
+            },
             distributionSummaryForCount = { count ->
                 val d = ClocktowerSetupRules.baseDistribution(count)
                 "镇民 ${d.townsfolk} / 外来者 ${d.outsiders} / 爪牙 ${d.minions} / 恶魔 ${d.demons}"
             },
-            scriptRoles = remember {
-                ClocktowerRole.entries.map { it.toUiScriptRole() }
+            scriptRolesForScript = { scriptKey ->
+                val script = ClocktowerScript.entries.firstOrNull { it.name == scriptKey } ?: ClocktowerScript.TROUBLE_BREWING
+                ClocktowerSetupRules.rolesFor(script).map { it.toUiScriptRole() }
             },
-            validateManualRoles = { roleKeys ->
+            validateManualRoles = { scriptKey, roleKeys ->
+                val script = ClocktowerScript.entries.firstOrNull { it.name == scriptKey } ?: ClocktowerScript.TROUBLE_BREWING
                 if (roleKeys.size !in ClocktowerSetupRules.MIN_PLAYERS..ClocktowerSetupRules.MAX_PLAYERS) {
                     UIClocktowerManualCheck(valid = true, summary = "")
                 } else {
@@ -235,24 +247,30 @@ fun ClocktowerRoute(
                     if (roles.size != roleKeys.size) {
                         UIClocktowerManualCheck(valid = false, summary = "", error = "存在未知角色")
                     } else {
-                        val check = ClocktowerSetupRules.validateManualDistribution(roles)
+                        val check = ClocktowerSetupRules.validateManualDistribution(roles, script)
                         val e = check.expectedDistribution
-                        val hasBaron = ClocktowerRole.BARON in roles
-                        val baronTag = if (hasBaron) "（含男爵调平）" else ""
+                        val modTag = when {
+                            ClocktowerRole.BARON in roles -> "（含男爵调平）"
+                            ClocktowerRole.FANG_GU in roles -> "（含方古+1外来）"
+                            ClocktowerRole.VIGORMORTIS in roles -> "（含亡骨魔-1外来）"
+                            ClocktowerRole.GODFATHER in roles -> "（含教父±1外来）"
+                            else -> ""
+                        }
                         UIClocktowerManualCheck(
                             valid = check.valid,
-                            summary = "目标配比$baronTag：镇民 ${e.townsfolk} / 外来 ${e.outsiders} / 爪牙 ${e.minions} / 恶魔 ${e.demons}",
+                            summary = "目标配比$modTag：镇民 ${e.townsfolk} / 外来 ${e.outsiders} / 爪牙 ${e.minions} / 恶魔 ${e.demons}",
                             error = check.error,
                         )
                     }
                 }
             },
-            randomizeManualRoles = { friendIds ->
+            randomizeManualRoles = { scriptKey, friendIds ->
+                val script = ClocktowerScript.entries.firstOrNull { it.name == scriptKey } ?: ClocktowerScript.TROUBLE_BREWING
                 if (friendIds.size in ClocktowerSetupRules.MIN_PLAYERS..ClocktowerSetupRules.MAX_PLAYERS) {
                     val profiles = friendIds.mapIndexed { idx, fid ->
                         ClocktowerSeatProfile(friendId = fid, name = "${idx + 1}号", isHuman = false)
                     }
-                    val dealt = ClocktowerSetupRules.deal(profiles)
+                    val dealt = ClocktowerSetupRules.deal(profiles, script = script)
                     val rolesMap = dealt.players.associate { p -> p.friendId to p.trueRole.name }
                     val drunkPlayer = dealt.players.firstOrNull { it.trueRole == ClocktowerRole.DRUNK }
                     UIClocktowerManualDeal(
@@ -276,7 +294,7 @@ fun ClocktowerRoute(
             onDismissError = viewModel::clearSetupError,
             onSpeechChange = viewModel::setAutoSpeak,
             onPersonaOnChange = viewModel::setPersonaOn,
-            onStart = { selectedIds, mode, limitKey, forcedRoleKey, customPrompt, manualDeal ->
+            onStart = { selectedIds, mode, scriptKey, limitKey, forcedRoleKey, customPrompt, manualDeal ->
                 pendingEnter = true
                 viewModel.startNewGame(
                     selectedFriendIds = selectedIds,
@@ -288,6 +306,7 @@ fun ClocktowerRoute(
                     manualRolesByFriendId = manualDeal?.rolesByFriendId.orEmpty(),
                     drunkApparentRoleKey = manualDeal?.drunkApparentRoleKey,
                     redHerringSeat = manualDeal?.redHerringSeat,
+                    scriptKey = scriptKey,
                 )
             },
         )
@@ -578,10 +597,10 @@ private fun mapTableState(
 
     val dist = if (game.players.size in ClocktowerSetupRules.MIN_PLAYERS..ClocktowerSetupRules.MAX_PLAYERS) {
         val d = ClocktowerSetupRules.baseDistribution(game.players.size)
-        "${game.players.size} 人标准配比：镇民 ${d.townsfolk} / 外来者 ${d.outsiders} / 爪牙 ${d.minions} / 恶魔 ${d.demons}（若有男爵则外来者+2、镇民-2）"
+        "${game.players.size} 人标准配比：镇民 ${d.townsfolk} / 外来者 ${d.outsiders} / 爪牙 ${d.minions} / 恶魔 ${d.demons}（受角色外来者修正影响）"
     } else ""
 
-    val scriptRoles = ClocktowerRole.entries.map { it.toUiScriptRole() }
+    val scriptRoles = ClocktowerSetupRules.rolesFor(game.script).map { it.toUiScriptRole() }
 
     val nominationEntries = game.nominations.map { n ->
         UIClocktowerNominationEntry(
@@ -783,6 +802,7 @@ private fun mapTableState(
         demonBluffsText = bluffsText,
         selfRoleBanner = selfBanner,
         scriptRoles = scriptRoles,
+        scriptTitle = game.script.zhName,
         distributionLabel = dist,
         nominations = nominationEntries,
         publicEvents = game.publicHistory,
@@ -829,6 +849,7 @@ private fun mapReviewState(
     val tableRoles = buildClocktowerReviewScriptRoles(game)
     return UIClocktowerReviewState(
         id = id,
+        scriptTitle = game.script.zhName,
         day = game.day,
         winnerLabel = game.winner?.label ?: "未完结",
         evilWon = game.winner == com.feature.clocktower.game.ClocktowerWinner.EVIL,
@@ -894,7 +915,8 @@ private fun roleAbilityForSeat(
 
 internal fun buildClocktowerReviewScriptRoles(
     game: com.feature.clocktower.game.ClocktowerGame,
-): List<UIClocktowerScriptRole> = ClocktowerRole.entries
+): List<UIClocktowerScriptRole> = (ClocktowerSetupRules.rolesFor(game.script) + game.players.map { it.effectiveRole } + game.players.map { it.trueRole })
+    .distinct()
     .sortedBy { r ->
         when (r.team) {
             ClocktowerTeam.TOWNSFOLK -> 0

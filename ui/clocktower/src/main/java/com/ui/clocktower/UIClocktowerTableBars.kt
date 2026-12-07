@@ -207,7 +207,7 @@ internal fun ClocktowerSelfBar(
                 color = if (night) UITableTokens.SelfBlueNight else UITableTokens.SelfBlue,
             )
             Text(
-                text = "${state.seats.size} 人暗流涌动 · 全视角魔典已开启",
+                text = "${state.seats.size} 人《${state.scriptTitle}》 · 全视角魔典已开启",
                 fontSize = UITableTokens.FsName,
                 color = dimColor,
                 modifier = Modifier.weight(1f),
