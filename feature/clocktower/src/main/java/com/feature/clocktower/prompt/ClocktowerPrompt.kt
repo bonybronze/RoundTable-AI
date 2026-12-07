@@ -53,6 +53,24 @@ object ClocktowerPrompt {
             appendLine("镇民：$towns。")
             appendLine("外来者：$outsiders；爪牙：$minions；恶魔：$demons。")
             appendLine()
+            if (game.players.size in ClocktowerSetupRules.MIN_PLAYERS..ClocktowerSetupRules.MAX_PLAYERS) {
+                val playerCount = game.players.size
+                val baseDist = ClocktowerSetupRules.baseDistribution(playerCount)
+                val goodCount = baseDist.townsfolk + baseDist.outsiders
+                val evilCount = baseDist.minions + baseDist.demons
+                val modifiers = buildList {
+                    if (ClocktowerRole.BARON in scriptRoles) add("【男爵】会使外来者 +2、镇民 -2")
+                    if (ClocktowerRole.GODFATHER in scriptRoles) add("【教父】会使外来者 +1 或 -1")
+                    if (ClocktowerRole.FANG_GU in scriptRoles) add("【方古】会使外来者 +1、镇民 -1")
+                    if (ClocktowerRole.VIGORMORTIS in scriptRoles) add("【亡骨魔】会使外来者 -1、镇民 +1")
+                }
+                appendLine("【本局人数与阵营配置规则】")
+                appendLine("- 本局为 $playerCount 人《${game.script.zhName}》，标准默认配置：善良阵营共 $goodCount 人（${baseDist.townsfolk} 名镇民、${baseDist.outsiders} 名外来者）；邪恶阵营共 $evilCount 人（${baseDist.minions} 名爪牙、${baseDist.demons} 名恶魔）。")
+                if (modifiers.isNotEmpty()) {
+                    appendLine("- 配置修正说明：部分角色可改变开局善良方人数配置（${modifiers.joinToString("；")}），实际在场外来者与镇民人数可能据此增减，但邪恶方总人数不变。")
+                }
+                appendLine()
+            }
             appendLine("【胜负与核心规则】")
             if (game.script == ClocktowerScript.TROUBLE_BREWING) {
                 appendLine("- 善良获胜：小恶魔死亡（被处决或猎手射杀）且未触发红唇女郎继位/夜间传位，或触发【市长】3 人局平安黄昏。")

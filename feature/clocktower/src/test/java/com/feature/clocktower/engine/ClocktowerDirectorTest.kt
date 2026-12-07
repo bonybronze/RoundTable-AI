@@ -642,8 +642,30 @@ class ClocktowerDirectorTest {
             game = ClocktowerGame(day = 1, phase = ClocktowerPhase.DAY_WHISPER, players = players),
         )
         val sysPrompt = ClocktowerPrompt.buildSystemPrompt(initial.game, seat = 4)
+        assertTrue(sysPrompt.contains("【本局人数与阵营配置规则】"))
+        assertTrue(sysPrompt.contains("3 名镇民、0 名外来者"))
+        assertTrue(sysPrompt.contains("1 名爪牙、1 名恶魔"))
+        assertTrue(sysPrompt.contains("【男爵】会使外来者 +2、镇民 -2"))
         assertTrue(sysPrompt.contains("【胜负与核心规则】"))
         assertTrue(sysPrompt.contains("小恶魔死亡") && sysPrompt.contains("不超过 2 人") && sysPrompt.contains("圣徒"))
+
+        val players8 = (1..8).map { i ->
+            val r = when (i) {
+                1 -> ClocktowerRole.WASHERWOMAN
+                2 -> ClocktowerRole.EMPATH
+                3 -> ClocktowerRole.FORTUNE_TELLER
+                4 -> ClocktowerRole.MONK
+                5 -> ClocktowerRole.SLAYER
+                6 -> ClocktowerRole.BUTLER
+                7 -> ClocktowerRole.POISONER
+                else -> ClocktowerRole.IMP
+            }
+            ClocktowerPlayer(i, "e$i", "E$i", trueRole = r, effectiveRole = r, apparentRole = r)
+        }
+        val prompt8 = ClocktowerPrompt.buildSystemPrompt(ClocktowerGame(players = players8), seat = 1)
+        assertTrue(prompt8.contains("本局为 8 人《暗流涌动》"))
+        assertTrue(prompt8.contains("5 名镇民、1 名外来者"))
+        assertTrue(prompt8.contains("1 名爪牙、1 名恶魔"))
         var sawVoteAlert = false
         val agents = players.associate { p ->
             p.seat to ClocktowerSeatAgent(
