@@ -2837,21 +2837,48 @@ class ClocktowerDirector(
         val aliveSeats = table.game.alivePlayers.map { it.seat }
             .filter { it !in table.game.nominatorsToday }
         var voteRounds = table.game.nominations.count { it.day == day && !it.virginTriggered }
+        val nomPhaseEpoch = controls?.advanceEpoch?.value
+        var endedByControl = false
 
         for ((idx, nominator) in aliveSeats.withIndex()) {
             if (table.game.isFinished || table.game.executedToday || voteRounds >= 3 || table.game.isExecutionOutcomeLocked()) break
+            if (controls != null && controls.advanceEpoch.value != nomPhaseEpoch) {
+                endedByControl = true
+                break
+            }
             // 官方规则：仅存活玩家可发起提名，但所有尚未被提名过的玩家（含已死亡玩家）均可被提名
             val availableNominees = table.game.players.filter { it.seat !in table.game.nomineesToday }.map { it.seat }
             if (availableNominees.isEmpty()) continue
 
-            onProgress(ClocktowerProgress(day, ClocktowerPhase.DAY_NOMINATION, idx + 1, aliveSeats.size, seat = nominator))
-            val nomChoice = askSeatTarget(
-                table, nominator, availableNominees, allowPass = true,
-                actionDesc = "第 $day 天提名阶段，是否提名一名玩家上处决台？（仅存活玩家可提名，每人每天最多一次；存活与已死亡玩家均可被提名；一般优先提名可疑的存活玩家，填 null 跳过）",
-            ) {
-                ClocktowerHumanRequest.Nomination(nominator, day, ClocktowerPhase.DAY_NOMINATION, availableNominees)
+            onProgress(
+                ClocktowerProgress(
+                    day = day,
+                    phase = ClocktowerPhase.DAY_NOMINATION,
+                    step = idx + 1,
+                    total = aliveSeats.size,
+                    seat = nominator,
+                    note = "自由提名（可不提名）",
+                ),
+            )
+            val blockHint = table.game.onTheBlockSeat?.let { bSeat ->
+                "当前 ${bSeat}号暂列待处决席（${table.game.onTheBlockVotes}票），若认同此结果或无更可疑目标请直接填 null 不提名；"
+            } ?: "当天也允许无人提名直接进入平安黄昏（注意若怀疑【涡流】在场则需确保有人被处决）；"
+            val nomDesc = "第 $day 天提名阶段，是否发起提名？（非必选，并非人人都必须提名；没有明显怀疑对象时请直接填 null 不提名。${blockHint}仅存活玩家可提名，每人每天最多一次，存活与已死亡玩家均可被提名）"
+            var nomChoice: DecisionResult<Int?>? = null
+            runPhaseInterruptible(deadlineMs = null) {
+                if (controls != null && controls.advanceEpoch.value != nomPhaseEpoch) return@runPhaseInterruptible
+                nomChoice = askSeatTarget(
+                    table, nominator, availableNominees, allowPass = true,
+                    actionDesc = nomDesc,
+                ) {
+                    ClocktowerHumanRequest.Nomination(nominator, day, ClocktowerPhase.DAY_NOMINATION, availableNominees)
+                }
             }
-            val nominee = nomChoice.value ?: continue
+            if (controls != null && controls.advanceEpoch.value != nomPhaseEpoch) {
+                endedByControl = true
+                break
+            }
+            val nominee = nomChoice?.value ?: continue
 
             val nomOutcome = table.game.beginNomination(nominator, nominee, random)
             table = table.copy(game = nomOutcome.game)
@@ -3089,6 +3116,11 @@ class ClocktowerDirector(
                 onTranscript(table)
                 break
             }
+        }
+
+        if (endedByControl) {
+            table = table.appendStoryteller("今日不再继续提名，进入黄昏结算。")
+            onTranscript(table)
         }
 
         table = table.copy(game = table.game.copy(phase = ClocktowerPhase.DUSK_EXECUTION))

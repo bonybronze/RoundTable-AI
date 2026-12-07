@@ -685,9 +685,10 @@ private fun mapTableState(
                 hint = req.promptHint ?: "发表你的信息、怀疑或对跳逻辑",
             )
             is ClocktowerHumanRequest.Nomination -> UIClocktowerHumanAction.PickTarget(
-                title = "提名阶段：是否提名一名玩家上处决台？",
-                subtitle = "注意对方若是【贞洁者】且你是镇民可能会立即触发神迹处决",
+                title = "提名阶段（可选）：是否提名一名玩家？",
+                subtitle = "不强制每人提名，没怀疑对象可直接点「不提名 / 跳过」（若对方是【贞洁者】且你是镇民会立刻触发神迹处决）",
                 allowPass = true,
+                passLabel = "不提名 / 跳过",
                 targets = req.nominees.mapNotNull { seatMap[it] },
             )
             is ClocktowerHumanRequest.ClockwiseVote -> UIClocktowerHumanAction.ClockwiseVote(
@@ -785,7 +786,11 @@ private fun mapTableState(
     }
 
     val canAdvancePhase = running && !finished &&
-        (game.phase == ClocktowerPhase.DAY_WHISPER || game.phase == ClocktowerPhase.DAY_PUBLIC)
+        (
+            game.phase == ClocktowerPhase.DAY_WHISPER ||
+                game.phase == ClocktowerPhase.DAY_PUBLIC ||
+                game.phase == ClocktowerPhase.DAY_NOMINATION
+            )
     val canSlayerShootInPublic = running && !finished &&
         game.phase == ClocktowerPhase.DAY_PUBLIC &&
         humanPlayer != null &&

@@ -96,12 +96,33 @@ internal fun ClocktowerTurnPanel(
     ) {
         when (action) {
             is UIClocktowerHumanAction.PickTarget -> {
-                Text(
-                    text = action.title,
-                    fontSize = 14.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = textColor,
-                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = action.title,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = textColor,
+                        modifier = Modifier.weight(1f),
+                    )
+                    if (action.allowPass) {
+                        Text(
+                            text = action.passLabel,
+                            fontSize = UITableTokens.FsMeta,
+                            fontWeight = FontWeight.SemiBold,
+                            color = textColor,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(50))
+                                .background(ctrlFill)
+                                .border(0.8.dp, ctrlBorder, RoundedCornerShape(50))
+                                .clickable { onSubmitTarget(null) }
+                                .padding(horizontal = 12.dp, vertical = 6.dp),
+                        )
+                    }
+                }
                 if (action.subtitle.isNotBlank()) {
                     Text(
                         text = action.subtitle,
@@ -132,20 +153,6 @@ internal fun ClocktowerTurnPanel(
                                 color = accent,
                             )
                         }
-                    }
-                    if (action.allowPass) {
-                        Text(
-                            text = "跳过 / 不选",
-                            fontSize = UITableTokens.FsName,
-                            fontWeight = FontWeight.Medium,
-                            color = dimColor,
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(50))
-                                .background(ctrlFill)
-                                .border(0.75.dp, ctrlBorder, RoundedCornerShape(50))
-                                .clickable { onSubmitTarget(null) }
-                                .padding(horizontal = 13.dp, vertical = 6.dp),
-                        )
                     }
                 }
             }

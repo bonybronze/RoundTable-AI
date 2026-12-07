@@ -3,6 +3,7 @@ package com.feature.clocktower.engine
 import com.core.ai.entity.IAI
 import com.core.ai.model.ChatDelta
 import com.core.ai.model.ChatMessage
+import com.core.table.TableHumanSeatAI
 import com.core.table.TablePacing
 import com.core.table.TableTurnLimit
 import com.core.table.TableVisibility
@@ -2495,5 +2496,118 @@ class ClocktowerDirectorTest {
         // 洗衣妇(1)仅第1夜收到1条首夜密信，第2夜不再重复收到
         assertEquals(1, endTable.transcript.count { it.seat == 1 && it.kind == ClocktowerMsgKind.NIGHT_SECRET })
         assertTrue("第2夜应轮到赌徒/僧侣/小恶魔等非首夜角色行动", night2AskedSeats.containsAll(listOf(2, 3, 5)))
+    }
+
+    @Test
+    fun `提名阶段允许全员不提名跳过并支持提前结束提名直接入黄昏`() = runBlocking {
+        withTimeout(15_000L) {
+            val roles = listOf(
+                ClocktowerRole.WASHERWOMAN,
+                ClocktowerRole.EMPATH,
+                ClocktowerRole.MONK,
+                ClocktowerRole.POISONER,
+                ClocktowerRole.IMP,
+            )
+            val players = roles.mapIndexed { idx, role ->
+                val seat = idx + 1
+                ClocktowerPlayer(
+                    seat = seat,
+                    friendId = "s$seat",
+                    name = "P$seat",
+                    trueRole = role,
+                    effectiveRole = role,
+                    apparentRole = role,
+                    isHuman = seat == 1,
+                )
+            }
+            val askedPrompts = mutableListOf<String>()
+            val controls = ClocktowerLiveControls()
+            val seat1Human = TableHumanSeatAI()
+            val askedSeats = mutableListOf<Int>()
+
+            val agents = players.associate { p ->
+                val ai: IAI = if (p.seat == 1) {
+                    seat1Human
+                } else {
+                    object : IAI {
+                        override var brandName = "AI"
+                        override var company = "AI"
+                        override var modelSet = mutableSetOf<String>()
+                        override val supportsJsonMode = true
+                        override suspend fun requestModel() = Unit
+                        @Suppress("DEPRECATION")
+                        override suspend fun chat(message: String, model: String) = ""
+                        override suspend fun chat(
+                            messages: List<ChatMessage>, model: String, systemPrompt: String?,
+                            enableThinking: Boolean, jsonMode: Boolean, webSearch: Boolean,
+                        ): String {
+                            val sys = systemPrompt.orEmpty()
+                            val actionPart = sys.substringAfterLast("行动说明：", "")
+                            askedSeats += p.seat
+                            askedPrompts += actionPart
+                            // 2号先跳过，3号故意慢等待以验证“结束提名”立即中断并入黄昏
+                            if (p.seat == 3) delay(5_000L)
+                            return """{"target":null,"reason":"暂无把握"}"""
+                        }
+                        override fun chatStream(
+                            messages: List<ChatMessage>, model: String, systemPrompt: String?,
+                            enableThinking: Boolean, jsonMode: Boolean, webSearch: Boolean,
+                        ): Flow<ChatDelta> = flow { emit(ChatDelta(content = chat(messages, model, systemPrompt, enableThinking, jsonMode, webSearch))) }
+                    }
+                }
+                p.seat to ClocktowerSeatAgent(p.friendId, "mock", false, ai)
+            }
+
+            val initial = ClocktowerTable(
+                game = ClocktowerGame(day = 1, phase = ClocktowerPhase.DAY_NOMINATION, players = players),
+            )
+            val capturedSnapshots = mutableListOf<ClocktowerTable>()
+            var humanNominationRequested = false
+            val director = ClocktowerDirector(
+                agents = agents,
+                random = Random(3),
+                pacing = TablePacing(TableTurnLimit.FAST),
+                streamIntervalMs = 0L,
+                duskPauseMs = 0L,
+                controls = controls,
+                onHumanRequest = { req ->
+                    if (req is ClocktowerHumanRequest.Nomination) {
+                        humanNominationRequested = true
+                    }
+                },
+                onTranscript = { t -> capturedSnapshots += t },
+            )
+
+            val humanResponder = launch {
+                while (!seat1Human.waiting) {
+                    delay(10L)
+                }
+                seat1Human.submit("""{"target":null}""")
+            }
+            val stopper = launch {
+                while (3 !in askedSeats) {
+                    delay(15L)
+                }
+                delay(20L)
+                controls.advancePhase()
+            }
+            lateinit var playRunner: kotlinx.coroutines.Job
+            playRunner = launch {
+                director.play(initial) { updated ->
+                    capturedSnapshots += updated
+                    if (updated.game.phase == ClocktowerPhase.OTHER_NIGHT) {
+                        playRunner.cancel()
+                    }
+                }
+            }
+            playRunner.join()
+            humanResponder.cancel()
+            stopper.cancel()
+
+            assertTrue("应轮到人类 1号 进行可选提名", humanNominationRequested)
+            assertTrue("提示词应明确告知并非人人都必须提名且可无人提名", askedPrompts.any { it.contains("并非人人都必须提名") && it.contains("无人提名") })
+            assertTrue("第1天应无人被提名且未进入处决", capturedSnapshots.any { it.game.publicHistory.any { h -> h.contains("今日无人被处决") } })
+            assertFalse("点击结束提名后不应继续询问 4号 与 5号", 4 in askedSeats || 5 in askedSeats)
+        }
     }
 }

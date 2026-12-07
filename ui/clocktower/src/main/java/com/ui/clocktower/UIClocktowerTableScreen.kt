@@ -149,6 +149,7 @@ fun UIClocktowerTableScreen(
                 textColor = textColor,
                 dimColor = dimColor,
                 onNudge = if (state.running && state.humanAction == null && !state.finished) onNudgeThinking else null,
+                onAdvancePhase = onAdvancePhase,
             )
 
             ClocktowerNoteBars(

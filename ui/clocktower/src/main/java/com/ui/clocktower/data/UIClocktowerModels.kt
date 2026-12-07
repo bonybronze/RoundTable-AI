@@ -233,6 +233,7 @@ sealed interface UIClocktowerHumanAction {
         val title: String,
         val subtitle: String,
         val allowPass: Boolean,
+        val passLabel: String = "跳过 / 不选",
         val targets: List<UIClocktowerSeat>,
     ) : UIClocktowerHumanAction
 

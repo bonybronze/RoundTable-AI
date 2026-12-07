@@ -187,8 +187,11 @@ internal fun ClocktowerSelfBar(
     textColor: Color,
     dimColor: Color,
     onNudge: (() -> Unit)?,
+    onAdvancePhase: (() -> Unit)? = null,
 ) {
     if (!state.spectating && !state.isStoryteller && state.selfSeat == null) return
+
+    val showEndNomination = state.canAdvancePhase && state.phaseLabel == "提名" && onAdvancePhase != null
 
     Row(
         modifier = Modifier
@@ -219,6 +222,7 @@ internal fun ClocktowerSelfBar(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
+            if (showEndNomination) ClocktowerEndNominationPill(night = night, onEndNomination = onAdvancePhase!!)
             if (onNudge != null) ClocktowerNudgePill(night = night, onNudge = onNudge)
             if (state.running) ClocktowerThinkingDot(color = if (night) UITableTokens.SelfBlueNight else UITableTokens.SelfBlue)
             return@Row
@@ -263,9 +267,30 @@ internal fun ClocktowerSelfBar(
             )
         }
         Spacer(Modifier.weight(1f))
+        if (showEndNomination) ClocktowerEndNominationPill(night = night, onEndNomination = onAdvancePhase!!)
         if (onNudge != null) ClocktowerNudgePill(night = night, onNudge = onNudge)
         if (state.running) ClocktowerThinkingDot(color = if (night) UITableTokens.SelfBlueNight else UITableTokens.SelfBlue)
     }
+}
+
+@Composable
+private fun ClocktowerEndNominationPill(
+    night: Boolean,
+    onEndNomination: () -> Unit,
+) {
+    val accent = if (night) UITableTokens.SelfBlueNight else UITableTokens.SelfBlue
+    Text(
+        text = "结束提名",
+        modifier = Modifier
+            .clip(RoundedCornerShape(50))
+            .background(accent.copy(alpha = if (night) 0.20f else 0.12f))
+            .border(0.6.dp, accent.copy(alpha = if (night) 0.45f else 0.30f), RoundedCornerShape(50))
+            .clickable(onClick = onEndNomination)
+            .padding(horizontal = 9.dp, vertical = 3.dp),
+        fontSize = UITableTokens.FsMeta,
+        fontWeight = FontWeight.SemiBold,
+        color = accent,
+    )
 }
 
 @Composable
