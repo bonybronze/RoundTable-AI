@@ -304,8 +304,8 @@ fun UIClocktowerSetupScreen(
             UIUnderlineTabs(
                 tabs = listOf(
                     UIUnderlineTabItem("0", "组局"),
-                    UIUnderlineTabItem("1", if (isStoryteller) "发牌" else "身份"),
-                    UIUnderlineTabItem("2", "选人", count = selectedIds.size),
+                    UIUnderlineTabItem("1", "选人", count = selectedIds.size),
+                    UIUnderlineTabItem("2", if (isStoryteller) "发牌" else "身份"),
                     UIUnderlineTabItem("3", "规则"),
                 ),
                 selectedKey = setupTab.toString(),
@@ -548,6 +548,120 @@ fun UIClocktowerSetupScreen(
                         SetupSeatStrip(seats = seatPreviews)
                     }
                 } else if (setupTab == 1) {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.Bottom,
+                        ) {
+                            Text(
+                                text = "本局 $totalCount 席（5–12 人）",
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = UIFriendBarTitleColor,
+                            )
+                            Text(
+                                text = distributionSummaryForCount(totalCount.coerceIn(5, 12)),
+                                fontSize = 11.sp,
+                                color = UIFriendBarItemSubtitleColor,
+                            )
+                        }
+                        SetupSeatStrip(seats = seatPreviews)
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.Bottom,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        SetupSectionTitle(
+                            modifier = Modifier.weight(1f),
+                            title = "选人",
+                            subtitle = "已选 ${selectedIds.size} 位 AI（至多 ${if (humanPlays) 11 else 12} 位）",
+                        )
+                        Text(
+                            text = "全选",
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(50))
+                                .background(UIFieldFill)
+                                .border(0.75.dp, UIGlassStroke, RoundedCornerShape(50))
+                                .clickable {
+                                    val maxAi = if (humanPlays) 11 else 12
+                                    val nextIds = if (selectedIds.size >= minOf(friends.size, maxAi)) {
+                                        emptyList()
+                                    } else {
+                                        friends.take(maxAi).map { it.id }
+                                    }
+                                    selectedIds = nextIds
+                                    syncManualDeal(targetIds = nextIds)
+                                }
+                                .padding(horizontal = 11.dp, vertical = 5.dp),
+                            fontSize = 12.sp,
+                            color = UIFriendBarItemSubtitleColor,
+                        )
+                        Text(
+                            text = if (probing) "探活中…" else "探活",
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(50))
+                                .background(UIFriendBarTagTextBlue.copy(alpha = 0.12f))
+                                .clickable(enabled = !probing && !starting, onClick = onProbeAll)
+                                .padding(horizontal = 12.dp, vertical = 5.dp),
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = UIFriendBarTagTextBlue,
+                        )
+                    }
+
+                    SetupSearchField(value = search, onValueChange = { search = it })
+
+                    if (visibleFriends.isEmpty()) {
+                        Text(
+                            text = if (friends.isEmpty()) "还没有 AI 好友，请先在首页创建好友" else "没有匹配的好友",
+                            fontSize = 13.sp,
+                            color = UIFriendBarItemSubtitleColor,
+                        )
+                    } else {
+                        val maxAi = if (humanPlays) 11 else 12
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .uiCard(shape = RoundedCornerShape(UIRadiusCard))
+                                .padding(vertical = 4.dp),
+                        ) {
+                            visibleFriends.forEachIndexed { idx, friend ->
+                                if (idx > 0) {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 14.dp)
+                                            .height(0.6.dp)
+                                            .background(UISeparator),
+                                    )
+                                }
+                                val picked = friend.id in selectedIds
+                                val enabled = picked || selectedIds.size < maxAi
+                                SetupFriendRow(
+                                    friend = friend,
+                                    checked = picked,
+                                    enabled = enabled,
+                                    onClick = {
+                                        val nextIds = if (picked) {
+                                            selectedIds - friend.id
+                                        } else if (selectedIds.size < maxAi) {
+                                            selectedIds + friend.id
+                                        } else {
+                                            selectedIds
+                                        }
+                                        if (nextIds != selectedIds) {
+                                            selectedIds = nextIds
+                                            syncManualDeal(targetIds = nextIds)
+                                        }
+                                    },
+                                )
+                            }
+                        }
+                    }
+                } else if (setupTab == 2) {
                     if (lockedToStoryteller) {
                         Row(
                             modifier = Modifier
@@ -785,14 +899,14 @@ fun UIClocktowerSetupScreen(
                                     modifier = Modifier
                                         .clip(RoundedCornerShape(50))
                                         .background(UIFriendBarTagTextBlue.copy(alpha = 0.12f))
-                                        .clickable { setupTab = 2 }
+                                        .clickable { setupTab = 1 }
                                         .padding(horizontal = 12.dp, vertical = 6.dp),
                                 )
                             }
                         }
                     } else {
                         Text(
-                            text = "当前为「上帝观战」模式，全员身份将在开局时按《$activeScriptName》配置随机发牌；你可前往「选人」调整 AI 对手或直接开局。",
+                            text = "当前为「上帝观战」模式，全员身份将在开局时按《$activeScriptName》配置随机发牌；可点下方「下一项」配置规则后开局。",
                             fontSize = 12.5.sp,
                             lineHeight = 18.sp,
                             color = UIFriendBarItemSubtitleColor,
@@ -801,120 +915,6 @@ fun UIClocktowerSetupScreen(
                                 .uiCard(shape = RoundedCornerShape(UIRadiusCard))
                                 .padding(horizontal = 14.dp, vertical = 14.dp),
                         )
-                    }
-                } else if (setupTab == 2) {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.Bottom,
-                        ) {
-                            Text(
-                                text = "本局 $totalCount 席（5–12 人）",
-                                fontSize = 15.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = UIFriendBarTitleColor,
-                            )
-                            Text(
-                                text = distributionSummaryForCount(totalCount.coerceIn(5, 12)),
-                                fontSize = 11.sp,
-                                color = UIFriendBarItemSubtitleColor,
-                            )
-                        }
-                        SetupSeatStrip(seats = seatPreviews)
-                    }
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.Bottom,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        SetupSectionTitle(
-                            modifier = Modifier.weight(1f),
-                            title = "选人",
-                            subtitle = "已选 ${selectedIds.size} 位 AI（至多 ${if (humanPlays) 11 else 12} 位）",
-                        )
-                        Text(
-                            text = "全选",
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(50))
-                                .background(UIFieldFill)
-                                .border(0.75.dp, UIGlassStroke, RoundedCornerShape(50))
-                                .clickable {
-                                    val maxAi = if (humanPlays) 11 else 12
-                                    val nextIds = if (selectedIds.size >= minOf(friends.size, maxAi)) {
-                                        emptyList()
-                                    } else {
-                                        friends.take(maxAi).map { it.id }
-                                    }
-                                    selectedIds = nextIds
-                                    syncManualDeal(targetIds = nextIds)
-                                }
-                                .padding(horizontal = 11.dp, vertical = 5.dp),
-                            fontSize = 12.sp,
-                            color = UIFriendBarItemSubtitleColor,
-                        )
-                        Text(
-                            text = if (probing) "探活中…" else "探活",
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(50))
-                                .background(UIFriendBarTagTextBlue.copy(alpha = 0.12f))
-                                .clickable(enabled = !probing && !starting, onClick = onProbeAll)
-                                .padding(horizontal = 12.dp, vertical = 5.dp),
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = UIFriendBarTagTextBlue,
-                        )
-                    }
-
-                    SetupSearchField(value = search, onValueChange = { search = it })
-
-                    if (visibleFriends.isEmpty()) {
-                        Text(
-                            text = if (friends.isEmpty()) "还没有 AI 好友，请先在首页创建好友" else "没有匹配的好友",
-                            fontSize = 13.sp,
-                            color = UIFriendBarItemSubtitleColor,
-                        )
-                    } else {
-                        val maxAi = if (humanPlays) 11 else 12
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .uiCard(shape = RoundedCornerShape(UIRadiusCard))
-                                .padding(vertical = 4.dp),
-                        ) {
-                            visibleFriends.forEachIndexed { idx, friend ->
-                                if (idx > 0) {
-                                    Box(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .padding(horizontal = 14.dp)
-                                            .height(0.6.dp)
-                                            .background(UISeparator),
-                                    )
-                                }
-                                val picked = friend.id in selectedIds
-                                val enabled = picked || selectedIds.size < maxAi
-                                SetupFriendRow(
-                                    friend = friend,
-                                    checked = picked,
-                                    enabled = enabled,
-                                    onClick = {
-                                        val nextIds = if (picked) {
-                                            selectedIds - friend.id
-                                        } else if (selectedIds.size < maxAi) {
-                                            selectedIds + friend.id
-                                        } else {
-                                            selectedIds
-                                        }
-                                        if (nextIds != selectedIds) {
-                                            selectedIds = nextIds
-                                            syncManualDeal(targetIds = nextIds)
-                                        }
-                                    },
-                                )
-                            }
-                        }
                     }
                 } else {
                     SetupSectionTitle(
@@ -1002,16 +1002,31 @@ fun UIClocktowerSetupScreen(
                 Spacer(Modifier.height(4.dp))
             }
 
-            val needPickPlayers = !countValid && setupTab != 2
-            val needFixDeal = countValid && isStoryteller && !manualCheck.valid && setupTab != 1
+            val isLastPage = setupTab == 3
+            val isNextBlocked = (setupTab == 1 && !countValid) ||
+                (setupTab == 2 && isStoryteller && countValid && !manualCheck.valid)
+            val needPickPlayersOnLast = isLastPage && !countValid
+            val needFixDealOnLast = isLastPage && countValid && isStoryteller && !manualCheck.valid
+            val jumpTab = when {
+                needPickPlayersOnLast -> 1
+                needFixDealOnLast -> 2
+                !isLastPage && !isNextBlocked -> (setupTab + 1).coerceAtMost(3)
+                else -> null
+            }
             SetupStartBar(
-                canStart = canStartNow,
+                canStart = if (isLastPage) canStartNow else !isNextBlocked,
                 missing = missing,
-                invalidReason = if (countValid && isStoryteller && !manualCheck.valid) "角色配比待调整（见发牌标签）" else null,
-                scriptName = activeScriptName,
+                isLastPage = isLastPage,
+                invalidReason = when {
+                    countValid && isStoryteller && !manualCheck.valid && isLastPage -> "角色配比待调整（点击去发牌）"
+                    countValid && isStoryteller && !manualCheck.valid && setupTab == 2 -> "角色配比待调整"
+                    !countValid && isLastPage && missing > 0 -> "还差 $missing 人开局（点击去选人）"
+                    !countValid && isLastPage -> "人数超出 12 人上限（点击去选人）"
+                    else -> null
+                },
                 starting = starting,
-                nextStep = needPickPlayers || needFixDeal,
-                onNext = { setupTab = if (needPickPlayers) 2 else 1 },
+                nextStep = jumpTab != null,
+                onNext = { if (jumpTab != null) setupTab = jumpTab },
                 onStart = {
                     val manualDeal = if (isStoryteller) {
                         UIClocktowerManualDeal(
@@ -1409,8 +1424,8 @@ private fun SetupErrorStrip(text: String, onDismiss: () -> Unit) {
 private fun SetupStartBar(
     canStart: Boolean,
     missing: Int,
+    isLastPage: Boolean,
     invalidReason: String? = null,
-    scriptName: String = "暗流涌动",
     starting: Boolean,
     nextStep: Boolean,
     onNext: () -> Unit,
@@ -1425,7 +1440,7 @@ private fun SetupStartBar(
             .pageInsetsBottom()
             .padding(horizontal = 10.dp, vertical = 6.dp),
     ) {
-        val enabled = canStart || starting || nextStep
+        val enabled = (isLastPage && canStart) || starting || nextStep
         Box(
             modifier = Modifier
                 .fillMaxWidth()
@@ -1446,7 +1461,7 @@ private fun SetupStartBar(
                     when {
                         starting -> onCancelStart()
                         nextStep -> onNext()
-                        else -> onStart()
+                        isLastPage && canStart -> onStart()
                     }
                 },
             contentAlignment = Alignment.Center,
@@ -1469,10 +1484,11 @@ private fun SetupStartBar(
             } else {
                 Text(
                     text = when {
-                        missing > 0 -> "还差 $missing 人开局（5–12 人）"
                         invalidReason != null -> invalidReason
-                        !canStart -> "人数超出 12 人上限"
-                        else -> "进入《$scriptName》"
+                        !isLastPage && !canStart && missing > 0 -> "还差 $missing 人开局（5–12 人）"
+                        !isLastPage && !canStart -> "人数超出 12 人上限"
+                        !isLastPage -> "下一项"
+                        else -> "进入游戏"
                     },
                     fontSize = 15.sp,
                     fontWeight = FontWeight.SemiBold,
