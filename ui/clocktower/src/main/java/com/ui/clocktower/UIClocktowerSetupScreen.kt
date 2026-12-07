@@ -1795,6 +1795,18 @@ private fun StorytellerRolePickerDialog(
         UIClocktowerTeam.MINION,
         UIClocktowerTeam.DEMON,
     )
+    val initialTeam = remember(currentKey, scriptRoles) {
+        scriptRoles.firstOrNull { it.key == currentKey }?.team ?: UIClocktowerTeam.TOWNSFOLK
+    }
+    var activeTeamTabName by remember(seatNum, currentKey) { mutableStateOf(initialTeam.name) }
+    val activeTeamTab = groups.firstOrNull { it.name == activeTeamTabName } ?: UIClocktowerTeam.TOWNSFOLK
+    val teamRoles = scriptRoles.filter { it.team == activeTeamTab }
+    val teamColor = activeTeamTab.accentColor(night = false)
+    val listScrollState = rememberScrollState()
+    LaunchedEffect(activeTeamTab) {
+        listScrollState.scrollTo(0)
+    }
+
     Dialog(onDismissRequest = onDismiss) {
         Column(
             modifier = Modifier
@@ -1826,93 +1838,93 @@ private fun StorytellerRolePickerDialog(
                 )
             }
             Text(
-                text = "选择其他玩家已持有的角色会自动与之互换，避免重复",
+                text = "按阵营切换选择；若已被其他 AI 持有会自动与之互换",
                 fontSize = 11.5.sp,
                 color = UIFriendBarItemSubtitleColor,
+            )
+            UIUnderlineTabs(
+                tabs = groups.map { team ->
+                    UIUnderlineTabItem(team.name, team.zhLabel(), scriptRoles.count { it.team == team })
+                },
+                selectedKey = activeTeamTab.name,
+                onSelect = { activeTeamTabName = it },
+                horizontalSpacing = 14.dp,
             )
             Column(
                 modifier = Modifier
                     .weight(1f, fill = false)
-                    .verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
+                    .fillMaxWidth()
+                    .verticalScroll(listScrollState)
+                    .uiCard(shape = RoundedCornerShape(UIRadiusCard))
+                    .padding(vertical = 4.dp),
             ) {
-                groups.forEach { team ->
-                    val teamRoles = scriptRoles.filter { it.team == team }
-                    val teamColor = team.accentColor(night = false)
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text(
-                            text = team.zhLabel(),
-                            fontSize = 12.5.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = teamColor,
+                teamRoles.forEachIndexed { idx, role ->
+                    if (idx > 0) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp)
+                                .height(0.6.dp)
+                                .background(UISeparator),
                         )
-                        teamRoles.forEach { role ->
-                            val holderFid = assignedByFriendId.entries.firstOrNull { it.value == role.key }?.key
-                            val holderSeat = holderFid?.let { selectedIds.indexOf(it) + 1 }?.takeIf { it > 0 }
-                            val holderName = holderFid?.let { id -> friends.firstOrNull { it.id == id }?.name }
-                            val isSelected = role.key == currentKey
+                    }
+                    val holderFid = assignedByFriendId.entries.firstOrNull { it.value == role.key }?.key
+                    val holderSeat = holderFid?.let { selectedIds.indexOf(it) + 1 }?.takeIf { it > 0 }
+                    val holderName = holderFid?.let { id -> friends.firstOrNull { it.id == id }?.name }
+                    val isSelected = role.key == currentKey
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { onSelectRole(role.key) }
+                            .background(if (isSelected) teamColor.copy(alpha = 0.08f) else Color.Transparent)
+                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                             Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(UIRadiusControl))
-                                    .background(
-                                        if (isSelected) teamColor.copy(alpha = 0.14f) else UIGlassSurfaceStrong,
-                                    )
-                                    .border(
-                                        width = if (isSelected) 1.2.dp else 0.7.dp,
-                                        color = if (isSelected) teamColor else UIGlassStroke,
-                                        shape = RoundedCornerShape(UIRadiusControl),
-                                    )
-                                    .clickable { onSelectRole(role.key) }
-                                    .padding(horizontal = 10.dp, vertical = 8.dp),
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
                             ) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                    ) {
-                                        Text(
-                                            text = role.name,
-                                            fontSize = 13.sp,
-                                            fontWeight = FontWeight.SemiBold,
-                                            color = UIFriendBarTitleColor,
-                                        )
-                                        if (role.requiresStoryteller) {
-                                            Text(
-                                                text = "需说书人",
-                                                fontSize = 10.sp,
-                                                fontWeight = FontWeight.Medium,
-                                                color = UIFriendBarTagTextBlue,
-                                                modifier = Modifier
-                                                    .clip(RoundedCornerShape(50))
-                                                    .background(UIFriendBarTagTextBlue.copy(alpha = 0.12f))
-                                                    .padding(horizontal = 6.dp, vertical = 1.dp),
-                                            )
-                                        }
-                                    }
+                                Text(
+                                    text = role.name,
+                                    fontSize = 13.5.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = if (isSelected) teamColor else UIFriendBarTitleColor,
+                                )
+                                if (role.requiresStoryteller) {
                                     Text(
-                                        text = role.abilitySummary,
-                                        fontSize = 11.sp,
-                                        color = UIFriendBarItemSubtitleColor,
-                                    )
-                                }
-                                if (isSelected) {
-                                    Text(
-                                        text = "当前",
-                                        fontSize = 11.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = teamColor,
-                                    )
-                                } else if (holderSeat != null) {
-                                    Text(
-                                        text = "${holderSeat}号${holderName?.let { "·$it" }.orEmpty()} (互换)",
-                                        fontSize = 10.5.sp,
-                                        color = UIFriendBarItemSubtitleColor,
+                                        text = "需说书人",
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        color = UIFriendBarTagTextBlue,
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(50))
+                                            .background(UIFriendBarTagTextBlue.copy(alpha = 0.12f))
+                                            .padding(horizontal = 6.dp, vertical = 1.dp),
                                     )
                                 }
                             }
+                            Text(
+                                text = role.abilitySummary,
+                                fontSize = 11.5.sp,
+                                lineHeight = 16.sp,
+                                color = UIFriendBarItemSubtitleColor,
+                            )
+                        }
+                        if (isSelected) {
+                            Text(
+                                text = "当前",
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = teamColor,
+                            )
+                        } else if (holderSeat != null) {
+                            Text(
+                                text = "${holderSeat}号${holderName?.let { "·$it" }.orEmpty()} 互换",
+                                fontSize = 10.5.sp,
+                                color = UIFriendBarItemSubtitleColor,
+                            )
                         }
                     }
                 }
