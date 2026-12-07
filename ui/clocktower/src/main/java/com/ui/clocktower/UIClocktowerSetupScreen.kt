@@ -3,6 +3,7 @@ package com.ui.clocktower
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -55,6 +56,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import com.ui.clocktower.data.UIClocktowerApiState
 import com.ui.clocktower.data.UIClocktowerFriend
+import com.ui.clocktower.data.UIClocktowerFriendSort
 import com.ui.clocktower.data.UIClocktowerManualCheck
 import com.ui.clocktower.data.UIClocktowerManualDeal
 import com.ui.clocktower.data.UIClocktowerOption
@@ -63,6 +65,7 @@ import com.ui.clocktower.data.UIClocktowerScriptOption
 import com.ui.clocktower.data.UIClocktowerScriptRole
 import com.ui.clocktower.data.UIClocktowerTeam
 import com.ui.clocktower.data.accentColor
+import com.ui.clocktower.data.sortClocktowerFriends
 import com.ui.clocktower.data.zhLabel
 import com.ui.common.UIAvatar
 import com.ui.common.pageInsetsBottom
@@ -146,8 +149,15 @@ fun UIClocktowerSetupScreen(
     var explicitStorytellerPicked by rememberSaveable { mutableStateOf(false) }
     var pendingPinRoleKey by rememberSaveable { mutableStateOf<String?>(null) }
     var selectedIds by rememberSaveable {
-        mutableStateOf(friends.take(6).map { it.id })
+        mutableStateOf(
+            sortClocktowerFriends(friends, emptyList(), UIClocktowerFriendSort.API_STATUS)
+                .take(6)
+                .map { it.id },
+        )
     }
+    var friendSortKey by rememberSaveable { mutableStateOf(UIClocktowerFriendSort.API_STATUS.name) }
+    val friendSort = runCatching { UIClocktowerFriendSort.valueOf(friendSortKey) }
+        .getOrDefault(UIClocktowerFriendSort.API_STATUS)
     var limitKey by rememberSaveable { mutableStateOf("STANDARD") }
     var rolePrefKey by rememberSaveable { mutableStateOf("RANDOM") }
     var customPrompt by rememberSaveable { mutableStateOf("") }
@@ -271,13 +281,18 @@ fun UIClocktowerSetupScreen(
     val failedCount = selectedIds.count { id ->
         friends.firstOrNull { it.id == id }?.checkState == UIClocktowerApiState.FAILED
     }
-    val visibleFriends = if (search.isBlank()) {
-        friends
-    } else {
-        friends.filter { f ->
-            f.name.contains(search, ignoreCase = true) ||
-                f.role.contains(search, ignoreCase = true) ||
-                f.modelLabel.contains(search, ignoreCase = true)
+    val sortedFriends = remember(friends, selectedIds, friendSort) {
+        sortClocktowerFriends(friends, selectedIds, friendSort)
+    }
+    val visibleFriends = remember(sortedFriends, search) {
+        if (search.isBlank()) {
+            sortedFriends
+        } else {
+            sortedFriends.filter { f ->
+                f.name.contains(search, ignoreCase = true) ||
+                    f.role.contains(search, ignoreCase = true) ||
+                    f.modelLabel.contains(search, ignoreCase = true)
+            }
         }
     }
 
@@ -590,7 +605,7 @@ fun UIClocktowerSetupScreen(
                                     val nextIds = if (selectedIds.size >= minOf(friends.size, maxAi)) {
                                         emptyList()
                                     } else {
-                                        friends.take(maxAi).map { it.id }
+                                        sortedFriends.take(maxAi).map { it.id }
                                     }
                                     selectedIds = nextIds
                                     syncManualDeal(targetIds = nextIds)
@@ -613,6 +628,39 @@ fun UIClocktowerSetupScreen(
                     }
 
                     SetupSearchField(value = search, onValueChange = { search = it })
+
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = "排序：",
+                            fontSize = 11.5.sp,
+                            color = UIFriendBarItemSubtitleColor,
+                        )
+                        UIClocktowerFriendSort.entries.forEach { sortMode ->
+                            val selected = sortMode == friendSort
+                            Text(
+                                text = sortMode.label,
+                                fontSize = 11.5.sp,
+                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                                color = if (selected) Color.White else UIFriendBarTitleColor,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(50))
+                                    .then(
+                                        if (selected) Modifier.background(UIActionBrush)
+                                        else Modifier
+                                            .background(UIGlassSurfaceStrong)
+                                            .border(0.75.dp, UIGlassStroke, RoundedCornerShape(50)),
+                                    )
+                                    .clickable { friendSortKey = sortMode.name }
+                                    .padding(horizontal = 10.dp, vertical = 4.dp),
+                            )
+                        }
+                    }
 
                     if (visibleFriends.isEmpty()) {
                         Text(

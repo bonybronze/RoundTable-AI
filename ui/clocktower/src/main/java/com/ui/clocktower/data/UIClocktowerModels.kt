@@ -2,8 +2,74 @@ package com.ui.clocktower.data
 
 import androidx.compose.ui.graphics.Color
 import com.ui.common.table.UITableTokens
+import java.text.Collator
+import java.util.Locale
 
 enum class UIClocktowerApiState { UNCHECKED, CHECKING, OK, FAILED }
+
+enum class UIClocktowerFriendSort(val label: String) {
+    API_STATUS("连通优先"),
+    SELECTED_FIRST("已选优先"),
+    MODEL("按模型"),
+    NAME("按名称"),
+    DEFAULT("默认"),
+}
+
+private fun UIClocktowerApiState.sortRank(): Int = when (this) {
+    UIClocktowerApiState.OK -> 0
+    UIClocktowerApiState.CHECKING -> 1
+    UIClocktowerApiState.UNCHECKED -> 2
+    UIClocktowerApiState.FAILED -> 3
+}
+
+/**
+ * 对「选人」列表的好友按指定方式排序，同时保证同优先级按中文拼音/名称与原始顺序稳定输出。
+ */
+fun sortClocktowerFriends(
+    friends: List<UIClocktowerFriend>,
+    selectedIds: List<String>,
+    sort: UIClocktowerFriendSort,
+): List<UIClocktowerFriend> {
+    if (friends.size <= 1 || sort == UIClocktowerFriendSort.DEFAULT) return friends
+    val collator = Collator.getInstance(Locale.CHINA)
+    val nameComparator = Comparator<UIClocktowerFriend> { a, b ->
+        val cmp = collator.compare(a.name, b.name)
+        if (cmp != 0) cmp else a.name.compareTo(b.name, ignoreCase = true)
+    }
+    return when (sort) {
+        UIClocktowerFriendSort.DEFAULT -> friends
+        UIClocktowerFriendSort.API_STATUS -> friends.sortedWith(
+            compareBy<UIClocktowerFriend> { it.checkState.sortRank() }.then(nameComparator),
+        )
+        UIClocktowerFriendSort.SELECTED_FIRST -> {
+            val selectedOrder = selectedIds.withIndex().associate { it.value to it.index }
+            friends.sortedWith { a, b ->
+                val idxA = selectedOrder[a.id]
+                val idxB = selectedOrder[b.id]
+                when {
+                    idxA != null && idxB != null -> idxA.compareTo(idxB)
+                    idxA != null -> -1
+                    idxB != null -> 1
+                    else -> {
+                        val rankCmp = a.checkState.sortRank().compareTo(b.checkState.sortRank())
+                        if (rankCmp != 0) rankCmp else nameComparator.compare(a, b)
+                    }
+                }
+            }
+        }
+        UIClocktowerFriendSort.MODEL -> friends.sortedWith(
+            Comparator<UIClocktowerFriend> { a, b ->
+                val modelCmp = collator.compare(a.modelLabel, b.modelLabel)
+                if (modelCmp != 0) return@Comparator modelCmp
+                val rankCmp = a.checkState.sortRank().compareTo(b.checkState.sortRank())
+                if (rankCmp != 0) rankCmp else nameComparator.compare(a, b)
+            },
+        )
+        UIClocktowerFriendSort.NAME -> friends.sortedWith(
+            nameComparator.thenBy { it.checkState.sortRank() },
+        )
+    }
+}
 
 data class UIClocktowerFriend(
     val id: String,

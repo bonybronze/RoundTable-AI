@@ -1,8 +1,11 @@
 package com.ui.clocktower
 
 import com.ui.clocktower.data.ClocktowerReviewRoleScope
+import com.ui.clocktower.data.UIClocktowerApiState
 import com.ui.clocktower.data.UIClocktowerBubble
 import com.ui.clocktower.data.UIClocktowerBubbleKind
+import com.ui.clocktower.data.UIClocktowerFriend
+import com.ui.clocktower.data.UIClocktowerFriendSort
 import com.ui.clocktower.data.UIClocktowerLiveBubble
 import com.ui.clocktower.data.UIClocktowerNominationEntry
 import com.ui.clocktower.data.UIClocktowerScriptRole
@@ -14,6 +17,7 @@ import com.ui.clocktower.data.accentColor
 import com.ui.clocktower.data.filterClocktowerReviewRoles
 import com.ui.clocktower.data.formatClocktowerCountdown
 import com.ui.clocktower.data.formatClocktowerSpent
+import com.ui.clocktower.data.sortClocktowerFriends
 import com.ui.common.table.UITableThinkingTail
 import com.ui.common.table.UITableTokens
 import org.junit.Assert.assertEquals
@@ -514,5 +518,45 @@ class ClocktowerStageAndThinkingTest {
         assertEquals("私聊 3↔4", g34.scopeTag)
         assertEquals(listOf("w2a", "w2b"), g34.messages.map { it.id })
         assertTrue(grouped[3] is ClocktowerTableFeedItem.Single)
+    }
+
+    @Test
+    fun `选人排序支持连通优先_已选优先_按模型_按名称与默认`() {
+        val sample = listOf(
+            UIClocktowerFriend("f1", "Bob", "医生", "OpenAI · gpt-4o", checkState = UIClocktowerApiState.FAILED),
+            UIClocktowerFriend("f2", "Alice", "侦探", "DeepSeek · deepseek-chat", checkState = UIClocktowerApiState.OK),
+            UIClocktowerFriend("f3", "Charlie", "牧师", "Anthropic · claude", checkState = UIClocktowerApiState.UNCHECKED),
+            UIClocktowerFriend("f4", "David", "学者", "DeepSeek · deepseek-reasoner", checkState = UIClocktowerApiState.OK),
+        )
+
+        // 1. 连通优先：OK（Alice, David）-> UNCHECKED（Charlie）-> FAILED（Bob）
+        assertEquals(
+            listOf("f2", "f4", "f3", "f1"),
+            sortClocktowerFriends(sample, emptyList(), UIClocktowerFriendSort.API_STATUS).map { it.id },
+        )
+
+        // 2. 已选优先：保持已选顺序（f1, f3），未选按连通优先与名称（f2, f4）
+        assertEquals(
+            listOf("f1", "f3", "f2", "f4"),
+            sortClocktowerFriends(sample, listOf("f1", "f3"), UIClocktowerFriendSort.SELECTED_FIRST).map { it.id },
+        )
+
+        // 3. 按模型：Anthropic -> DeepSeek chat -> DeepSeek reasoner -> OpenAI
+        assertEquals(
+            listOf("f3", "f2", "f4", "f1"),
+            sortClocktowerFriends(sample, emptyList(), UIClocktowerFriendSort.MODEL).map { it.id },
+        )
+
+        // 4. 按名称：Alice -> Bob -> Charlie -> David
+        assertEquals(
+            listOf("f2", "f1", "f3", "f4"),
+            sortClocktowerFriends(sample, emptyList(), UIClocktowerFriendSort.NAME).map { it.id },
+        )
+
+        // 5. 默认：保留原列表顺序
+        assertEquals(
+            listOf("f1", "f2", "f3", "f4"),
+            sortClocktowerFriends(sample, emptyList(), UIClocktowerFriendSort.DEFAULT).map { it.id },
+        )
     }
 }
