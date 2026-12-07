@@ -151,6 +151,8 @@ data class UIClocktowerManualDeal(
     val drunkApparentRoleKey: String? = null,
     val lunaticApparentRoleKey: String? = null,
     val redHerringSeat: Int? = null,
+    val goodTwinSeat: Int? = null,
+    val grandmotherChildSeat: Int? = null,
 )
 
 data class UIClocktowerManualCheck(

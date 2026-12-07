@@ -67,6 +67,8 @@ class ClocktowerController(
         drunkApparentRole: ClocktowerRole? = null,
         lunaticApparentRole: ClocktowerRole? = null,
         redHerringSeat: Int? = null,
+        goodTwinSeat: Int? = null,
+        grandmotherChildSeat: Int? = null,
         script: ClocktowerScript = ClocktowerScript.TROUBLE_BREWING,
     ) {
         val dealt = if (humanStoryteller && manualRolesBySeat != null) {
@@ -76,6 +78,8 @@ class ClocktowerController(
                 drunkApparentRole = drunkApparentRole,
                 lunaticApparentRole = lunaticApparentRole,
                 explicitRedHerringSeat = redHerringSeat,
+                explicitGoodTwinSeat = goodTwinSeat,
+                explicitGrandmotherChildSeat = grandmotherChildSeat,
                 random = random,
                 script = script,
             )
@@ -96,6 +100,8 @@ class ClocktowerController(
             script = dealt.script,
             evilTwinSeat = dealt.evilTwinSeat,
             goodTwinSeat = dealt.goodTwinSeat,
+            grandmotherSeat = dealt.players.firstOrNull { it.trueRole == ClocktowerRole.GRANDMOTHER }?.seat,
+            grandmotherChildSeat = dealt.grandmotherChildSeat,
         ).refreshPassiveAuras()
         val table = ClocktowerTable(game = game)
         val id = UUID.randomUUID().toString()

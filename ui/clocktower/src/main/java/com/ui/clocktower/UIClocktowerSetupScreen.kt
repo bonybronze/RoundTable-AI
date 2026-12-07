@@ -170,6 +170,8 @@ fun UIClocktowerSetupScreen(
     var drunkDisguiseKey by rememberSaveable { mutableStateOf<String?>(null) }
     var lunaticDisguiseKey by rememberSaveable { mutableStateOf<String?>(null) }
     var redHerringSeat by rememberSaveable { mutableStateOf<Int?>(null) }
+    var goodTwinSeat by rememberSaveable { mutableStateOf<Int?>(null) }
+    var grandmotherChildSeat by rememberSaveable { mutableStateOf<Int?>(null) }
     var editingSeatFriendId by remember { mutableStateOf<String?>(null) }
     var roleTeamTabName by rememberSaveable { mutableStateOf(UIClocktowerTeam.TOWNSFOLK.name) }
     var lockedManualFriendIds by rememberSaveable { mutableStateOf<List<String>>(emptyList()) }
@@ -221,6 +223,8 @@ fun UIClocktowerSetupScreen(
             drunkDisguiseKey = seeded.drunkApparentRoleKey
             lunaticDisguiseKey = seeded.lunaticApparentRoleKey
             redHerringSeat = seeded.redHerringSeat
+            goodTwinSeat = seeded.goodTwinSeat
+            grandmotherChildSeat = seeded.grandmotherChildSeat
             seeded.rolesByFriendId
         } else {
             manualRolesMap
@@ -398,6 +402,8 @@ fun UIClocktowerSetupScreen(
                                                     drunkDisguiseKey = null
                                                     lunaticDisguiseKey = null
                                                     redHerringSeat = null
+                                                    goodTwinSeat = null
+                                                    grandmotherChildSeat = null
                                                     lockedManualFriendIds = emptyList()
                                                     explicitStorytellerPicked = false
                                                     pendingPinRoleKey = null
@@ -986,6 +992,8 @@ fun UIClocktowerSetupScreen(
                                 drunkDisguiseKey = drunkDisguiseKey,
                                 lunaticDisguiseKey = lunaticDisguiseKey,
                                 redHerringSeat = redHerringSeat,
+                                goodTwinSeat = goodTwinSeat,
+                                grandmotherChildSeat = grandmotherChildSeat,
                                 check = manualCheck,
                                 onRandomize = {
                                     val lockedMap = manualRolesMap.filterKeys { it in activeLockSet }
@@ -994,6 +1002,8 @@ fun UIClocktowerSetupScreen(
                                     drunkDisguiseKey = seeded.drunkApparentRoleKey
                                     lunaticDisguiseKey = seeded.lunaticApparentRoleKey
                                     redHerringSeat = seeded.redHerringSeat
+                                    goodTwinSeat = seeded.goodTwinSeat
+                                    grandmotherChildSeat = seeded.grandmotherChildSeat
                                 },
                                 onToggleLock = { fid ->
                                     lockedManualFriendIds = if (fid in activeLockSet) {
@@ -1007,6 +1017,8 @@ fun UIClocktowerSetupScreen(
                                 onSelectDrunkDisguise = { drunkDisguiseKey = it },
                                 onSelectLunaticDisguise = { lunaticDisguiseKey = it },
                                 onSelectRedHerring = { redHerringSeat = it },
+                                onSelectGoodTwinSeat = { goodTwinSeat = it },
+                                onSelectGrandmotherChildSeat = { grandmotherChildSeat = it },
                             )
                         } else {
                             Row(
@@ -1167,6 +1179,8 @@ fun UIClocktowerSetupScreen(
                             drunkApparentRoleKey = drunkDisguiseKey,
                             lunaticApparentRoleKey = lunaticDisguiseKey,
                             redHerringSeat = redHerringSeat,
+                            goodTwinSeat = goodTwinSeat,
+                            grandmotherChildSeat = grandmotherChildSeat,
                         )
                     } else {
                         null
@@ -1221,6 +1235,21 @@ fun UIClocktowerSetupScreen(
                     lunaticDisguiseKey = scriptRoles.firstOrNull {
                         it.team == UIClocktowerTeam.DEMON && it.key in used
                     }?.key ?: scriptRoles.firstOrNull { it.team == UIClocktowerTeam.DEMON }?.key
+                }
+                val goodSeatNums = selectedIds.mapIndexedNotNull { idx, fid ->
+                    val r = scriptRoles.firstOrNull { it.key == updated[fid] }
+                    if (r != null && (r.team == UIClocktowerTeam.TOWNSFOLK || r.team == UIClocktowerTeam.OUTSIDER)) {
+                        (idx + 1) to updated[fid]
+                    } else null
+                }
+                if ("EVIL_TWIN" in used && goodTwinSeat !in goodSeatNums.map { it.first }) {
+                    goodTwinSeat = goodSeatNums.firstOrNull()?.first
+                }
+                if ("GRANDMOTHER" in used) {
+                    val childPool = goodSeatNums.filter { it.second != "GRANDMOTHER" }.map { it.first }
+                    if (grandmotherChildSeat !in childPool) {
+                        grandmotherChildSeat = childPool.firstOrNull()
+                    }
                 }
                 editingSeatFriendId = null
             },
@@ -1718,6 +1747,8 @@ private fun StorytellerSetupAssignmentCard(
     drunkDisguiseKey: String?,
     lunaticDisguiseKey: String?,
     redHerringSeat: Int?,
+    goodTwinSeat: Int?,
+    grandmotherChildSeat: Int?,
     check: UIClocktowerManualCheck,
     onRandomize: () -> Unit,
     onToggleLock: (String) -> Unit,
@@ -1726,6 +1757,8 @@ private fun StorytellerSetupAssignmentCard(
     onSelectDrunkDisguise: (String) -> Unit,
     onSelectLunaticDisguise: (String) -> Unit,
     onSelectRedHerring: (Int) -> Unit,
+    onSelectGoodTwinSeat: (Int) -> Unit,
+    onSelectGrandmotherChildSeat: (Int) -> Unit,
 ) {
     val allLocked = selectedIds.isNotEmpty() && selectedIds.all { it in lockedFriendIds }
     Column(
@@ -1925,21 +1958,50 @@ private fun StorytellerSetupAssignmentCard(
             }
         }
 
+        val goodSeatEntries = selectedIds.mapIndexedNotNull { idx, fid ->
+            val roleKey = assignedByFriendId[fid]
+            val role = scriptRoles.firstOrNull { it.key == roleKey }
+            if (role != null && (role.team == UIClocktowerTeam.TOWNSFOLK || role.team == UIClocktowerTeam.OUTSIDER)) {
+                val name = friends.firstOrNull { it.id == fid }?.name ?: "${idx + 1}号"
+                Triple(idx + 1, roleKey, "${idx + 1}号 $name")
+            } else null
+        }
+
         val hasFortuneTeller = "FORTUNE_TELLER" in usedKeys || drunkDisguiseKey == "FORTUNE_TELLER"
-        if (hasFortuneTeller) {
-            val goodSeats = selectedIds.mapIndexedNotNull { idx, fid ->
-                val role = scriptRoles.firstOrNull { it.key == assignedByFriendId[fid] }
-                if (role != null && (role.team == UIClocktowerTeam.TOWNSFOLK || role.team == UIClocktowerTeam.OUTSIDER)) {
-                    val name = friends.firstOrNull { it.id == fid }?.name ?: "${idx + 1}号"
-                    (idx + 1).toString() to "${idx + 1}号 $name"
-                } else null
-            }
-            if (goodSeats.isNotEmpty()) {
+        if (hasFortuneTeller && goodSeatEntries.isNotEmpty()) {
+            StorytellerOptionChipGroup(
+                title = "占卜师宿敌（会被查验为恶魔）",
+                options = goodSeatEntries.map { it.first.toString() to it.third },
+                selectedKey = redHerringSeat?.toString(),
+                onSelect = { key -> key.toIntOrNull()?.let(onSelectRedHerring) },
+            )
+        }
+
+        if ("EVIL_TWIN" in usedKeys && goodSeatEntries.isNotEmpty()) {
+            val effectiveTwinKey = goodTwinSeat
+                ?.takeIf { seat -> goodSeatEntries.any { it.first == seat } }
+                ?.toString()
+                ?: goodSeatEntries.first().first.toString()
+            StorytellerOptionChipGroup(
+                title = "镜像双子对应的善良双子（处决之则邪恶胜）",
+                options = goodSeatEntries.map { it.first.toString() to it.third },
+                selectedKey = effectiveTwinKey,
+                onSelect = { key -> key.toIntOrNull()?.let(onSelectGoodTwinSeat) },
+            )
+        }
+
+        if ("GRANDMOTHER" in usedKeys) {
+            val childEntries = goodSeatEntries.filter { it.second != "GRANDMOTHER" }
+            if (childEntries.isNotEmpty()) {
+                val effectiveChildKey = grandmotherChildSeat
+                    ?.takeIf { seat -> childEntries.any { it.first == seat } }
+                    ?.toString()
+                    ?: childEntries.first().first.toString()
                 StorytellerOptionChipGroup(
-                    title = "占卜师宿敌（会被查验为恶魔）",
-                    options = goodSeats,
-                    selectedKey = redHerringSeat?.toString(),
-                    onSelect = { key -> key.toIntOrNull()?.let(onSelectRedHerring) },
+                    title = "祖母的孙子（恶魔击杀之则祖母殉情）",
+                    options = childEntries.map { it.first.toString() to it.third },
+                    selectedKey = effectiveChildKey,
+                    onSelect = { key -> key.toIntOrNull()?.let(onSelectGrandmotherChildSeat) },
                 )
             }
         }

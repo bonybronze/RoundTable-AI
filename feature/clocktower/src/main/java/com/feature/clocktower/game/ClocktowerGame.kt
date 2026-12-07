@@ -360,23 +360,36 @@ data class ClocktowerGame(
         )
     }
 
-    fun applySailorDrink(sailorSeat: Int, targetSeat: Int, random: Random = Random.Default): Pair<ClocktowerGame, Int?> {
+    fun applySailorDrink(
+        sailorSeat: Int,
+        targetSeat: Int,
+        random: Random = Random.Default,
+        explicitDrunkSeat: Int? = null,
+    ): Pair<ClocktowerGame, Int?> {
         if (!isSoberAndHealthy(sailorSeat)) return this to null
         val (afterGoon, blocked) = checkAndApplyGoonVisit(sailorSeat, targetSeat)
         if (blocked) return afterGoon to sailorSeat
-        val drunkSeat = if (random.nextBoolean()) sailorSeat else targetSeat
+        val drunkSeat = explicitDrunkSeat?.takeIf { it == sailorSeat || it == targetSeat }
+            ?: if (random.nextBoolean()) sailorSeat else targetSeat
         return afterGoon.copy(
             anomalizedTonightCount = afterGoon.anomalizedTonightCount + 1,
             players = afterGoon.players.map { if (it.seat == drunkSeat) it.copy(drunk = true) else it },
         ) to drunkSeat
     }
 
-    fun applyInnkeeper(actorSeat: Int, targetA: Int, targetB: Int, random: Random = Random.Default): ClocktowerGame {
+    fun applyInnkeeper(
+        actorSeat: Int,
+        targetA: Int,
+        targetB: Int,
+        random: Random = Random.Default,
+        explicitDrunkSeat: Int? = null,
+    ): ClocktowerGame {
         if (!isSoberAndHealthy(actorSeat)) return this
         val (g1, _) = checkAndApplyGoonVisit(actorSeat, targetA)
         val (g2, blocked) = g1.checkAndApplyGoonVisit(actorSeat, targetB)
         if (blocked) return g2
-        val drunkSeat = listOf(targetA, targetB).random(random)
+        val drunkSeat = explicitDrunkSeat?.takeIf { it == targetA || it == targetB }
+            ?: listOf(targetA, targetB).random(random)
         return g2.copy(
             anomalizedTonightCount = g2.anomalizedTonightCount + 1,
             players = g2.players.map { p ->
@@ -389,6 +402,11 @@ data class ClocktowerGame(
             },
         )
     }
+
+    fun applySweetheartDrunk(targetSeat: Int): ClocktowerGame = copy(
+        sweetheartTriggeredSeat = targetSeat,
+        players = players.map { if (it.seat == targetSeat) it.copy(drunk = true) else it },
+    ).refreshPassiveAuras()
 
     fun applyCourtierDrunk(courtierSeat: Int, targetRole: ClocktowerRole): ClocktowerGame {
         val marked = copy(players = players.map { if (it.seat == courtierSeat) it.copy(abilityUsed = true) else it })
@@ -553,7 +571,10 @@ data class ClocktowerGame(
     }
 
     /** 夜晚结算月之子指定目标：若对方仍存活且判定为善良，则当晚死亡。 */
-    fun resolveMoonchildNightKill(random: Random = Random.Default): ClocktowerNightKillOutcome {
+    fun resolveMoonchildNightKill(
+        random: Random = Random.Default,
+        deferSweetheartDrunk: Boolean = false,
+    ): ClocktowerNightKillOutcome {
         val targetSeat = moonchildTargetSeat ?: return ClocktowerNightKillOutcome(this)
         val cleared = copy(moonchildTargetSeat = null)
         val target = cleared.findPlayer(targetSeat)
@@ -567,6 +588,7 @@ data class ClocktowerGame(
             byDemon = false,
             ignoreProtection = false,
             random = random,
+            deferSweetheartDrunk = deferSweetheartDrunk,
         )
     }
 
@@ -575,6 +597,7 @@ data class ClocktowerGame(
         targetSeat: Int,
         reasonTag: String,
         random: Random = Random.Default,
+        deferSweetheartDrunk: Boolean = false,
     ): ClocktowerGame {
         val target = findPlayer(targetSeat) ?: return this
         if (!target.alive) return this
@@ -582,7 +605,7 @@ data class ClocktowerGame(
             onTheBlockSeat = targetSeat,
             onTheBlockVotes = requiredVotesToExecute,
             executedToday = false,
-        ).settleDuskAndAdvanceNight(random = random)
+        ).settleDuskAndAdvanceNight(random = random, deferSweetheartDrunk = deferSweetheartDrunk)
         // 如果结算已直接结束游戏，保留结束状态；若推进了夜晚则仍允许当天剩余收尾（还原 day/phase? No: in official SnV madness execution counts as day's execution and moves to dusk/night! Or mark publicHistory clearly）
         return afterExec.copy(
             publicHistory = afterExec.publicHistory + "【说书人疯狂处决 · $reasonTag】$targetSeat 号违背疯狂限制，被说书人当场处决。",
@@ -922,6 +945,8 @@ data class ClocktowerGame(
     fun resolveDemonNightKills(
         targets: List<Int>,
         random: Random = Random.Default,
+        mayorBounceTargetOverride: Map<Int, Int?> = emptyMap(),
+        deferSweetheartDrunk: Boolean = false,
     ): ClocktowerNightKillOutcome {
         val demon = players.firstOrNull { it.trulyAlive && it.isDemon }
             ?: return ClocktowerNightKillOutcome(this)
@@ -979,6 +1004,8 @@ data class ClocktowerGame(
                 byDemon = true,
                 ignoreProtection = false,
                 random = random,
+                mayorBounceTargetOverride = mayorBounceTargetOverride,
+                deferSweetheartDrunk = deferSweetheartDrunk,
             )
             current = res.game
             diedSeats += res.diedSeats
@@ -1004,6 +1031,8 @@ data class ClocktowerGame(
         byDemon: Boolean = false,
         ignoreProtection: Boolean = false,
         random: Random = Random.Default,
+        mayorBounceTargetOverride: Map<Int, Int?> = emptyMap(),
+        deferSweetheartDrunk: Boolean = false,
     ): ClocktowerNightKillOutcome {
         if (isFinished) return ClocktowerNightKillOutcome(this)
 
@@ -1027,12 +1056,20 @@ data class ClocktowerGame(
             initialTarget.trueRole == ClocktowerRole.MAYOR &&
             current.isSoberAndHealthy(initialTarget.seat) &&
             !initialTarget.protectedTonight &&
-            !initialTarget.protectedFromDemonTonight &&
-            random.nextFloat() < 0.75f
+            !initialTarget.protectedFromDemonTonight
         ) {
-            val bounceCandidates = current.alivePlayers.filter { it.seat != initialTarget.seat && !it.isDemon }
-            if (bounceCandidates.isNotEmpty()) {
-                actualTarget = bounceCandidates.random(random)
+            if (initialTarget.seat in mayorBounceTargetOverride) {
+                val chosenSeat = mayorBounceTargetOverride[initialTarget.seat]
+                if (chosenSeat != null) {
+                    current.findPlayer(chosenSeat)
+                        ?.takeIf { it.alive && it.seat != initialTarget.seat }
+                        ?.let { actualTarget = it }
+                }
+            } else if (random.nextFloat() < 0.75f) {
+                val bounceCandidates = current.alivePlayers.filter { it.seat != initialTarget.seat && !it.isDemon }
+                if (bounceCandidates.isNotEmpty()) {
+                    actualTarget = bounceCandidates.random(random)
+                }
             }
         }
 
@@ -1118,7 +1155,7 @@ data class ClocktowerGame(
 
         // 心上人死亡触发场上一名玩家醉酒
         var newSweetheartDrunkSeat = current.sweetheartTriggeredSeat
-        if (actualTarget.trueRole == ClocktowerRole.SWEETHEART && newSweetheartDrunkSeat == null) {
+        if (!deferSweetheartDrunk && actualTarget.trueRole == ClocktowerRole.SWEETHEART && newSweetheartDrunkSeat == null) {
             newSweetheartDrunkSeat = current.alivePlayers
                 .filter { it.seat !in diedSeats }
                 .randomOrNull(random)?.seat
@@ -1365,6 +1402,7 @@ data class ClocktowerGame(
     fun settleDuskAndAdvanceNight(
         random: Random = Random.Default,
         pacifistSaveOverride: Boolean? = null,
+        deferSweetheartDrunk: Boolean = false,
     ): ClocktowerGame {
         if (isFinished) return this
         val targetSeat = onTheBlockSeat
@@ -1526,7 +1564,7 @@ data class ClocktowerGame(
 
         // 心上人被处决时触发一名存活玩家醉酒
         var newSweetheartDrunkSeat = sweetheartTriggeredSeat
-        if (targetWasAlive && target.trueRole == ClocktowerRole.SWEETHEART && newSweetheartDrunkSeat == null) {
+        if (!deferSweetheartDrunk && targetWasAlive && target.trueRole == ClocktowerRole.SWEETHEART && newSweetheartDrunkSeat == null) {
             newSweetheartDrunkSeat = nextDrunkPlayers.filter { it.alive }.randomOrNull(random)?.seat
             if (newSweetheartDrunkSeat != null) {
                 nextDrunkPlayers = nextDrunkPlayers.map {

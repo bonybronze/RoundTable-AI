@@ -196,6 +196,8 @@ class ClocktowerViewModel(application: Application) : AndroidViewModel(applicati
         drunkApparentRoleKey: String? = null,
         lunaticApparentRoleKey: String? = null,
         redHerringSeat: Int? = null,
+        goodTwinSeat: Int? = null,
+        grandmotherChildSeat: Int? = null,
         scriptKey: String = ClocktowerScript.TROUBLE_BREWING.name,
     ) {
         if (_starting.value || _probing.value) return
@@ -287,6 +289,8 @@ class ClocktowerViewModel(application: Application) : AndroidViewModel(applicati
                     drunkApparentRole = drunkApparentRole,
                     lunaticApparentRole = lunaticApparentRole,
                     redHerringSeat = redHerringSeat,
+                    goodTwinSeat = goodTwinSeat,
+                    grandmotherChildSeat = grandmotherChildSeat,
                     script = script,
                 )
             } catch (ce: CancellationException) {

@@ -207,6 +207,7 @@ data class DealtGrimoire(
     val redHerringSeat: Int?,
     val evilTwinSeat: Int? = null,
     val goodTwinSeat: Int? = null,
+    val grandmotherChildSeat: Int? = null,
     val script: ClocktowerScript = ClocktowerScript.TROUBLE_BREWING,
 )
 
@@ -397,6 +398,8 @@ object ClocktowerSetupRules {
             drunkApparentRole = null,
             lunaticApparentRole = null,
             explicitRedHerringSeat = null,
+            explicitGoodTwinSeat = null,
+            explicitGrandmotherChildSeat = null,
             random = random,
             script = script,
         )
@@ -567,6 +570,8 @@ object ClocktowerSetupRules {
             drunkApparentRole = null,
             lunaticApparentRole = null,
             explicitRedHerringSeat = null,
+            explicitGoodTwinSeat = null,
+            explicitGrandmotherChildSeat = null,
             random = random,
             script = script,
         )
@@ -634,13 +639,15 @@ object ClocktowerSetupRules {
         )
     }
 
-    /** 说书人模式：按指定剧本与座位角色、可选酒鬼/疯子伪装/宿敌座位构建魔典。 */
+    /** 说书人模式：按指定剧本与座位角色、可选酒鬼/疯子伪装、宿敌/双子/祖母孙子座位构建魔典。 */
     fun dealManual(
         roster: List<ClocktowerSeatProfile>,
         rolesBySeat: Map<Int, ClocktowerRole>,
         drunkApparentRole: ClocktowerRole? = null,
         lunaticApparentRole: ClocktowerRole? = null,
         explicitRedHerringSeat: Int? = null,
+        explicitGoodTwinSeat: Int? = null,
+        explicitGrandmotherChildSeat: Int? = null,
         random: Random = Random.Default,
         script: ClocktowerScript = ClocktowerScript.TROUBLE_BREWING,
     ): DealtGrimoire {
@@ -673,6 +680,8 @@ object ClocktowerSetupRules {
             drunkApparentRole = drunkApparentRole,
             lunaticApparentRole = lunaticApparentRole,
             explicitRedHerringSeat = explicitRedHerringSeat,
+            explicitGoodTwinSeat = explicitGoodTwinSeat,
+            explicitGrandmotherChildSeat = explicitGrandmotherChildSeat,
             random = random,
             script = script,
         )
@@ -689,6 +698,8 @@ object ClocktowerSetupRules {
         drunkApparentRole: ClocktowerRole?,
         lunaticApparentRole: ClocktowerRole?,
         explicitRedHerringSeat: Int?,
+        explicitGoodTwinSeat: Int? = null,
+        explicitGrandmotherChildSeat: Int? = null,
         random: Random,
         script: ClocktowerScript,
     ): DealtGrimoire {
@@ -737,8 +748,17 @@ object ClocktowerSetupRules {
         }
         val evilTwin = players.firstOrNull { it.trueRole == ClocktowerRole.EVIL_TWIN }?.seat
         val goodTwin = if (evilTwin != null) {
-            (players.filter { it.trueRole.team == ClocktowerTeam.TOWNSFOLK }.ifEmpty { goodSeats })
-                .randomOrNull(random)?.seat
+            explicitGoodTwinSeat?.takeIf { seatNum -> goodSeats.any { it.seat == seatNum && seatNum != evilTwin } }
+                ?: (players.filter { it.trueRole.team == ClocktowerTeam.TOWNSFOLK }.ifEmpty { goodSeats })
+                    .randomOrNull(random)?.seat
+        } else {
+            null
+        }
+        val grandmotherSeat = players.firstOrNull { it.trueRole == ClocktowerRole.GRANDMOTHER }?.seat
+        val grandmotherChild = if (grandmotherSeat != null) {
+            val childPool = goodSeats.filter { it.seat != grandmotherSeat }
+            explicitGrandmotherChildSeat?.takeIf { seatNum -> childPool.any { it.seat == seatNum } }
+                ?: childPool.randomOrNull(random)?.seat
         } else {
             null
         }
@@ -754,6 +774,7 @@ object ClocktowerSetupRules {
             redHerringSeat = redHerring,
             evilTwinSeat = evilTwin,
             goodTwinSeat = goodTwin,
+            grandmotherChildSeat = grandmotherChild,
             script = script,
         )
     }

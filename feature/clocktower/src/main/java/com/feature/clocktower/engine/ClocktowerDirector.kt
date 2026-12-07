@@ -476,8 +476,7 @@ class ClocktowerDirector(
                 } ?: continue
                 onProgress(ClocktowerProgress(1, ClocktowerPhase.FIRST_NIGHT, idx + 1, firstNightRoles.size, seat = actor.seat))
                 if (role == ClocktowerRole.GRANDMOTHER && table.game.grandmotherChildSeat == null) {
-                    val child = table.game.players.filter { it.seat != actor.seat && !it.isEvil }.randomOrNull(random)?.seat
-                    table = table.copy(game = table.game.copy(grandmotherSeat = actor.seat, grandmotherChildSeat = child))
+                    table = resolveGrandmotherChildIfNeeded(table, actor.seat)
                 }
                 table = executeInfoOrChoiceRole(table, actor, role)
                 onTranscript(table)
@@ -596,13 +595,18 @@ class ClocktowerDirector(
             val prevPukkaPoisonSeat = table.game.pukkaPoisonedSeat
             if (prevPukkaPoisonSeat != null) {
                 if (pukka != null && table.game.exorcistTargetSeat != pukka.seat && table.game.isSoberAndHealthy(pukka.seat)) {
+                    val bounceOverrides = resolveMayorBounceOverrides(table, listOf(prevPukkaPoisonSeat))
+                    val deferSweetheart = table.game.humanStoryteller && storytellerAi != null
                     val outcome = table.game.resolveSingleNightKill(
                         targetSeat = prevPukkaPoisonSeat,
                         killerSeat = pukka.seat,
                         byDemon = true,
                         random = random,
+                        mayorBounceTargetOverride = bounceOverrides,
+                        deferSweetheartDrunk = deferSweetheart,
                     )
                     table = table.copy(game = outcome.game.copy(pukkaPoisonedSeat = null))
+                    table = ensureHumanSweetheartDrunk(table)
                     nightDeaths += outcome.diedSeats
                     if (ravenkeeperTrigger == null) ravenkeeperTrigger = outcome.ravenkeeperTriggerSeat
                     if (sageTrigger == null) sageTrigger = outcome.sageTriggerSeat
@@ -642,12 +646,21 @@ class ClocktowerDirector(
                     if (t != null) {
                         var g = table.game.copy(players = table.game.players.map { if (it.seat == assassin.seat) it.copy(abilityUsed = true) else it }).markWokeTonight(assassin.seat)
                         if (g.isSoberAndHealthy(assassin.seat)) {
-                            val out = g.resolveSingleNightKill(t, assassin.seat, byDemon = false, ignoreProtection = true, random = random)
+                            val deferSweetheart = table.game.humanStoryteller && storytellerAi != null
+                            val out = g.resolveSingleNightKill(
+                                t,
+                                assassin.seat,
+                                byDemon = false,
+                                ignoreProtection = true,
+                                random = random,
+                                deferSweetheartDrunk = deferSweetheart,
+                            )
                             g = out.game
                             nightDeaths += out.diedSeats
                             if (ravenkeeperTrigger == null) ravenkeeperTrigger = out.ravenkeeperTriggerSeat
                         }
                         table = table.copy(game = g).appendSecret(assassin.seat, "【第 $day 夜·刺客】你对 $t 号发动刺杀。", chosen.reasoning, chosen.usage)
+                        table = ensureHumanSweetheartDrunk(table)
                         syncNightState()
                         onTranscript(table)
                     }
@@ -667,12 +680,21 @@ class ClocktowerDirector(
                         val t = chosen.value ?: targets.random(random)
                         var g = table.game.markWokeTonight(gf.seat)
                         if (g.isSoberAndHealthy(gf.seat)) {
-                            val out = g.resolveSingleNightKill(t, gf.seat, byDemon = false, ignoreProtection = false, random = random)
+                            val deferSweetheart = table.game.humanStoryteller && storytellerAi != null
+                            val out = g.resolveSingleNightKill(
+                                t,
+                                gf.seat,
+                                byDemon = false,
+                                ignoreProtection = false,
+                                random = random,
+                                deferSweetheartDrunk = deferSweetheart,
+                            )
                             g = out.game
                             nightDeaths += out.diedSeats
                             if (ravenkeeperTrigger == null) ravenkeeperTrigger = out.ravenkeeperTriggerSeat
                         }
                         table = table.copy(game = g).appendSecret(gf.seat, "【第 $day 夜·教父】你追杀了 $t 号。", chosen.reasoning, chosen.usage)
+                        table = ensureHumanSweetheartDrunk(table)
                         syncNightState()
                         onTranscript(table)
                     }
@@ -701,12 +723,32 @@ class ClocktowerDirector(
                 }
             }
 
-            // 修补匠随机意外死亡（仅占 12% 夜间触发，保证趣味与平衡）
+            // 修补匠意外死亡（说书人在场时由说书人裁定，否则保留 12% 夜间随机触发）
             if (!table.game.isFinished) {
                 table.game.alivePlayers.firstOrNull { it.trueRole == ClocktowerRole.TINKER }?.let { tinker ->
-                    if (random.nextFloat() < 0.12f) {
-                        val out = table.game.resolveSingleNightKill(tinker.seat, byDemon = false, ignoreProtection = false, random = random)
-                        table = table.copy(game = out.game)
+                    val shouldKill = if (table.game.humanStoryteller && storytellerAi != null) {
+                        val picked = resolveStorytellerSeatPick(
+                            table = table,
+                            title = "【修补匠】第 $day 夜裁定",
+                            subtitle = "修补匠 ${tinker.seat}号「${tinker.name}」存活中。点击该玩家使其今晚意外死亡；点跳过则安全度过。",
+                            validTargets = listOf(tinker.seat),
+                            allowPass = true,
+                            referenceSeat = tinker.seat,
+                        )
+                        picked == tinker.seat
+                    } else {
+                        random.nextFloat() < 0.12f
+                    }
+                    if (shouldKill) {
+                        val deferSweetheart = table.game.humanStoryteller && storytellerAi != null
+                        val out = table.game.resolveSingleNightKill(
+                            tinker.seat,
+                            byDemon = false,
+                            ignoreProtection = false,
+                            random = random,
+                            deferSweetheartDrunk = deferSweetheart,
+                        )
+                        table = ensureHumanSweetheartDrunk(table.copy(game = out.game))
                         nightDeaths += out.diedSeats
                     }
                 }
@@ -734,8 +776,15 @@ class ClocktowerDirector(
                 }
                 table = table.copy(game = table.game.copy(gossipStatementToday = null, gossipSpeakerSeatToday = null))
                 if (pickedKill != null && gossipSober) {
-                    val out = table.game.resolveSingleNightKill(pickedKill, byDemon = false, ignoreProtection = false, random = random)
-                    table = table.copy(game = out.game)
+                    val deferSweetheart = table.game.humanStoryteller && storytellerAi != null
+                    val out = table.game.resolveSingleNightKill(
+                        pickedKill,
+                        byDemon = false,
+                        ignoreProtection = false,
+                        random = random,
+                        deferSweetheartDrunk = deferSweetheart,
+                    )
+                    table = ensureHumanSweetheartDrunk(table.copy(game = out.game))
                     nightDeaths += out.diedSeats
                     if (ravenkeeperTrigger == null) ravenkeeperTrigger = out.ravenkeeperTriggerSeat
                 }
@@ -745,8 +794,9 @@ class ClocktowerDirector(
             if (!table.game.isFinished) {
                 table = handleMoonchildDeathPickIfPending(table)
                 if (!table.game.isFinished && table.game.moonchildTargetSeat != null) {
-                    val out = table.game.resolveMoonchildNightKill(random)
-                    table = table.copy(game = out.game)
+                    val deferSweetheart = table.game.humanStoryteller && storytellerAi != null
+                    val out = table.game.resolveMoonchildNightKill(random, deferSweetheartDrunk = deferSweetheart)
+                    table = ensureHumanSweetheartDrunk(table.copy(game = out.game))
                     nightDeaths += out.diedSeats
                     if (ravenkeeperTrigger == null) ravenkeeperTrigger = out.ravenkeeperTriggerSeat
                 }
@@ -937,12 +987,35 @@ class ClocktowerDirector(
 
         if (role == ClocktowerRole.SHABBALOTH) {
             val pair = askPairTarget(table, currentDemon.seat, targets)
+            val targetsList = listOf(pair.first, pair.second)
+            val bounceOverrides = resolveMayorBounceOverrides(table, targetsList)
+            val deferSweetheart = table.game.humanStoryteller && storytellerAi != null
             val outcome = table.game.markWokeTonight(currentDemon.seat)
-                .resolveDemonNightKills(listOf(pair.first, pair.second), random)
+                .resolveDemonNightKills(
+                    targetsList,
+                    random,
+                    mayorBounceTargetOverride = bounceOverrides,
+                    deferSweetheartDrunk = deferSweetheart,
+                )
             var nextGame = outcome.game.copy(shabbalothLastKills = outcome.diedSeats)
-            // 沙巴洛斯吐人：35% 概率昨晚死于沙巴洛斯的其中一名玩家今晚吐出复活
-            val regurgitate = table.game.shabbalothLastKills
-                .firstOrNull { nextGame.findPlayer(it)?.alive == false && nextGame.isSoberAndHealthy(currentDemon.seat) && random.nextFloat() < 0.35f }
+            // 沙巴洛斯吐人：由说书人裁定是否将昨晚被杀的一名玩家吐出复活（无人说书人时保留 35% 概率）
+            val regurgitateCandidates = table.game.shabbalothLastKills.filter {
+                nextGame.findPlayer(it)?.alive == false
+            }
+            val regurgitate = if (regurgitateCandidates.isNotEmpty() && nextGame.isSoberAndHealthy(currentDemon.seat)) {
+                if (table.game.humanStoryteller && storytellerAi != null) {
+                    resolveStorytellerSeatPick(
+                        table = table.copy(game = nextGame),
+                        title = "【沙巴洛斯】第 $day 夜反刍裁定",
+                        subtitle = "昨晚被沙巴洛斯杀死的玩家当前已死亡（${regurgitateCandidates.joinToString("、") { "${it}号" }}）。点选其中一人使其今晚吐出复活；点跳过则不复活。",
+                        validTargets = regurgitateCandidates,
+                        allowPass = true,
+                        referenceSeat = currentDemon.seat,
+                    )
+                } else if (random.nextFloat() < 0.35f) {
+                    regurgitateCandidates.first()
+                } else null
+            } else null
             if (regurgitate != null) {
                 nextGame = nextGame.copy(
                     players = nextGame.players.map { if (it.seat == regurgitate) it.copy(alive = true) else it },
@@ -950,6 +1023,7 @@ class ClocktowerDirector(
             }
             table = table.copy(game = nextGame)
                 .appendSecret(currentDemon.seat, "【第 $day 夜·沙巴洛斯】你今晚袭击了 ${pair.first} 号与 ${pair.second} 号。", pair.reasoning, pair.usage)
+            table = ensureHumanSweetheartDrunk(table)
             onTranscript(table)
             return DemonNightOutcome(table, outcome.diedSeats, outcome.ravenkeeperTriggerSeat, outcome.sageTriggerSeat)
         }
@@ -970,11 +1044,19 @@ class ClocktowerDirector(
                     val p = askPairTarget(table, currentDemon.seat, targets)
                     listOf(p.first, p.second)
                 } else targets
+                val bounceOverrides = resolveMayorBounceOverrides(table, chosenTargets)
+                val deferSweetheart = table.game.humanStoryteller && storytellerAi != null
                 val outcome = table.game.markWokeTonight(currentDemon.seat)
                     .copy(poCharged = false)
-                    .resolveDemonNightKills(chosenTargets, random)
+                    .resolveDemonNightKills(
+                        chosenTargets,
+                        random,
+                        mayorBounceTargetOverride = bounceOverrides,
+                        deferSweetheartDrunk = deferSweetheart,
+                    )
                 table = table.copy(game = outcome.game)
                     .appendSecret(currentDemon.seat, "【第 $day 夜·珀（蓄力三连杀）】你今晚连杀 ${chosenTargets.joinToString("、")} 号！")
+                table = ensureHumanSweetheartDrunk(table)
                 onTranscript(table)
                 return DemonNightOutcome(table, outcome.diedSeats, outcome.ravenkeeperTriggerSeat, outcome.sageTriggerSeat)
             } else {
@@ -988,8 +1070,16 @@ class ClocktowerDirector(
                     onTranscript(table)
                     return DemonNightOutcome(table, emptyList())
                 }
-                val outcome = table.game.markWokeTonight(currentDemon.seat).resolveDemonNightKills(listOf(t), random)
+                val bounceOverrides = resolveMayorBounceOverrides(table, listOf(t))
+                val deferSweetheart = table.game.humanStoryteller && storytellerAi != null
+                val outcome = table.game.markWokeTonight(currentDemon.seat).resolveDemonNightKills(
+                    listOf(t),
+                    random,
+                    mayorBounceTargetOverride = bounceOverrides,
+                    deferSweetheartDrunk = deferSweetheart,
+                )
                 table = table.copy(game = outcome.game).appendSecret(currentDemon.seat, "【第 $day 夜·珀】你今晚袭击了 $t 号。", chosen.reasoning, chosen.usage)
+                table = ensureHumanSweetheartDrunk(table)
                 onTranscript(table)
                 return DemonNightOutcome(table, outcome.diedSeats, outcome.ravenkeeperTriggerSeat, outcome.sageTriggerSeat)
             }
@@ -1007,9 +1097,17 @@ class ClocktowerDirector(
             ClocktowerHumanRequest.NightTarget(currentDemon.seat, day, ClocktowerPhase.OTHER_NIGHT, role, "${role.zhName}：选择今晚击杀目标", selectable)
         }
         val target = chosen.value ?: selectable.firstOrNull { it != currentDemon.seat } ?: selectable.first()
-        val outcome = table.game.markWokeTonight(currentDemon.seat).resolveDemonNightKills(listOf(target), random)
+        val bounceOverrides = resolveMayorBounceOverrides(table, listOf(target))
+        val deferSweetheart = table.game.humanStoryteller && storytellerAi != null
+        val outcome = table.game.markWokeTonight(currentDemon.seat).resolveDemonNightKills(
+            listOf(target),
+            random,
+            mayorBounceTargetOverride = bounceOverrides,
+            deferSweetheartDrunk = deferSweetheart,
+        )
         table = table.copy(game = outcome.game)
             .appendSecret(currentDemon.seat, "【第 $day 夜·${role.zhName}】你今晚选择了对 $target 号下手。", chosen.reasoning, chosen.usage)
+        table = ensureHumanSweetheartDrunk(table)
         if (outcome.impPassSeat != null) {
             val heir = table.game.player(outcome.impPassSeat)
             val passMsg = resolveStorytellerDelivery(
@@ -1069,7 +1167,20 @@ class ClocktowerDirector(
                     ClocktowerHumanRequest.NightTarget(seat, day, table.game.phase, ClocktowerRole.SAILOR, "水手：选择今夜同饮目标", others)
                 }
                 val t = chosen.value ?: others.random(random)
-                val (g, _) = table.game.markWokeTonight(seat).applySailorDrink(seat, t, random)
+                val willGoonBlock = table.game.findPlayer(t)?.let {
+                    it.alive && it.effectiveRole == ClocktowerRole.GOON && table.game.isSoberAndHealthy(it.seat)
+                } == true
+                val explicitDrunk = if (table.game.humanStoryteller && storytellerAi != null && table.game.isSoberAndHealthy(seat) && !willGoonBlock) {
+                    resolveStorytellerSeatPick(
+                        table = table,
+                        title = "【水手】第 $day 夜醉酒裁定",
+                        subtitle = "水手 $seat 号与 $t 号共饮，请选择今晚由谁陷入醉酒至明天黄昏。",
+                        validTargets = listOf(seat, t).distinct(),
+                        allowPass = false,
+                        referenceSeat = seat,
+                    )
+                } else null
+                val (g, _) = table.game.markWokeTonight(seat).applySailorDrink(seat, t, random, explicitDrunkSeat = explicitDrunk)
                 table = table.copy(game = g).appendSecret(seat, "【第 $day 夜·水手】你邀请 $t 号共饮。", chosen.reasoning, chosen.usage)
             }
 
@@ -1077,7 +1188,23 @@ class ClocktowerDirector(
                 if (others.size < 2 || isFirstNight) return table
                 val valid = table.game.alivePlayers.map { it.seat }
                 val pair = askPairTarget(table, seat, valid)
-                val g = table.game.markWokeTonight(seat).applyInnkeeper(seat, pair.first, pair.second, random)
+                val pairCands = listOf(pair.first, pair.second).distinct()
+                val willGoonBlock = pairCands.any { target ->
+                    table.game.findPlayer(target)?.let {
+                        it.alive && it.effectiveRole == ClocktowerRole.GOON && table.game.isSoberAndHealthy(it.seat)
+                    } == true
+                }
+                val explicitDrunk = if (table.game.humanStoryteller && storytellerAi != null && table.game.isSoberAndHealthy(seat) && !willGoonBlock && pairCands.isNotEmpty()) {
+                    resolveStorytellerSeatPick(
+                        table = table,
+                        title = "【旅店老板】第 $day 夜醉酒裁定",
+                        subtitle = "旅店老板今晚保护了 ${pairCands.joinToString(" 与 ") { "${it}号" }}，请选择今晚由哪一人陷入醉酒至明天黄昏。",
+                        validTargets = pairCands,
+                        allowPass = false,
+                        referenceSeat = seat,
+                    )
+                } else null
+                val g = table.game.markWokeTonight(seat).applyInnkeeper(seat, pair.first, pair.second, random, explicitDrunkSeat = explicitDrunk)
                 table = table.copy(game = g)
                     .appendSecret(seat, "【第 $day 夜·旅店老板】你今晚接待了 ${pair.first} 号与 ${pair.second} 号。", pair.reasoning, pair.usage)
             }
@@ -1120,9 +1247,18 @@ class ClocktowerDirector(
                 var g = table.game.markWokeTonight(seat)
                 val right = guessed != null && targetPlayer != null && targetPlayer.effectiveRole == guessed
                 if (g.isSoberAndHealthy(seat) && !right) {
-                    g = g.resolveSingleNightKill(seat, byDemon = false, ignoreProtection = false, random = random).game
+                    val deferSweetheart = table.game.humanStoryteller && storytellerAi != null
+                    g = g.resolveSingleNightKill(
+                        seat,
+                        byDemon = false,
+                        ignoreProtection = false,
+                        random = random,
+                        deferSweetheartDrunk = deferSweetheart,
+                    ).game
                 }
-                table = table.copy(game = g).appendSecret(seat, "【第 $day 夜·赌徒】你赌 $t 号是【${guessed?.zhName ?: "未知"}】。", res.reasoning, res.usage)
+                table = ensureHumanSweetheartDrunk(
+                    table.copy(game = g).appendSecret(seat, "【第 $day 夜·赌徒】你赌 $t 号是【${guessed?.zhName ?: "未知"}】。", res.reasoning, res.usage),
+                )
             }
 
             ClocktowerRole.SNAKE_CHARMER -> {
@@ -1169,8 +1305,7 @@ class ClocktowerDirector(
                 )
                 if (!isFirstNight && chosenRole in startKnowingRoles) {
                     if (chosenRole == ClocktowerRole.GRANDMOTHER && table.game.grandmotherChildSeat == null) {
-                        val child = table.game.players.filter { it.seat != seat && !it.isEvil }.randomOrNull(random)?.seat
-                        table = table.copy(game = table.game.copy(grandmotherSeat = seat, grandmotherChildSeat = child))
+                        table = resolveGrandmotherChildIfNeeded(table, seat)
                     }
                     table = executeInfoOrChoiceRole(table, table.game.player(seat), chosenRole)
                 }
@@ -1228,8 +1363,15 @@ class ClocktowerDirector(
                             oldDemonSeats.firstOrNull()
                         }
                         if (arbitratedKill != null) {
-                            val out = table.game.resolveSingleNightKill(arbitratedKill, byDemon = false, ignoreProtection = true, random = random)
-                            table = table.copy(game = out.game)
+                            val deferSweetheart = table.game.humanStoryteller && storytellerAi != null
+                            val out = table.game.resolveSingleNightKill(
+                                arbitratedKill,
+                                byDemon = false,
+                                ignoreProtection = true,
+                                random = random,
+                                deferSweetheartDrunk = deferSweetheart,
+                            )
+                            table = ensureHumanSweetheartDrunk(table.copy(game = out.game))
                         }
                     }
                 }
@@ -1632,6 +1774,72 @@ class ClocktowerDirector(
         } finally {
             onHumanRequest(null)
         }
+    }
+
+    private suspend fun resolveGrandmotherChildIfNeeded(
+        table: ClocktowerTable,
+        grandmaSeat: Int,
+    ): ClocktowerTable {
+        if (table.game.grandmotherChildSeat != null) return table
+        val candidates = table.game.players.filter { it.seat != grandmaSeat && !it.isEvil }.map { it.seat }
+        if (candidates.isEmpty()) return table
+        val child = if (table.game.humanStoryteller && storytellerAi != null) {
+            resolveStorytellerSeatPick(
+                table = table,
+                title = "【祖母】孙子人选",
+                subtitle = "请为 ${grandmaSeat} 号【祖母】指定一名善良玩家作为孙子（若恶魔击杀该玩家，祖母也会一同死亡）。",
+                validTargets = candidates,
+                allowPass = false,
+                referenceSeat = grandmaSeat,
+            ) ?: candidates.random(random)
+        } else {
+            candidates.random(random)
+        }
+        return table.copy(game = table.game.copy(grandmotherSeat = grandmaSeat, grandmotherChildSeat = child))
+    }
+
+    private suspend fun ensureHumanSweetheartDrunk(table: ClocktowerTable): ClocktowerTable {
+        if (!(table.game.humanStoryteller && storytellerAi != null)) return table
+        if (table.game.isFinished || table.game.sweetheartTriggeredSeat != null) return table
+        val deadSweetheart = table.game.players.firstOrNull {
+            !it.alive && it.trueRole == ClocktowerRole.SWEETHEART
+        } ?: return table
+        val aliveTargets = table.game.alivePlayers.map { it.seat }
+        if (aliveTargets.isEmpty()) return table
+        val chosen = resolveStorytellerSeatPick(
+            table = table,
+            title = "【心上人】永久醉酒裁定",
+            subtitle = "【心上人】${deadSweetheart.seat}号「${deadSweetheart.name}」已死亡，请选择一名存活玩家从此陷入永久醉酒。",
+            validTargets = aliveTargets,
+            allowPass = false,
+            referenceSeat = deadSweetheart.seat,
+        ) ?: aliveTargets.random(random)
+        return table.copy(game = table.game.applySweetheartDrunk(chosen))
+    }
+
+    private suspend fun resolveMayorBounceOverrides(
+        table: ClocktowerTable,
+        targets: List<Int>,
+    ): Map<Int, Int?> {
+        if (!(table.game.humanStoryteller && storytellerAi != null)) return emptyMap()
+        val result = mutableMapOf<Int, Int?>()
+        for (seat in targets.distinct()) {
+            val target = table.game.findPlayer(seat) ?: continue
+            if (!target.trulyAlive || target.trueRole != ClocktowerRole.MAYOR) continue
+            if (!table.game.isSoberAndHealthy(target.seat) || target.protectedTonight || target.protectedFromDemonTonight) continue
+            val bounceCandidates = table.game.alivePlayers.filter { it.seat != target.seat && !it.isDemon }.map { it.seat }
+            if (bounceCandidates.isEmpty()) continue
+            val picked = resolveStorytellerSeatPick(
+                table = table,
+                title = "【市长】夜间遇袭转移裁定",
+                subtitle = "恶魔今晚袭击了市长 ${target.seat}号「${target.name}」。点选另一名存活玩家代替市长承受死亡；点跳过则由市长本人承受。",
+                validTargets = bounceCandidates,
+                allowPass = true,
+                referenceSeat = target.seat,
+            )
+            result[seat] = picked
+        }
+        return result
     }
 
     private suspend fun handleMoonchildDeathPickIfPending(initial: ClocktowerTable): ClocktowerTable {
@@ -2587,9 +2795,15 @@ class ClocktowerDirector(
                     )
                     if (execTarget != null) {
                         val reasonTag = if (execTarget == cereSeat) "洗脑师" else "畸形秀演员"
-                        val nextGame = table.game.applyStorytellerMadnessExecution(execTarget, reasonTag, random)
-                        table = table.copy(game = nextGame)
-                            .appendStoryteller(nextGame.publicHistory.last())
+                        val nextGame = table.game.applyStorytellerMadnessExecution(
+                            execTarget,
+                            reasonTag,
+                            random,
+                            deferSweetheartDrunk = true,
+                        )
+                        table = ensureHumanSweetheartDrunk(
+                            table.copy(game = nextGame).appendStoryteller(nextGame.publicHistory.last()),
+                        )
                         if (nextGame.isFinished && nextGame.winReason != null) {
                             table = table.appendStoryteller(nextGame.winReason)
                         }
@@ -2915,7 +3129,14 @@ class ClocktowerDirector(
             null
         }
 
-        val nextGame = initial.game.settleDuskAndAdvanceNight(random = random, pacifistSaveOverride = pacifistSaveOverride)
+        val deferSweetheart = initial.game.humanStoryteller && storytellerAi != null
+        val rawNextGame = initial.game.settleDuskAndAdvanceNight(
+            random = random,
+            pacifistSaveOverride = pacifistSaveOverride,
+            deferSweetheartDrunk = deferSweetheart,
+        )
+        val settledTable = ensureHumanSweetheartDrunk(initial.copy(game = rawNextGame))
+        val nextGame = settledTable.game
         val duskNotices = nextGame.publicHistory.drop(initial.game.publicHistory.size)
 
         if (nextGame.isFinished) {

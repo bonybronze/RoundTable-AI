@@ -299,6 +299,8 @@ fun ClocktowerRoute(
                         drunkApparentRoleKey = drunkPlayer?.apparentRole?.name,
                         lunaticApparentRoleKey = lunaticPlayer?.apparentRole?.name,
                         redHerringSeat = dealt.redHerringSeat,
+                        goodTwinSeat = dealt.goodTwinSeat,
+                        grandmotherChildSeat = dealt.grandmotherChildSeat,
                     )
                 } else {
                     UIClocktowerManualDeal()
@@ -329,6 +331,8 @@ fun ClocktowerRoute(
                     drunkApparentRoleKey = manualDeal?.drunkApparentRoleKey,
                     lunaticApparentRoleKey = manualDeal?.lunaticApparentRoleKey,
                     redHerringSeat = manualDeal?.redHerringSeat,
+                    goodTwinSeat = manualDeal?.goodTwinSeat,
+                    grandmotherChildSeat = manualDeal?.grandmotherChildSeat,
                     scriptKey = scriptKey,
                 )
             },

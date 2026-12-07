@@ -799,6 +799,7 @@ class ClocktowerGrimoireTest {
             rolesBySeat = rolesFangGu6,
             drunkApparentRole = ClocktowerRole.CHAMBERMAID,
             lunaticApparentRole = ClocktowerRole.PUKKA,
+            explicitGrandmotherChildSeat = 2,
             random = Random(42),
             script = ClocktowerScript.ALL_STARS,
         )
@@ -808,5 +809,71 @@ class ClocktowerGrimoireTest {
         assertEquals(ClocktowerRole.CHAMBERMAID, drunk.apparentRole)
         assertEquals(ClocktowerRole.LUNATIC, lunatic.trueRole)
         assertEquals(ClocktowerRole.PUKKA, lunatic.apparentRole)
+        assertEquals(2, dealt.grandmotherChildSeat)
+    }
+
+    @Test
+    fun `说书人可精确指定双子_水手与旅店老板醉酒_市长转移及心上人醉酒目标`() {
+        val roster5 = (1..5).map { ClocktowerSeatProfile("f$it", "P$it", isHuman = false) }
+        val twinRoles = mapOf(
+            1 to ClocktowerRole.CLOCKMAKER,
+            2 to ClocktowerRole.DREAMER,
+            3 to ClocktowerRole.SEAMSTRESS,
+            4 to ClocktowerRole.EVIL_TWIN,
+            5 to ClocktowerRole.VORTEX,
+        )
+        val dealtTwin = ClocktowerSetupRules.dealManual(
+            roster = roster5,
+            rolesBySeat = twinRoles,
+            explicitGoodTwinSeat = 2,
+            random = Random(7),
+            script = ClocktowerScript.SECTS_AND_VIOLETS,
+        )
+        assertEquals(4, dealtTwin.evilTwinSeat)
+        assertEquals(2, dealtTwin.goodTwinSeat)
+
+        // 水手 / 旅店老板醉酒指定
+        val bmrPlayers = samplePlayers(
+            listOf(
+                ClocktowerRole.SAILOR,
+                ClocktowerRole.INNKEEPER,
+                ClocktowerRole.MAYOR,
+                ClocktowerRole.SWEETHEART,
+                ClocktowerRole.IMP,
+            ),
+        )
+        val game = ClocktowerGame(players = bmrPlayers, script = ClocktowerScript.ALL_STARS)
+        val (afterSailor, drunkSeat) = game.applySailorDrink(sailorSeat = 1, targetSeat = 3, explicitDrunkSeat = 3)
+        assertEquals(3, drunkSeat)
+        assertTrue(afterSailor.player(3).drunk)
+        assertFalse(afterSailor.player(1).drunk)
+
+        val afterInnkeeper = game.applyInnkeeper(actorSeat = 2, targetA = 3, targetB = 4, explicitDrunkSeat = 4)
+        assertTrue(afterInnkeeper.player(3).protectedTonight)
+        assertTrue(afterInnkeeper.player(4).protectedTonight)
+        assertTrue(afterInnkeeper.player(4).drunk)
+        assertFalse(afterInnkeeper.player(3).drunk)
+
+        // 市长转移指定
+        val bounceOutcome = game.resolveDemonNightKills(
+            targets = listOf(3),
+            random = Random(1),
+            mayorBounceTargetOverride = mapOf(3 to 2),
+        )
+        assertEquals(listOf(2), bounceOutcome.diedSeats)
+        assertTrue(bounceOutcome.game.player(3).alive)
+        assertFalse(bounceOutcome.game.player(2).alive)
+
+        // 心上人延后醉酒 + 说书人显式指定
+        val deferOut = game.resolveDemonNightKills(
+            targets = listOf(4),
+            random = Random(1),
+            deferSweetheartDrunk = true,
+        )
+        assertNull("deferSweetheartDrunk 时暂不随机醉酒", deferOut.game.sweetheartTriggeredSeat)
+        assertTrue(deferOut.game.players.none { it.drunk })
+        val afterSweetheart = deferOut.game.applySweetheartDrunk(1)
+        assertEquals(1, afterSweetheart.sweetheartTriggeredSeat)
+        assertTrue(afterSweetheart.player(1).drunk)
     }
 }
