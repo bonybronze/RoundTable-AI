@@ -23,5 +23,13 @@
     "category": "洋装",
     "subtitle": "橙色长发 · 黑金缎带与白色礼裙",
     "tags": ["橙发", "蝴蝶结", "礼裙"]
+  },
+  {
+    "id": "grok_ani",
+    "name": "Grok 哥特安妮",
+    "modelPath": "model_grok_ani/grok_ani.model3.json",
+    "category": "洋装",
+    "subtitle": "白金双马尾 · 黑金蕾丝哥特裙",
+    "tags": ["双马尾", "哥特", "黑金"]
   }
 ]
