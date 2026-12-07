@@ -503,19 +503,39 @@ internal fun ClocktowerRetryStrip(
 internal fun ClocktowerErrorStrip(
     message: String,
     night: Boolean,
+    onOpenSettings: (() -> Unit)? = null,
 ) {
     val bg = if (night) Color(0x99351C1B) else Color(0xE6FFECEC)
     val color = if (night) Color(0xFFFFB2AE) else UIFriendBarRed
-    Row(
+    Column(
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 14.dp, vertical = 4.dp)
             .clip(RoundedCornerShape(UIRadiusControl))
             .background(bg)
             .border(0.8.dp, color.copy(alpha = 0.35f), RoundedCornerShape(UIRadiusControl))
-            .padding(horizontal = 12.dp, vertical = 8.dp),
+            .padding(horizontal = 12.dp, vertical = 9.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        Text(text = message, fontSize = UITableTokens.FsMeta, color = color)
+        Text(
+            text = "$message\n这一局的进度已存档，可直接换人或调整设置后继续。",
+            fontSize = UITableTokens.FsMeta,
+            lineHeight = 18.sp,
+            color = color,
+        )
+        if (onOpenSettings != null) {
+            Text(
+                text = "换人 / 调整设置",
+                fontSize = UITableTokens.FsMeta,
+                fontWeight = FontWeight.SemiBold,
+                color = Color.White,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(50))
+                    .background(UIFriendBarRed)
+                    .clickable(onClick = onOpenSettings)
+                    .padding(horizontal = 12.dp, vertical = 5.dp),
+            )
+        }
     }
 }
 

@@ -481,6 +481,7 @@ data class UIClocktowerPace(
     val limit: UIClocktowerTurnLimit,
     val seats: List<UIClocktowerSeatPace> = emptyList(),
     val running: Boolean = false,
+    val finished: Boolean = false,
     val totalTimeouts: Int = 0,
 )
 

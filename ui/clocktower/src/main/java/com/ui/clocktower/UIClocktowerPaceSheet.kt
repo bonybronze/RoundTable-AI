@@ -84,6 +84,7 @@ fun UIClocktowerPaceSheet(
     onBubbleChange: (Boolean) -> Unit,
     onSeatBubbleChange: (Int, Boolean) -> Unit,
     onRequestSwapSeat: ((Int) -> Unit)? = null,
+    initialTab: Int = 0,
     onDismiss: () -> Unit,
 ) {
     Box(
@@ -118,7 +119,7 @@ fun UIClocktowerPaceSheet(
                     .background(if (UIIsDarkTheme) Color(0x38F5E8D8) else Color(0x2E241C14)),
             )
 
-            var tabIndex by rememberSaveable { mutableIntStateOf(0) }
+            var tabIndex by rememberSaveable(initialTab) { mutableIntStateOf(initialTab) }
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -127,7 +128,11 @@ fun UIClocktowerPaceSheet(
                 Box(modifier = Modifier.weight(1f)) {
                     AtelierDialogHeader(
                         title = "对局设置",
-                        subtitle = if (pace.running) "修改即时生效" else "对局已结束",
+                        subtitle = when {
+                            pace.running -> "修改即时生效"
+                            !pace.finished -> "对局因异常暂停，可换人后自动继续"
+                            else -> "对局已结束"
+                        },
                     )
                 }
                 Spacer(Modifier.width(10.dp))
@@ -271,7 +276,7 @@ fun UIClocktowerPaceSheet(
                             ClocktowerLimitChip(
                                 limit = limit,
                                 selected = limit == pace.limit,
-                                enabled = pace.running,
+                                enabled = !pace.finished,
                                 modifier = Modifier.weight(1f),
                                 onClick = { onLimitChange(limit) },
                             )
@@ -293,10 +298,10 @@ fun UIClocktowerPaceSheet(
                     pace.seats.forEach { seat ->
                         ClocktowerSeatPaceRow(
                             seat = seat,
-                            enabled = pace.running,
+                            enabled = !pace.finished,
                             onToggle = { on -> onToggleThinking(seat.seat, on) },
                             onSeatBubble = { on -> onSeatBubbleChange(seat.seat, on) },
-                            onSwap = if (pace.running && !seat.eliminated && !seat.isHuman && onRequestSwapSeat != null) {
+                            onSwap = if (!pace.finished && !seat.isHuman && onRequestSwapSeat != null) {
                                 { onRequestSwapSeat(seat.seat) }
                             } else {
                                 null
@@ -407,7 +412,8 @@ private fun ClocktowerSeatPaceRow(
                 if (seat.eliminated) {
                     Spacer(Modifier.width(6.dp))
                     Text(text = "已亡", fontSize = 10.sp, color = UIFriendBarItemSubtitleColor)
-                } else if (onSwap != null) {
+                }
+                if (onSwap != null) {
                     Spacer(Modifier.width(6.dp))
                     Text(
                         text = "换人",

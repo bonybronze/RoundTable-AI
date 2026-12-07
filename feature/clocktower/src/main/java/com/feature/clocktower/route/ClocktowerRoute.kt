@@ -7,6 +7,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -121,6 +122,7 @@ fun ClocktowerRoute(
     var nav by remember { mutableStateOf(ClocktowerNav.History) }
     var pendingEnter by remember { mutableStateOf(false) }
     var showPaceSheet by remember { mutableStateOf(false) }
+    var paceInitialTab by remember { mutableIntStateOf(0) }
     var swappingSeat by remember { mutableStateOf<Int?>(null) }
 
     LaunchedEffect(Unit) { viewModel.refresh() }
@@ -380,7 +382,14 @@ fun ClocktowerRoute(
                         if (gid != null) viewModel.openRecord(gid)
                     },
                     onRetryDecision = viewModel::resolveRetry,
-                    onOpenSettings = { showPaceSheet = true },
+                    onOpenSettings = {
+                        paceInitialTab = 0
+                        showPaceSheet = true
+                    },
+                    onOpenSeatSwapSettings = {
+                        paceInitialTab = 1
+                        showPaceSheet = true
+                    },
                     onSwapRetrySeat = { seat -> swappingSeat = seat },
                     dayDraft = dayDraft,
                     onDayDraftChange = viewModel::updateDraft,
@@ -428,6 +437,7 @@ fun ClocktowerRoute(
                                 swappingSeat = seat
                             }
                         } else null,
+                        initialTab = paceInitialTab,
                         onDismiss = { showPaceSheet = false },
                     )
                 }
@@ -1050,6 +1060,7 @@ private fun buildClocktowerPace(
         limit = limit.toUiLimit(),
         seats = seatPaces,
         running = running && !finished,
+        finished = finished,
         totalTimeouts = totalTimeouts,
     )
 }

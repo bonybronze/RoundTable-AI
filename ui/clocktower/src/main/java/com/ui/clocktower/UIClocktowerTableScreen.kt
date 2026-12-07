@@ -45,6 +45,7 @@ fun UIClocktowerTableScreen(
     onOpenReview: () -> Unit,
     onRetryDecision: (Boolean) -> Unit,
     onOpenSettings: (() -> Unit)? = null,
+    onOpenSeatSwapSettings: (() -> Unit)? = null,
     onSwapRetrySeat: ((Int) -> Unit)? = null,
     dayDraft: String = "",
     onDayDraftChange: ((String) -> Unit)? = null,
@@ -182,7 +183,12 @@ fun UIClocktowerTableScreen(
             }
 
             if (!state.error.isNullOrBlank()) {
-                ClocktowerErrorStrip(message = state.error, night = night)
+                val openSwap = onOpenSeatSwapSettings ?: onOpenSettings
+                ClocktowerErrorStrip(
+                    message = state.error,
+                    night = night,
+                    onOpenSettings = openSwap?.takeIf { !state.finished },
+                )
             }
 
             if (whisperSplitActive) {
