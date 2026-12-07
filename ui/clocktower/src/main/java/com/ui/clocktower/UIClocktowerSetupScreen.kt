@@ -155,6 +155,7 @@ fun UIClocktowerSetupScreen(
     var drunkDisguiseKey by rememberSaveable { mutableStateOf<String?>(null) }
     var redHerringSeat by rememberSaveable { mutableStateOf<Int?>(null) }
     var editingSeatFriendId by remember { mutableStateOf<String?>(null) }
+    var showHumanRolePicker by remember { mutableStateOf(false) }
 
     val manualRolesMap = remember(manualRolesEncoded) {
         decodeRoleAssignments(manualRolesEncoded)
@@ -493,53 +494,131 @@ fun UIClocktowerSetupScreen(
                     }
 
                     if (humanPlays && rolePreferences.isNotEmpty()) {
-                        SetupSectionTitle(
-                            title = "我的身份",
-                            subtitle = "点击选定，再点一次恢复随机；标「需说书人」的角色选择后将自动切换为扮演说书人",
-                        )
-                        FlowRow(
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        val onPickHumanRole: (UIClocktowerOption) -> Unit = { opt ->
+                            val selected = rolePrefKey == opt.key
+                            if (opt.requiresStoryteller) {
+                                rolePrefKey = "RANDOM"
+                                explicitStorytellerPicked = true
+                                pendingPinRoleKey = opt.key
+                                modeName = UIClocktowerParticipationMode.STORYTELLER.name
+                            } else {
+                                rolePrefKey = if (selected && opt.key != "RANDOM") "RANDOM" else opt.key
+                            }
+                        }
+                        val selectableCount = rolePreferences.count { it.key != "RANDOM" }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            rolePreferences.forEach { opt ->
-                                val selected = rolePrefKey == opt.key
-                                val label = if (opt.requiresStoryteller) "${opt.label} · 需说书人" else opt.label
+                            Column(modifier = Modifier.weight(1f)) {
+                                SetupSectionTitle(
+                                    title = "我的身份（$selectableCount 个可选）",
+                                    subtitle = "点击选定，再点一次恢复随机；标「需说书人」的角色选择后将自动切换为扮演说书人",
+                                )
+                            }
+                            if (scriptRoles.isNotEmpty()) {
                                 Text(
-                                    text = label,
-                                    fontSize = 12.5.sp,
-                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-                                    color = when {
-                                        selected -> Color.White
-                                        opt.requiresStoryteller -> UIFriendBarTagTextBlue
-                                        else -> UIFriendBarTitleColor
-                                    },
+                                    text = "技能图鉴选角",
+                                    fontSize = 11.5.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = UIFriendBarTagTextBlue,
                                     modifier = Modifier
                                         .clip(RoundedCornerShape(50))
-                                        .then(
-                                            if (selected) Modifier.background(UIActionBrush)
-                                            else Modifier
-                                                .background(
-                                                    if (opt.requiresStoryteller) UIFriendBarTagTextBlue.copy(alpha = 0.08f)
-                                                    else UIGlassSurfaceStrong,
-                                                )
-                                                .border(
-                                                    0.75.dp,
-                                                    if (opt.requiresStoryteller) UIFriendBarTagTextBlue.copy(alpha = 0.35f) else UIGlassStroke,
-                                                    RoundedCornerShape(50),
-                                                ),
-                                        )
-                                        .clickable {
-                                            if (opt.requiresStoryteller) {
-                                                rolePrefKey = "RANDOM"
-                                                explicitStorytellerPicked = true
-                                                pendingPinRoleKey = opt.key
-                                                modeName = UIClocktowerParticipationMode.STORYTELLER.name
-                                            } else {
-                                                rolePrefKey = if (selected && opt.key != "RANDOM") "RANDOM" else opt.key
+                                        .background(UIFriendBarTagTextBlue.copy(alpha = 0.12f))
+                                        .clickable { showHumanRolePicker = true }
+                                        .padding(horizontal = 10.dp, vertical = 5.dp),
+                                )
+                            }
+                        }
+                        val pickedScriptRole = remember(rolePrefKey, scriptRoles) {
+                            scriptRoles.firstOrNull { it.key == rolePrefKey }
+                        }
+                        if (pickedScriptRole != null) {
+                            val teamColor = pickedScriptRole.team.accentColor(night = false)
+                            Text(
+                                text = "当前选定【${pickedScriptRole.name} · ${pickedScriptRole.team.zhLabel()}】：${pickedScriptRole.abilitySummary}",
+                                fontSize = 11.5.sp,
+                                lineHeight = 16.sp,
+                                color = teamColor,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(UIRadiusControl))
+                                    .background(teamColor.copy(alpha = 0.08f))
+                                    .border(0.7.dp, teamColor.copy(alpha = 0.25f), RoundedCornerShape(UIRadiusControl))
+                                    .padding(horizontal = 11.dp, vertical = 8.dp),
+                            )
+                        }
+                        val randomOpt = rolePreferences.firstOrNull { it.key == "RANDOM" }
+                        val roleOptMap = remember(rolePreferences) {
+                            rolePreferences.associateBy { it.key }
+                        }
+                        val teamGroups = listOf(
+                            UIClocktowerTeam.TOWNSFOLK,
+                            UIClocktowerTeam.OUTSIDER,
+                            UIClocktowerTeam.MINION,
+                            UIClocktowerTeam.DEMON,
+                        )
+                        val hasTeamMetadata = scriptRoles.isNotEmpty() &&
+                            rolePreferences.any { opt -> opt.key != "RANDOM" && scriptRoles.any { it.key == opt.key } }
+                        if (hasTeamMetadata) {
+                            if (randomOpt != null) {
+                                FlowRow(
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    HumanRoleChoiceChip(
+                                        option = randomOpt,
+                                        selected = rolePrefKey == randomOpt.key,
+                                        accentColor = UIFriendBarTagTextBlue,
+                                        onClick = { onPickHumanRole(randomOpt) },
+                                    )
+                                }
+                            }
+                            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                teamGroups.forEach { team ->
+                                    val opts = scriptRoles
+                                        .filter { it.team == team }
+                                        .mapNotNull { sr -> roleOptMap[sr.key] }
+                                    if (opts.isNotEmpty()) {
+                                        val teamColor = team.accentColor(night = false)
+                                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                            Text(
+                                                text = "${team.zhLabel()}（${opts.size}）",
+                                                fontSize = 11.5.sp,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = teamColor,
+                                            )
+                                            FlowRow(
+                                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                                            ) {
+                                                opts.forEach { opt ->
+                                                    HumanRoleChoiceChip(
+                                                        option = opt,
+                                                        selected = rolePrefKey == opt.key,
+                                                        accentColor = teamColor,
+                                                        onClick = { onPickHumanRole(opt) },
+                                                    )
+                                                }
                                             }
                                         }
-                                        .padding(horizontal = 13.dp, vertical = 7.dp),
-                                )
+                                    }
+                                }
+                            }
+                        } else {
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                rolePreferences.forEach { opt ->
+                                    HumanRoleChoiceChip(
+                                        option = opt,
+                                        selected = rolePrefKey == opt.key,
+                                        accentColor = UIFriendBarTagTextBlue,
+                                        onClick = { onPickHumanRole(opt) },
+                                    )
+                                }
                             }
                         }
                     }
@@ -804,6 +883,235 @@ fun UIClocktowerSetupScreen(
                 editingSeatFriendId = null
             },
         )
+    }
+
+    if (showHumanRolePicker && humanPlays && scriptRoles.isNotEmpty()) {
+        HumanRolePickerDialog(
+            scriptName = activeScriptName,
+            currentKey = rolePrefKey,
+            scriptRoles = scriptRoles,
+            onDismiss = { showHumanRolePicker = false },
+            onSelectRole = { pickedKey ->
+                val pickedRole = scriptRoles.firstOrNull { it.key == pickedKey }
+                if (pickedRole?.requiresStoryteller == true) {
+                    rolePrefKey = "RANDOM"
+                    explicitStorytellerPicked = true
+                    pendingPinRoleKey = pickedKey
+                    modeName = UIClocktowerParticipationMode.STORYTELLER.name
+                } else {
+                    rolePrefKey = pickedKey
+                }
+                showHumanRolePicker = false
+            },
+        )
+    }
+}
+
+@Composable
+private fun HumanRoleChoiceChip(
+    option: UIClocktowerOption,
+    selected: Boolean,
+    accentColor: Color,
+    onClick: () -> Unit,
+) {
+    val label = if (option.requiresStoryteller) "${option.label} · 需说书人" else option.label
+    Text(
+        text = label,
+        fontSize = 12.5.sp,
+        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+        color = when {
+            selected -> Color.White
+            option.requiresStoryteller -> UIFriendBarTagTextBlue
+            else -> UIFriendBarTitleColor
+        },
+        modifier = Modifier
+            .clip(RoundedCornerShape(50))
+            .then(
+                if (selected) Modifier.background(UIActionBrush)
+                else Modifier
+                    .background(
+                        if (option.requiresStoryteller) accentColor.copy(alpha = 0.08f)
+                        else UIGlassSurfaceStrong,
+                    )
+                    .border(
+                        0.75.dp,
+                        if (option.requiresStoryteller) UIFriendBarTagTextBlue.copy(alpha = 0.35f) else UIGlassStroke,
+                        RoundedCornerShape(50),
+                    ),
+            )
+            .clickable(onClick = onClick)
+            .padding(horizontal = 13.dp, vertical = 7.dp),
+    )
+}
+
+@Composable
+private fun HumanRolePickerDialog(
+    scriptName: String,
+    currentKey: String,
+    scriptRoles: List<UIClocktowerScriptRole>,
+    onDismiss: () -> Unit,
+    onSelectRole: (String) -> Unit,
+) {
+    val groups = listOf(
+        UIClocktowerTeam.TOWNSFOLK,
+        UIClocktowerTeam.OUTSIDER,
+        UIClocktowerTeam.MINION,
+        UIClocktowerTeam.DEMON,
+    )
+    Dialog(onDismissRequest = onDismiss) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(max = 560.dp)
+                .uiCard(shape = RoundedCornerShape(UIRadiusCard), elevation = 16.dp)
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = "选择我的身份 · $scriptName",
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = UIFriendBarTitleColor,
+                )
+                Text(
+                    text = "关闭",
+                    fontSize = 12.5.sp,
+                    color = UIFriendBarTagTextBlue,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(50))
+                        .clickable(onClick = onDismiss)
+                        .padding(horizontal = 8.dp, vertical = 4.dp),
+                )
+            }
+            Text(
+                text = "含全板子 ${scriptRoles.size} 个角色技能说明；标「需说书人」的角色选中后将自动切换为扮演说书人",
+                fontSize = 11.5.sp,
+                color = UIFriendBarItemSubtitleColor,
+            )
+            Column(
+                modifier = Modifier
+                    .weight(1f, fill = false)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                val isRandom = currentKey == "RANDOM"
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(UIRadiusControl))
+                        .background(
+                            if (isRandom) UIFriendBarTagTextBlue.copy(alpha = 0.14f) else UIGlassSurfaceStrong,
+                        )
+                        .border(
+                            width = if (isRandom) 1.2.dp else 0.7.dp,
+                            color = if (isRandom) UIFriendBarTagTextBlue else UIGlassStroke,
+                            shape = RoundedCornerShape(UIRadiusControl),
+                        )
+                        .clickable { onSelectRole("RANDOM") }
+                        .padding(horizontal = 10.dp, vertical = 8.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "随机分配",
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = UIFriendBarTitleColor,
+                        )
+                        Text(
+                            text = "由系统按人数配置在本剧本可用角色中随机抽取身份",
+                            fontSize = 11.sp,
+                            color = UIFriendBarItemSubtitleColor,
+                        )
+                    }
+                    if (isRandom) {
+                        Text(
+                            text = "当前",
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = UIFriendBarTagTextBlue,
+                        )
+                    }
+                }
+                groups.forEach { team ->
+                    val teamRoles = scriptRoles.filter { it.team == team }
+                    val teamColor = team.accentColor(night = false)
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(
+                            text = "${team.zhLabel()}（${teamRoles.size}）",
+                            fontSize = 12.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = teamColor,
+                        )
+                        teamRoles.forEach { role ->
+                            val isSelected = role.key == currentKey
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(UIRadiusControl))
+                                    .background(
+                                        if (isSelected) teamColor.copy(alpha = 0.14f) else UIGlassSurfaceStrong,
+                                    )
+                                    .border(
+                                        width = if (isSelected) 1.2.dp else 0.7.dp,
+                                        color = if (isSelected) teamColor else UIGlassStroke,
+                                        shape = RoundedCornerShape(UIRadiusControl),
+                                    )
+                                    .clickable { onSelectRole(role.key) }
+                                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    ) {
+                                        Text(
+                                            text = role.name,
+                                            fontSize = 13.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = UIFriendBarTitleColor,
+                                        )
+                                        if (role.requiresStoryteller) {
+                                            Text(
+                                                text = "需说书人",
+                                                fontSize = 10.sp,
+                                                fontWeight = FontWeight.Medium,
+                                                color = UIFriendBarTagTextBlue,
+                                                modifier = Modifier
+                                                    .clip(RoundedCornerShape(50))
+                                                    .background(UIFriendBarTagTextBlue.copy(alpha = 0.12f))
+                                                    .padding(horizontal = 6.dp, vertical = 1.dp),
+                                            )
+                                        }
+                                    }
+                                    Text(
+                                        text = role.abilitySummary,
+                                        fontSize = 11.sp,
+                                        color = UIFriendBarItemSubtitleColor,
+                                    )
+                                }
+                                if (isSelected) {
+                                    Text(
+                                        text = "当前",
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = teamColor,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 

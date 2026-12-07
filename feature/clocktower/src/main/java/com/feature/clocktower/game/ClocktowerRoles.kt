@@ -268,50 +268,11 @@ object ClocktowerSetupRules {
     fun requiredStorytellerRolesIn(roles: Collection<ClocktowerRole>): List<ClocktowerRole> =
         roles.filter { it.requiresStoryteller }.distinct()
 
-    fun rolePreferencesFor(script: ClocktowerScript): List<Pair<String, String>> = when (script) {
-        ClocktowerScript.TROUBLE_BREWING -> listOf(
-            "RANDOM" to "随机分配",
-            ClocktowerRole.FORTUNE_TELLER.name to "占卜师",
-            ClocktowerRole.EMPATH.name to "共情者",
-            ClocktowerRole.DRUNK.name to "酒鬼（随机）",
-            ClocktowerRole.SLAYER.name to "猎手",
-            ClocktowerRole.POISONER.name to "投毒者",
-            ClocktowerRole.IMP.name to "小恶魔",
-        )
-        ClocktowerScript.BAD_MOON_RISING -> listOf(
-            "RANDOM" to "随机分配",
-            ClocktowerRole.GRANDMOTHER.name to "祖母",
-            ClocktowerRole.GAMBLER.name to "赌徒",
-            ClocktowerRole.CHAMBERMAID.name to "侍女",
-            ClocktowerRole.GOSSIP.name to "造谣者",
-            ClocktowerRole.LUNATIC.name to "疯子",
-            ClocktowerRole.DEVILS_ADVOCATE.name to "魔鬼代言人",
-            ClocktowerRole.PUKKA.name to "普卡",
-            ClocktowerRole.PO.name to "珀",
-        )
-        ClocktowerScript.SECTS_AND_VIOLETS -> listOf(
-            "RANDOM" to "随机分配",
-            ClocktowerRole.CLOCKMAKER.name to "钟表匠",
-            ClocktowerRole.DREAMER.name to "筑梦师",
-            ClocktowerRole.ORACLE.name to "神谕者",
-            ClocktowerRole.SNAKE_CHARMER.name to "舞蛇人",
-            ClocktowerRole.SAVANT.name to "博学者",
-            ClocktowerRole.ARTIST.name to "艺术家",
-            ClocktowerRole.CERENOVUS.name to "洗脑师",
-            ClocktowerRole.FANG_GU.name to "方古",
-            ClocktowerRole.VORTEX.name to "涡流",
-        )
-        ClocktowerScript.ALL_STARS -> listOf(
-            "RANDOM" to "随机分配",
-            ClocktowerRole.FORTUNE_TELLER.name to "占卜师",
-            ClocktowerRole.CLOCKMAKER.name to "钟表匠",
-            ClocktowerRole.DREAMER.name to "筑梦师",
-            ClocktowerRole.GAMBLER.name to "赌徒",
-            ClocktowerRole.WITCH.name to "女巫",
-            ClocktowerRole.FANG_GU.name to "方古",
-            ClocktowerRole.IMP.name to "小恶魔",
-        )
-    }
+    fun rolePreferencesFor(script: ClocktowerScript): List<Pair<String, String>> =
+        listOf("RANDOM" to "随机分配") + rolesFor(script).map { role ->
+            val label = if (role == ClocktowerRole.DRUNK) "酒鬼（随机）" else role.zhName
+            role.name to label
+        }
 
     fun baseDistribution(playerCount: Int): RoleDistribution = when (playerCount) {
         5 -> RoleDistribution(3, 0, 1, 1)
@@ -379,8 +340,9 @@ object ClocktowerSetupRules {
             includeGodfather -> if (base.outsiders + demonOutsiderDelta <= 0) 1 else if (random.nextBoolean()) 1 else -1
             else -> 0
         }
+        val minOutsiders = if (validForced?.team == ClocktowerTeam.OUTSIDER && allOutsiders.isNotEmpty()) 1 else 0
         val targetOutsiders = (base.outsiders + demonOutsiderDelta + minionOutsiderDelta)
-            .coerceIn(0, allOutsiders.size)
+            .coerceIn(minOutsiders, allOutsiders.size)
         val dist = base.copy(
             outsiders = targetOutsiders,
             townsfolk = (roster.size - base.demons - base.minions - targetOutsiders).coerceAtLeast(0),

@@ -682,4 +682,33 @@ class ClocktowerGrimoireTest {
         )
         assertEquals(ClocktowerRole.CERENOVUS, allowed.players.first { it.isHuman }.trueRole)
     }
+
+    @Test
+    fun `玩家可选角色包含全部剧本角色且每个非说书人角色均可作为自选身份开局`() {
+        val roster5 = (1..5).map { ClocktowerSeatProfile("f$it", "P$it", isHuman = it == 1) }
+        val roster8 = (1..8).map { ClocktowerSeatProfile("f$it", "P$it", isHuman = it == 1) }
+        for (script in ClocktowerScript.entries) {
+            val scriptRoles = ClocktowerSetupRules.rolesFor(script)
+            val prefs = ClocktowerSetupRules.rolePreferencesFor(script)
+            assertEquals("RANDOM", prefs.first().first)
+            assertEquals(
+                scriptRoles.map { it.name }.toSet(),
+                prefs.drop(1).map { it.first }.toSet(),
+            )
+            scriptRoles.filterNot { it.requiresStoryteller }.forEach { forcedRole ->
+                for (roster in listOf(roster5, roster8)) {
+                    val dealt = ClocktowerSetupRules.deal(
+                        roster = roster,
+                        random = Random(99),
+                        forcedHumanRole = forcedRole,
+                        script = script,
+                        allowStorytellerRoles = false,
+                    )
+                    assertEquals(roster.size, dealt.players.size)
+                    assertEquals(forcedRole, dealt.players.first { it.isHuman }.trueRole)
+                    assertEquals(roster.size, dealt.players.map { it.trueRole }.toSet().size)
+                }
+            }
+        }
+    }
 }
