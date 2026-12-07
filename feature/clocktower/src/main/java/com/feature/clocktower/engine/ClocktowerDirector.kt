@@ -428,7 +428,18 @@ class ClocktowerDirector(
                 ClocktowerRole.MATHEMATICIAN,
             )
             for ((idx, role) in firstNightRoles.withIndex()) {
-                val actor = table.game.alivePlayers.firstOrNull { it.apparentRole == role && !it.registeredWokeTonight } ?: continue
+                val actor = table.game.alivePlayers.firstOrNull { p ->
+                    p.apparentRole == role && (
+                        !p.registeredWokeTonight || (
+                            p.philosopherOriginalRole != null &&
+                                table.transcript.none { m ->
+                                    m.day == 1 && m.phase == ClocktowerPhase.FIRST_NIGHT &&
+                                        m.seat == p.seat && m.kind == ClocktowerMsgKind.NIGHT_SECRET &&
+                                        m.text.contains(role.zhName)
+                                }
+                            )
+                        )
+                } ?: continue
                 onProgress(ClocktowerProgress(1, ClocktowerPhase.FIRST_NIGHT, idx + 1, firstNightRoles.size, seat = actor.seat))
                 if (role == ClocktowerRole.GRANDMOTHER && table.game.grandmotherChildSeat == null) {
                     val child = table.game.players.filter { it.seat != actor.seat && !it.isEvil }.randomOrNull(random)?.seat
@@ -809,8 +820,17 @@ class ClocktowerDirector(
                 ClocktowerRole.MATHEMATICIAN,
             )
             for ((idx, role) in otherNightRoles.withIndex()) {
-                val actor = table.game.players.firstOrNull {
-                    (it.alive || it.vigormortisRetained) && it.apparentRole == role && !it.registeredWokeTonight
+                val actor = table.game.players.firstOrNull { p ->
+                    (p.alive || p.vigormortisRetained) && p.apparentRole == role && (
+                        !p.registeredWokeTonight || (
+                            p.philosopherOriginalRole != null &&
+                                table.transcript.none { m ->
+                                    m.day == day && m.phase == ClocktowerPhase.OTHER_NIGHT &&
+                                        m.seat == p.seat && m.kind == ClocktowerMsgKind.NIGHT_SECRET &&
+                                        m.text.contains(role.zhName)
+                                }
+                            )
+                        )
                 } ?: continue
                 if (role == ClocktowerRole.JUGGLER && (day != 2 || table.game.jugglerCorrectCount == null)) continue
                 onProgress(ClocktowerProgress(day, ClocktowerPhase.OTHER_NIGHT, idx + 1, otherNightRoles.size, seat = actor.seat))
@@ -1105,6 +1125,21 @@ class ClocktowerDirector(
                 val g = table.game.markWokeTonight(seat).applyPhilosopher(seat, chosenRole)
                 table = table.copy(game = g)
                     .appendSecret(seat, "【第 $day 夜·哲学家】你声明并获得了【${chosenRole.zhName}】的能力。", res.reasoning, res.usage)
+                val startKnowingRoles = setOf(
+                    ClocktowerRole.WASHERWOMAN,
+                    ClocktowerRole.LIBRARIAN,
+                    ClocktowerRole.INVESTIGATOR,
+                    ClocktowerRole.CHEF,
+                    ClocktowerRole.GRANDMOTHER,
+                    ClocktowerRole.CLOCKMAKER,
+                )
+                if (!isFirstNight && chosenRole in startKnowingRoles) {
+                    if (chosenRole == ClocktowerRole.GRANDMOTHER && table.game.grandmotherChildSeat == null) {
+                        val child = table.game.players.filter { it.seat != seat && !it.isEvil }.randomOrNull(random)?.seat
+                        table = table.copy(game = table.game.copy(grandmotherSeat = seat, grandmotherChildSeat = child))
+                    }
+                    table = executeInfoOrChoiceRole(table, table.game.player(seat), chosenRole)
+                }
             }
 
             ClocktowerRole.WITCH -> {

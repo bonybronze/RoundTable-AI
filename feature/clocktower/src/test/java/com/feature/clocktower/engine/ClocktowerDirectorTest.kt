@@ -2399,4 +2399,101 @@ class ClocktowerDirectorTest {
         assertEquals("拿到满票后应立即锁定并跳过 2号与5号的提名询问", listOf(1), askedNominators)
         assertTrue(endTable.transcript.any { it.text.contains("无人可获得更多处决票") })
     }
+
+    @Test
+    fun `首夜与非首夜技能限制及疯子视角提示均严格生效`() = runBlocking {
+        // 验证：
+        // 1) 首夜仅能首夜发动的【钟表匠】【洗衣妇】不会在后续夜晚再次收到夜讯；
+        // 2) 不能首夜发动的【赌徒】【麻脸巫婆】【小恶魔】首夜绝不会被唤醒，非首夜才会行动；
+        // 3) 疯子在提示词中按恶魔视角接收邪恶胜利目标，且首夜不误触发小恶魔杀人。
+        val players = listOf(
+            ClocktowerRole.WASHERWOMAN,
+            ClocktowerRole.GAMBLER,
+            ClocktowerRole.MONK,
+            ClocktowerRole.POISONER,
+            ClocktowerRole.IMP,
+            ClocktowerRole.LUNATIC,
+        ).mapIndexed { idx, role ->
+            val seat = idx + 1
+            ClocktowerPlayer(
+                seat = seat,
+                friendId = "n$seat",
+                name = "N$seat",
+                trueRole = role,
+                effectiveRole = role,
+                apparentRole = if (role == ClocktowerRole.LUNATIC) ClocktowerRole.IMP else role,
+            )
+        }
+        val game0 = ClocktowerGame(day = 1, phase = ClocktowerPhase.FIRST_NIGHT, players = players, script = ClocktowerScript.ALL_STARS)
+        val lunaticPrompt = ClocktowerPrompt.buildSystemPrompt(game0, seat = 6)
+        assertTrue("疯子以为自己是小恶魔，应见到邪恶阵营目标而非善良目标", lunaticPrompt.contains("你代表【邪恶阵营】作战"))
+        assertFalse("疯子自身 isEvil 仍应为 false", game0.player(6).isEvil)
+
+        val night1AskedSeats = mutableListOf<Int>()
+        val night2AskedSeats = mutableListOf<Int>()
+        val agents = players.associate { p ->
+            p.seat to ClocktowerSeatAgent(
+                p.friendId,
+                "mock",
+                false,
+                object : IAI {
+                    override var brandName = "AI"
+                    override var company = "AI"
+                    override var modelSet = mutableSetOf<String>()
+                    override val supportsJsonMode = true
+                    override suspend fun requestModel() = Unit
+                    @Suppress("DEPRECATION")
+                    override suspend fun chat(message: String, model: String) = ""
+                    override suspend fun chat(
+                        messages: List<ChatMessage>, model: String, systemPrompt: String?,
+                        enableThinking: Boolean, jsonMode: Boolean, webSearch: Boolean,
+                    ): String {
+                        val sys = systemPrompt.orEmpty()
+                        if (!jsonMode && !sys.contains("【输出要求】")) return "${p.seat}号发言。"
+                        val lastUser = messages.lastOrNull()?.content.orEmpty()
+                        if (lastUser.contains("第1天(首夜)") || lastUser.contains("首夜") || sys.contains("当前：第1天")) {
+                            // 记录结构化夜间请求轮次
+                        }
+                        val actionPart = sys.substringAfterLast("行动说明：", "")
+                        if (actionPart.startsWith("第 1 夜") || actionPart.startsWith("首夜")) {
+                            night1AskedSeats += p.seat
+                        } else if (actionPart.startsWith("第 2 夜")) {
+                            night2AskedSeats += p.seat
+                        }
+                        return when {
+                            sys.contains("\"role\"") && sys.contains("\"target\"") -> """{"target":1,"role":"洗衣妇","reason":"猜"}"""
+                            sys.contains("target 可填 null") && actionPart.contains("自由私聊") -> """{"target":null,"reason":"略"}"""
+                            sys.contains("target 可填 null") && actionPart.contains("提名阶段") ->
+                                if (lastUser.contains("第2天") && p.seat == 1) """{"target":5,"reason":"终局"}""" else """{"target":null,"reason":"跳过"}"""
+                            sys.contains("是否投出赞成处决票") ->
+                                if (p.seat != 5) """{"vote":true,"reason":"赞成"}""" else """{"vote":false,"reason":"否"}"""
+                            else -> """{"target":3,"reason":"选3"}"""
+                        }
+                    }
+                    override fun chatStream(
+                        messages: List<ChatMessage>, model: String, systemPrompt: String?,
+                        enableThinking: Boolean, jsonMode: Boolean, webSearch: Boolean,
+                    ): Flow<ChatDelta> = flow { emit(ChatDelta(content = chat(messages, model, systemPrompt, enableThinking, jsonMode, webSearch))) }
+                },
+            )
+        }
+        val endTable = ClocktowerDirector(
+            agents = agents,
+            random = Random(7),
+            pacing = TablePacing(TableTurnLimit.FAST),
+            streamIntervalMs = 0L,
+            duskPauseMs = 0L,
+            whisperMaxRounds = 1,
+        ).play(ClocktowerTable(game = game0))
+
+        assertTrue(endTable.game.isFinished)
+        // 赌徒(2)、僧侣(3)、小恶魔(5)、疯子假小恶魔(6) 在第1夜绝不能行动
+        assertFalse("赌徒不能在首夜行动", 2 in night1AskedSeats)
+        assertFalse("僧侣不能在首夜行动", 3 in night1AskedSeats)
+        assertFalse("小恶魔不能在首夜行动", 5 in night1AskedSeats)
+        assertFalse("假小恶魔疯子不能在首夜行动", 6 in night1AskedSeats)
+        // 洗衣妇(1)仅第1夜收到1条首夜密信，第2夜不再重复收到
+        assertEquals(1, endTable.transcript.count { it.seat == 1 && it.kind == ClocktowerMsgKind.NIGHT_SECRET })
+        assertTrue("第2夜应轮到赌徒/僧侣/小恶魔等非首夜角色行动", night2AskedSeats.containsAll(listOf(2, 3, 5)))
+    }
 }

@@ -40,8 +40,9 @@ object ClocktowerPrompt {
             appendLine("技能效果：${role.abilitySummary}")
             appendLine("当前生存状态：${if (me.alive) "存活（每天可正常投票与发起提名）" else if (me.ghostVoteUsed) "已死亡（幽灵票已用完，不能发起提名，但仍可参与私聊、公聊，且仍可能被存活玩家再次提名处决）" else "已死亡（保留本局唯一 1 枚幽灵票，不能发起提名，但仍可参与私聊、公聊，且仍可能被存活玩家再次提名处决）"}。")
             appendLine()
+            val thinksEvil = role.team.isEvil || me.isEvil
             appendLine("【你的阵营胜负目标】")
-            if (me.isEvil) {
+            if (thinksEvil) {
                 appendLine("- 你代表【邪恶阵营】作战：当恶魔仍在场且场上存活玩家降至不超过 2 人，或符合剧本特定邪恶获胜条件时（如处决【圣徒】、无处决触发【涡流】、处决善良【镜像双子】等），邪恶阵营立即获胜。")
                 appendLine("- 你需要避免：恶魔死亡且无法继位/传位（【红唇女郎】在 ≥5 人存活时继位、小恶魔自杀传位、【方古】首次杀外来者跳转、【主谋】触发额外一天等），或因【市长】3 人平安夜导致善良获胜。")
             } else {
