@@ -71,6 +71,8 @@ import com.ui.common.UIAvatar
 import com.ui.common.pageInsetsBottom
 import com.ui.common.pageInsetsTop
 import com.ui.common.theme.UIActionBrush
+import com.ui.common.theme.UIAtelierBrass
+import com.ui.common.theme.UIAtelierBrassBg
 import com.ui.common.theme.UIBlobBlue
 import com.ui.common.theme.UIFieldFill
 import com.ui.common.theme.UIFriendBarCreateButtonText
@@ -1886,7 +1888,7 @@ private fun StorytellerRolePickerDialog(
                 )
             }
             Text(
-                text = "按阵营切换选择；若已被其他 AI 持有会自动与之互换",
+                text = "按阵营切换；标「⇄ 互换」表示该身份已被占用，点选将与对应玩家对调",
                 fontSize = 11.5.sp,
                 color = UIFriendBarItemSubtitleColor,
             )
@@ -1920,11 +1922,18 @@ private fun StorytellerRolePickerDialog(
                     val holderSeat = holderFid?.let { selectedIds.indexOf(it) + 1 }?.takeIf { it > 0 }
                     val holderName = holderFid?.let { id -> friends.firstOrNull { it.id == id }?.name }
                     val isSelected = role.key == currentKey
+                    val needsSwap = !isSelected && holderSeat != null
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clickable { onSelectRole(role.key) }
-                            .background(if (isSelected) teamColor.copy(alpha = 0.08f) else Color.Transparent)
+                            .background(
+                                when {
+                                    isSelected -> teamColor.copy(alpha = 0.09f)
+                                    needsSwap -> UIAtelierBrassBg.copy(alpha = 0.45f)
+                                    else -> Color.Transparent
+                                },
+                            )
                             .padding(horizontal = 14.dp, vertical = 10.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -1938,7 +1947,11 @@ private fun StorytellerRolePickerDialog(
                                     text = role.name,
                                     fontSize = 13.5.sp,
                                     fontWeight = FontWeight.SemiBold,
-                                    color = if (isSelected) teamColor else UIFriendBarTitleColor,
+                                    color = when {
+                                        isSelected -> teamColor
+                                        needsSwap -> UIAtelierBrass
+                                        else -> UIFriendBarTitleColor
+                                    },
                                 )
                                 if (role.requiresStoryteller) {
                                     Text(
@@ -1952,6 +1965,25 @@ private fun StorytellerRolePickerDialog(
                                             .padding(horizontal = 6.dp, vertical = 1.dp),
                                     )
                                 }
+                                if (needsSwap) {
+                                    Text(
+                                        text = "已选·${holderSeat}号${holderName?.let { " $it" }.orEmpty()}",
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = UIAtelierBrass,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(50))
+                                            .background(UIAtelierBrassBg)
+                                            .border(
+                                                0.6.dp,
+                                                UIAtelierBrass.copy(alpha = 0.45f),
+                                                RoundedCornerShape(50),
+                                            )
+                                            .padding(horizontal = 6.dp, vertical = 1.dp),
+                                    )
+                                }
                             }
                             Text(
                                 text = role.abilitySummary,
@@ -1962,16 +1994,31 @@ private fun StorytellerRolePickerDialog(
                         }
                         if (isSelected) {
                             Text(
-                                text = "当前",
+                                text = "✓ 当前",
                                 fontSize = 11.sp,
                                 fontWeight = FontWeight.SemiBold,
                                 color = teamColor,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(50))
+                                    .background(teamColor.copy(alpha = 0.14f))
+                                    .padding(horizontal = 8.dp, vertical = 3.dp),
                             )
-                        } else if (holderSeat != null) {
+                        } else if (needsSwap) {
                             Text(
-                                text = "${holderSeat}号${holderName?.let { "·$it" }.orEmpty()} 互换",
+                                text = "⇄ 互换",
                                 fontSize = 10.5.sp,
-                                color = UIFriendBarItemSubtitleColor,
+                                fontWeight = FontWeight.SemiBold,
+                                color = UIAtelierBrass,
+                                maxLines = 1,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(50))
+                                    .background(UIAtelierBrassBg)
+                                    .border(
+                                        0.7.dp,
+                                        UIAtelierBrass.copy(alpha = 0.55f),
+                                        RoundedCornerShape(50),
+                                    )
+                                    .padding(horizontal = 8.dp, vertical = 3.dp),
                             )
                         }
                     }
