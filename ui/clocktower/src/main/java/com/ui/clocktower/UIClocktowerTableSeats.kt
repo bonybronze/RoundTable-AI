@@ -81,7 +81,7 @@ internal fun ClocktowerSeatColumns(
     modifier: Modifier = Modifier,
 ) {
     val ordered = remember(state.seats) { state.seats.sortedBy { it.seat } }
-    val activeMarks = if (!state.spectating && !state.finished) manualMarks else emptyMap()
+    val activeMarks = if (!state.spectating && !state.isStoryteller && !state.finished) manualMarks else emptyMap()
     val split = (ordered.size + 1) / 2
     val left = remember(ordered) { ordered.take(split) }
     val right = remember(ordered) { ordered.drop(split) }

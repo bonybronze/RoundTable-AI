@@ -72,7 +72,7 @@ internal fun ClocktowerSeatDossierDialog(
 ) {
     val surface = if (night) UITableTokens.NightSurface else UITableTokens.DaySurface
     val border = if (night) UITableTokens.NightStroke else UITableTokens.DayStroke
-    val canMark = !state.spectating && !state.finished && !seat.isHuman && !seat.isKnownEvilMate
+    val canMark = !state.spectating && !state.isStoryteller && !state.finished && !seat.isHuman && !seat.isKnownEvilMate
 
     val seatEntries = remember(state.bubbles, seat.seat) {
         state.bubbles.filter { it.seat == seat.seat }

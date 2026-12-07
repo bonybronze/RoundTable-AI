@@ -132,11 +132,12 @@ fun UIClocktowerTableScreen(
                 textColor = textColor,
                 dimColor = dimColor,
                 spectating = state.spectating,
+                isStoryteller = state.isStoryteller,
                 autoSpeak = state.autoSpeak,
                 speechReady = state.speechReady,
                 showThinking = state.showThinking,
                 onOpenGrimoire = if (state.seats.isNotEmpty()) ({ showGrimoire = true }) else null,
-                onToggleThinking = if (!state.spectating && !state.finished) onToggleShowThinking else null,
+                onToggleThinking = if (!state.spectating && !state.isStoryteller && !state.finished) onToggleShowThinking else null,
                 onToggleSpeak = onToggleAutoSpeak,
                 onOpenSettings = onOpenSettings,
                 onBack = onBack,
@@ -166,7 +167,7 @@ fun UIClocktowerTableScreen(
                 )
             }
 
-            if (state.showThinking && !state.spectating && state.running && !state.finished) {
+            if (state.showThinking && !state.spectating && !state.isStoryteller && state.running && !state.finished) {
                 ClocktowerCheatStrip(night = night)
             }
 

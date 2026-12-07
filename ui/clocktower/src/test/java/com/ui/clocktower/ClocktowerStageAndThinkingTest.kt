@@ -479,6 +479,10 @@ class ClocktowerStageAndThinkingTest {
         assertFalse(canSeeClocktowerWhisperRoom(state, partition.rooms[1]))
         assertFalse(canSeeClocktowerWhisperRoom(state.copy(selfSeat = 6), partition.rooms[0]))
         assertTrue(canSeeClocktowerWhisperRoom(state.copy(spectating = true), partition.rooms[0]))
+        assertTrue(
+            "扮演说书人时应能直接看到所有密室内的实时对话",
+            canSeeClocktowerWhisperRoom(state.copy(selfSeat = null, spectating = false, isStoryteller = true), partition.rooms[0]),
+        )
 
         val bubbles = listOf(
             UIClocktowerBubble("w1", 1, 1, "1号", kind = UIClocktowerBubbleKind.WHISPER, scopeTag = "私聊 1↔2↔3", text = "我们3个核对一下"),

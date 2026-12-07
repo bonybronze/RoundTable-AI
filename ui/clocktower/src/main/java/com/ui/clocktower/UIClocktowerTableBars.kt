@@ -67,6 +67,7 @@ internal fun ClocktowerTopBar(
     textColor: Color,
     dimColor: Color,
     spectating: Boolean,
+    isStoryteller: Boolean = false,
     autoSpeak: Boolean,
     speechReady: Boolean,
     showThinking: Boolean,
@@ -111,9 +112,9 @@ internal fun ClocktowerTopBar(
                 )
             }
         }
-        if (spectating) {
+        if (spectating || isStoryteller) {
             ClocktowerTag(
-                text = "上帝",
+                text = if (isStoryteller) "说书人" else "上帝",
                 night = night,
                 color = if (night) UITableTokens.SelfBlueNight else UITableTokens.SelfBlue,
             )
@@ -187,7 +188,7 @@ internal fun ClocktowerSelfBar(
     dimColor: Color,
     onNudge: (() -> Unit)?,
 ) {
-    if (!state.spectating && state.selfSeat == null) return
+    if (!state.spectating && !state.isStoryteller && state.selfSeat == null) return
 
     Row(
         modifier = Modifier
@@ -200,14 +201,18 @@ internal fun ClocktowerSelfBar(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        if (state.spectating) {
+        if (state.spectating || state.isStoryteller) {
             ClocktowerTag(
-                text = "观战",
+                text = if (state.isStoryteller) "说书人" else "观战",
                 night = night,
                 color = if (night) UITableTokens.SelfBlueNight else UITableTokens.SelfBlue,
             )
             Text(
-                text = "${state.seats.size} 人《${state.scriptTitle}》 · 全视角魔典已开启",
+                text = if (state.isStoryteller) {
+                    "${state.seats.size} 人《${state.scriptTitle}》 · 说书人全视角裁定中"
+                } else {
+                    "${state.seats.size} 人《${state.scriptTitle}》 · 全视角魔典已开启"
+                },
                 fontSize = UITableTokens.FsName,
                 color = dimColor,
                 modifier = Modifier.weight(1f),
@@ -271,7 +276,7 @@ internal fun ClocktowerNoteBars(
 ) {
     val hasBlock = state.onTheBlockSeat != null
     val hasPills = state.selfNotePills.isNotEmpty()
-    val hasBluffs = !state.demonBluffsText.isNullOrBlank() && state.spectating
+    val hasBluffs = !state.demonBluffsText.isNullOrBlank() && (state.spectating || state.isStoryteller)
     val whisperGroups = state.whisperRoomGroupsToday.ifEmpty {
         state.whisperPairsToday.map { listOf(it.first, it.second) }
     }

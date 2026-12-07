@@ -107,8 +107,9 @@ internal fun ClocktowerGrimoireDialog(
 ) {
     val surface = if (night) UITableTokens.NightSurface else UITableTokens.DaySurface
     val border = if (night) UITableTokens.NightStroke else UITableTokens.DayStroke
-    val defaultTab = if (state.spectating || state.finished) 1 else 0
-    var activeTab by rememberSaveable(state.gameId, state.spectating, state.finished) {
+    val isObserver = state.spectating || state.isStoryteller
+    val defaultTab = if (isObserver || state.finished) 1 else 0
+    var activeTab by rememberSaveable(state.gameId, isObserver, state.finished) {
         mutableIntStateOf(defaultTab)
     }
     val ledgerStats = remember(state.seats, state.bubbles, state.nominations) {
@@ -137,7 +138,7 @@ internal fun ClocktowerGrimoireDialog(
             ) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = if (state.spectating || state.finished) "说书人魔典" else "魔典图鉴与台账",
+                        text = if (isObserver || state.finished) "说书人魔典" else "魔典图鉴与台账",
                         fontSize = 16.sp,
                         fontWeight = FontWeight.Bold,
                         color = textColor,
@@ -211,7 +212,7 @@ private fun ScriptRolesTabContent(
     val filteredRoles = remember(state.scriptRoles, teamFilter) {
         filterClocktowerScriptRoles(state.scriptRoles, teamFilter)
     }
-    val observerOrEnded = state.spectating || state.finished
+    val observerOrEnded = state.spectating || state.isStoryteller || state.finished
     val activeRoleNames = remember(state.seats, observerOrEnded) {
         if (observerOrEnded) {
             state.seats.flatMap { listOf(it.trueRoleLabel, it.apparentRoleLabel) }.filter { it.isNotBlank() }.toSet()
@@ -373,7 +374,7 @@ private fun LedgerTabContent(
     val accent = if (night) UITableTokens.SelfBlueNight else UITableTokens.SelfBlue
     val aliveCount = state.seats.count { it.alive }
     val ghostAvailableCount = state.seats.count { !it.alive && it.ghostVoteAvailable }
-    val observerOrEnded = state.spectating || state.finished
+    val observerOrEnded = state.spectating || state.isStoryteller || state.finished
 
     Column(
         modifier = Modifier

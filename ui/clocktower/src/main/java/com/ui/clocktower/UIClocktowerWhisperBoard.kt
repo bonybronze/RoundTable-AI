@@ -130,6 +130,7 @@ internal fun canSeeClocktowerWhisperRoom(
     state: UIClocktowerTableState,
     room: ClocktowerWhisperRoom,
 ): Boolean = state.spectating ||
+    state.isStoryteller ||
     state.finished ||
     (state.selfSeat != null && state.selfSeat in room.seats)
 

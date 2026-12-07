@@ -2408,11 +2408,15 @@ class ClocktowerDirector(
                         } else {
                             "【畸形秀演员】（不能疯狂声称自己是外来者）"
                         }
+                        val whisperSnap = table.transcript
+                            .filter { it.day == day && it.phase == ClocktowerPhase.DAY_WHISPER && it.seat == mSeat && it.kind == ClocktowerMsgKind.WHISPER }
+                            .joinToString(" / ") { it.text }
                         val speechSnap = table.transcript
                             .filter { it.day == day && it.phase == ClocktowerPhase.DAY_PUBLIC && it.seat == mSeat && it.kind == ClocktowerMsgKind.SPEECH }
                             .joinToString(" / ") { it.text }
                             .ifBlank { "今日公聊暂无发言" }
-                        "- ${mSeat}号：$tag；今日发言：$speechSnap"
+                        val whisperLine = if (whisperSnap.isNotBlank()) "；私聊：$whisperSnap" else ""
+                        "- ${mSeat}号：$tag；公聊：$speechSnap$whisperLine"
                     }
                     val execTarget = resolveStorytellerSeatPick(
                         table = table,

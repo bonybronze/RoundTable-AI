@@ -304,7 +304,7 @@ data class UIClocktowerTableState(
     val autoSpeak: Boolean,
     val speechReady: Boolean,
     val showThinking: Boolean,
-    val effectiveShowThinking: Boolean = spectating || finished || showThinking,
+    val effectiveShowThinking: Boolean = spectating || isStoryteller || finished || showThinking,
     val hiddenThinkingSeats: Set<Int> = emptySet(),
     val bubbleVisible: Map<Int, Boolean> = emptyMap(),
     val speakingSeat: Int? = null,
