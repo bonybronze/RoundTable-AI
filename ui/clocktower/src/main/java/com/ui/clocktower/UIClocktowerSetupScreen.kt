@@ -170,6 +170,69 @@ fun UIClocktowerSetupScreen(
     val humanPlays = effectiveMode == UIClocktowerParticipationMode.PLAYER
     val isStoryteller = effectiveMode == UIClocktowerParticipationMode.STORYTELLER
 
+    fun syncManualDeal(
+        targetIds: List<String>,
+        targetScriptKey: String = activeScriptKey,
+        targetIsStoryteller: Boolean = isStoryteller,
+        pinKey: String? = pendingPinRoleKey,
+        keepExplicitStLock: Boolean = explicitStorytellerPicked,
+        resetExisting: Boolean = false,
+    ) {
+        if (!targetIsStoryteller || targetIds.size !in 5..12) return
+        val targetScriptRoles = if (targetScriptKey == activeScriptKey) {
+            scriptRoles
+        } else {
+            scriptRolesForScript(targetScriptKey)
+        }
+        val preservedStRoles = if (resetExisting) {
+            emptyList()
+        } else {
+            manualRolesMap.values
+                .filter { rKey -> targetScriptRoles.any { it.key == rKey && it.requiresStoryteller } }
+                .distinct()
+        }
+        val needsReseed = resetExisting ||
+            manualRolesMap.keys != targetIds.toSet() ||
+            manualRolesMap.values.any { k -> targetScriptRoles.none { it.key == k } }
+        var currentMap = if (needsReseed) {
+            val seeded = randomizeManualRoles(targetScriptKey, targetIds)
+            drunkDisguiseKey = seeded.drunkApparentRoleKey
+            redHerringSeat = seeded.redHerringSeat
+            seeded.rolesByFriendId
+        } else {
+            manualRolesMap
+        }
+        val keysToPin = buildList {
+            if (pinKey != null) add(pinKey)
+            if (needsReseed && keepExplicitStLock) {
+                preservedStRoles.forEach { if (it !in this) add(it) }
+            }
+        }
+        keysToPin.forEach { k ->
+            if (k !in currentMap.values) {
+                val pinRole = targetScriptRoles.firstOrNull { it.key == k }
+                val targetFid = if (pinRole != null) {
+                    currentMap.entries.firstOrNull { (_, rKey) ->
+                        val r = targetScriptRoles.firstOrNull { it.key == rKey }
+                        r?.team == pinRole.team && r.key !in keysToPin
+                    }?.key ?: targetIds.firstOrNull()
+                } else {
+                    targetIds.firstOrNull()
+                }
+                if (targetFid != null) {
+                    currentMap = assignOrSwapRole(currentMap, targetFid, k)
+                }
+            }
+        }
+        if (pinKey != null) {
+            pendingPinRoleKey = null
+        }
+        val encoded = encodeRoleAssignments(currentMap)
+        if (encoded != manualRolesEncoded) {
+            manualRolesEncoded = encoded
+        }
+    }
+
     LaunchedEffect(activeScriptKey, activePickedStRoleNames) {
         if (rolePreferences.none { it.key == rolePrefKey }) {
             rolePrefKey = "RANDOM"
@@ -180,37 +243,12 @@ fun UIClocktowerSetupScreen(
     }
 
     LaunchedEffect(isStoryteller, activeScriptKey, selectedIds, pendingPinRoleKey) {
-        if (isStoryteller && selectedIds.size in 5..12) {
-            val needsReseed = manualRolesMap.keys != selectedIds.toSet() ||
-                manualRolesMap.values.any { k -> scriptRoles.none { it.key == k } }
-            var currentMap = if (needsReseed) {
-                val seeded = randomizeManualRoles(activeScriptKey, selectedIds)
-                drunkDisguiseKey = seeded.drunkApparentRoleKey
-                redHerringSeat = seeded.redHerringSeat
-                seeded.rolesByFriendId
-            } else {
-                manualRolesMap
-            }
-            val pinKey = pendingPinRoleKey
-            if (pinKey != null) {
-                val pinRole = scriptRoles.firstOrNull { it.key == pinKey }
-                val targetFid = if (pinRole != null) {
-                    currentMap.entries.firstOrNull { (_, rKey) ->
-                        scriptRoles.firstOrNull { it.key == rKey }?.team == pinRole.team
-                    }?.key ?: selectedIds.firstOrNull()
-                } else {
-                    selectedIds.firstOrNull()
-                }
-                if (targetFid != null) {
-                    currentMap = assignOrSwapRole(currentMap, targetFid, pinKey)
-                }
-                pendingPinRoleKey = null
-            }
-            val encoded = encodeRoleAssignments(currentMap)
-            if (encoded != manualRolesEncoded) {
-                manualRolesEncoded = encoded
-            }
-        }
+        syncManualDeal(
+            targetIds = selectedIds,
+            targetScriptKey = activeScriptKey,
+            targetIsStoryteller = isStoryteller,
+            pinKey = pendingPinRoleKey,
+        )
     }
 
     val assignedKeysInOrder = remember(selectedIds, manualRolesMap) {
@@ -317,6 +355,16 @@ fun UIClocktowerSetupScreen(
                                                     redHerringSeat = null
                                                     explicitStorytellerPicked = false
                                                     pendingPinRoleKey = null
+                                                    if (mode == UIClocktowerParticipationMode.STORYTELLER) {
+                                                        syncManualDeal(
+                                                            targetIds = selectedIds,
+                                                            targetScriptKey = sc.key,
+                                                            targetIsStoryteller = true,
+                                                            pinKey = null,
+                                                            keepExplicitStLock = false,
+                                                            resetExisting = true,
+                                                        )
+                                                    }
                                                 }
                                                 .padding(horizontal = 12.dp, vertical = 10.dp),
                                             verticalArrangement = Arrangement.spacedBy(3.dp),
@@ -387,6 +435,10 @@ fun UIClocktowerSetupScreen(
                             modifier = Modifier.weight(1f),
                             onClick = {
                                 modeName = UIClocktowerParticipationMode.STORYTELLER.name
+                                syncManualDeal(
+                                    targetIds = selectedIds,
+                                    targetIsStoryteller = true,
+                                )
                             },
                         )
                         SetupModeCard(
@@ -501,6 +553,12 @@ fun UIClocktowerSetupScreen(
                                 explicitStorytellerPicked = true
                                 pendingPinRoleKey = opt.key
                                 modeName = UIClocktowerParticipationMode.STORYTELLER.name
+                                syncManualDeal(
+                                    targetIds = selectedIds,
+                                    targetIsStoryteller = true,
+                                    pinKey = opt.key,
+                                    keepExplicitStLock = true,
+                                )
                             } else {
                                 rolePrefKey = if (selected && opt.key != "RANDOM") "RANDOM" else opt.key
                             }
@@ -623,27 +681,6 @@ fun UIClocktowerSetupScreen(
                         }
                     }
 
-                    if (isStoryteller && selectedIds.isNotEmpty() && scriptRoles.isNotEmpty()) {
-                        StorytellerSetupAssignmentCard(
-                            selectedIds = selectedIds,
-                            friends = friends,
-                            scriptRoles = scriptRoles,
-                            assignedByFriendId = manualRolesMap,
-                            drunkDisguiseKey = drunkDisguiseKey,
-                            redHerringSeat = redHerringSeat,
-                            check = manualCheck,
-                            onRandomize = {
-                                val seeded = randomizeManualRoles(activeScriptKey, selectedIds)
-                                manualRolesEncoded = encodeRoleAssignments(seeded.rolesByFriendId)
-                                drunkDisguiseKey = seeded.drunkApparentRoleKey
-                                redHerringSeat = seeded.redHerringSeat
-                            },
-                            onPickRoleForFriend = { fid -> editingSeatFriendId = fid },
-                            onSelectDrunkDisguise = { drunkDisguiseKey = it },
-                            onSelectRedHerring = { redHerringSeat = it },
-                        )
-                    }
-
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.Bottom,
@@ -662,11 +699,13 @@ fun UIClocktowerSetupScreen(
                                 .border(0.75.dp, UIGlassStroke, RoundedCornerShape(50))
                                 .clickable {
                                     val maxAi = if (humanPlays) 11 else 12
-                                    selectedIds = if (selectedIds.size >= minOf(friends.size, maxAi)) {
+                                    val nextIds = if (selectedIds.size >= minOf(friends.size, maxAi)) {
                                         emptyList()
                                     } else {
                                         friends.take(maxAi).map { it.id }
                                     }
+                                    selectedIds = nextIds
+                                    syncManualDeal(targetIds = nextIds)
                                 }
                                 .padding(horizontal = 11.dp, vertical = 5.dp),
                             fontSize = 12.sp,
@@ -718,17 +757,42 @@ fun UIClocktowerSetupScreen(
                                     checked = picked,
                                     enabled = enabled,
                                     onClick = {
-                                        selectedIds = if (picked) {
+                                        val nextIds = if (picked) {
                                             selectedIds - friend.id
                                         } else if (selectedIds.size < maxAi) {
                                             selectedIds + friend.id
                                         } else {
                                             selectedIds
                                         }
+                                        if (nextIds != selectedIds) {
+                                            selectedIds = nextIds
+                                            syncManualDeal(targetIds = nextIds)
+                                        }
                                     },
                                 )
                             }
                         }
+                    }
+
+                    if (isStoryteller && selectedIds.isNotEmpty() && scriptRoles.isNotEmpty()) {
+                        StorytellerSetupAssignmentCard(
+                            selectedIds = selectedIds,
+                            friends = friends,
+                            scriptRoles = scriptRoles,
+                            assignedByFriendId = manualRolesMap,
+                            drunkDisguiseKey = drunkDisguiseKey,
+                            redHerringSeat = redHerringSeat,
+                            check = manualCheck,
+                            onRandomize = {
+                                val seeded = randomizeManualRoles(activeScriptKey, selectedIds)
+                                manualRolesEncoded = encodeRoleAssignments(seeded.rolesByFriendId)
+                                drunkDisguiseKey = seeded.drunkApparentRoleKey
+                                redHerringSeat = seeded.redHerringSeat
+                            },
+                            onPickRoleForFriend = { fid -> editingSeatFriendId = fid },
+                            onSelectDrunkDisguise = { drunkDisguiseKey = it },
+                            onSelectRedHerring = { redHerringSeat = it },
+                        )
                     }
                 } else {
                     SetupSectionTitle(
@@ -898,6 +962,12 @@ fun UIClocktowerSetupScreen(
                     explicitStorytellerPicked = true
                     pendingPinRoleKey = pickedKey
                     modeName = UIClocktowerParticipationMode.STORYTELLER.name
+                    syncManualDeal(
+                        targetIds = selectedIds,
+                        targetIsStoryteller = true,
+                        pinKey = pickedKey,
+                        keepExplicitStLock = true,
+                    )
                 } else {
                     rolePrefKey = pickedKey
                 }
@@ -1129,7 +1199,8 @@ private fun SetupSeatStrip(seats: List<SetupSeatPreview>) {
         modifier = Modifier
             .fillMaxWidth()
             .uiCard(shape = RoundedCornerShape(UIRadiusControl))
-            .padding(horizontal = 12.dp, vertical = 10.dp),
+            .padding(horizontal = 12.dp, vertical = 10.dp)
+            .height(30.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically,
     ) {
