@@ -110,6 +110,7 @@ class ClocktowerViewModel(application: Application) : AndroidViewModel(applicati
     private val ais = mutableMapOf<String, IAI>()
     private var friendById: Map<String, Friend> = emptyMap()
     private var playJob: Job? = null
+    private var leaveSaveJob: Job? = null
     private val humanSeatAi = TableHumanSeatAI()
 
     private val controller = ClocktowerController(
@@ -251,6 +252,7 @@ class ClocktowerViewModel(application: Application) : AndroidViewModel(applicati
 
         playJob?.cancel()
         playJob = viewModelScope.launch {
+            leaveSaveJob?.join()
             _starting.value = true
             val ready = try {
                 runCatching { providerSettings.load() }
@@ -305,6 +307,7 @@ class ClocktowerViewModel(application: Application) : AndroidViewModel(applicati
     fun resumeGame(id: String) {
         playJob?.cancel()
         playJob = viewModelScope.launch {
+            leaveSaveJob?.join()
             _historyError.value = null
             runCatching { providerSettings.load() }
             val snap = store.load(id)
@@ -339,6 +342,7 @@ class ClocktowerViewModel(application: Application) : AndroidViewModel(applicati
 
     fun openRecord(id: String) {
         viewModelScope.launch {
+            leaveSaveJob?.join()
             val snap = store.load(id)
             if (snap == null) {
                 _historyError.value = "该对局记录读取失败"
@@ -354,6 +358,7 @@ class ClocktowerViewModel(application: Application) : AndroidViewModel(applicati
 
     fun deleteGame(id: String) {
         viewModelScope.launch {
+            leaveSaveJob?.join()
             if (state.value.gameId == id) leaveTable()
             store.delete(id)
             refreshSummaries()
@@ -368,11 +373,18 @@ class ClocktowerViewModel(application: Application) : AndroidViewModel(applicati
     }
 
     fun leaveTable() {
-        playJob?.cancel()
+        val activeJob = playJob
         playJob = null
         speechPlayer.stop(clearQueue = true)
         controller.closeTable()
-        refreshSummaries()
+        if (activeJob != null) {
+            leaveSaveJob = viewModelScope.launch {
+                runCatching { activeJob.cancelAndJoin() }
+                refreshSummaries()
+            }
+        } else {
+            refreshSummaries()
+        }
     }
 
     fun toggleAutoSpeak() {

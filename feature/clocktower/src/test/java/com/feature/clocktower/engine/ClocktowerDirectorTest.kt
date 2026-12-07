@@ -15,9 +15,14 @@ import com.feature.clocktower.game.ClocktowerSetupRules
 import com.feature.clocktower.game.ClocktowerWinner
 import com.feature.clocktower.prompt.ClocktowerPrompt
 import com.feature.clocktower.route.buildClocktowerReviewScriptRoles
+import com.feature.clocktower.store.ClocktowerGameStore
+import com.feature.clocktower.store.ClocktowerGameSummary
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
@@ -2157,5 +2162,139 @@ class ClocktowerDirectorTest {
         assertTrue("艺术家自由问题应触发密信回答", endSnv.game.storyHints[1].orEmpty().any { it.contains("恶魔在1号2号或5号之中吗") })
         assertTrue("畸形秀演员疯狂裁定应弹给说书人并执行处决", seenReqTitles.any { it.contains("疯狂规则") })
         assertFalse("3号畸形秀演员应因说书人疯狂处决死亡", endSnv.game.player(3).alive)
+    }
+
+    @Test
+    fun `离开对局中断后恢复不会跳阶段也不会重复执行已完成步骤`() = runBlocking {
+        val savedMap = mutableMapOf<String, ClocktowerSnapshot>()
+        val store = object : ClocktowerGameStore {
+            override suspend fun save(
+                id: String,
+                table: ClocktowerTable,
+                createdAt: Long,
+                customPrompt: String?,
+                limitName: String,
+                thinkingOff: Set<Int>,
+            ) {
+                savedMap[id] = ClocktowerSnapshot(table, customPrompt, limitName, thinkingOff)
+            }
+
+            override suspend fun load(id: String): ClocktowerSnapshot? = savedMap[id]
+            override suspend fun summaries(): List<ClocktowerGameSummary> = emptyList()
+            override suspend fun delete(id: String) { savedMap.remove(id) }
+            override suspend fun deleteFinished() = Unit
+        }
+
+        val phaseSequence = mutableListOf<ClocktowerPhase>()
+        val gateOnEmpath = CompletableDeferred<Unit>()
+        val resumeAllowFinish = AtomicBoolean(false)
+
+        val roster = (1..5).map { i ->
+            com.feature.clocktower.game.ClocktowerSeatProfile("r$i", "R$i", isHuman = false)
+        }
+        val manualRoles = mapOf(
+            1 to ClocktowerRole.WASHERWOMAN,
+            2 to ClocktowerRole.EMPATH,
+            3 to ClocktowerRole.SOLDIER,
+            4 to ClocktowerRole.POISONER,
+            5 to ClocktowerRole.IMP,
+        )
+
+        val controller = ClocktowerController(
+            store = store,
+            agentsFor = { player ->
+                ClocktowerSeatAgent(
+                    player.friendId,
+                    "mock",
+                    false,
+                    object : IAI {
+                        override var brandName = "AI"
+                        override var company = "AI"
+                        override var modelSet = mutableSetOf<String>()
+                        override val supportsJsonMode = true
+                        override suspend fun requestModel() = Unit
+                        @Suppress("DEPRECATION")
+                        override suspend fun chat(message: String, model: String) = ""
+                        override suspend fun chat(
+                            messages: List<ChatMessage>, model: String, systemPrompt: String?,
+                            enableThinking: Boolean, jsonMode: Boolean, webSearch: Boolean,
+                        ): String {
+                            val sys = systemPrompt.orEmpty()
+                            if (!jsonMode && !sys.contains("【输出要求】")) return "${player.seat}号发言。"
+                            val actionPart = sys.substringAfterLast("行动说明：", "")
+                            return when {
+                                sys.contains("target 可填 null") && actionPart.contains("自由私聊") -> """{"target":null,"reason":"略"}"""
+                                sys.contains("target 可填 null") && actionPart.contains("提名阶段") ->
+                                    if (player.seat == 1) """{"target":5,"reason":"投5"}""" else """{"target":null,"reason":"略"}"""
+                                sys.contains("是否投出赞成处决票") ->
+                                    if (player.seat != 5) """{"vote":true,"reason":"投5"}""" else """{"vote":false,"reason":"否"}"""
+                                else -> """{"target":1,"reason":"选1"}"""
+                            }
+                        }
+                        override fun chatStream(
+                            messages: List<ChatMessage>, model: String, systemPrompt: String?,
+                            enableThinking: Boolean, jsonMode: Boolean, webSearch: Boolean,
+                        ): Flow<ChatDelta> = flow { emit(ChatDelta(content = chat(messages, model, systemPrompt, enableThinking, jsonMode, webSearch))) }
+                    },
+                )
+            },
+            random = Random(3),
+            storytellerAi = object : IAI {
+                override var brandName = "ST"
+                override var company = "ST"
+                override var modelSet = mutableSetOf<String>()
+                override suspend fun requestModel() = Unit
+                @Suppress("DEPRECATION")
+                override suspend fun chat(message: String, model: String) = ""
+                override suspend fun chat(
+                    messages: List<ChatMessage>, model: String, systemPrompt: String?,
+                    enableThinking: Boolean, jsonMode: Boolean, webSearch: Boolean,
+                ): String {
+                    val prompt = messages.lastOrNull()?.content.orEmpty()
+                    if (prompt.contains("共情者") && !resumeAllowFinish.get()) {
+                        gateOnEmpath.complete(Unit)
+                        delay(60_000L)
+                    }
+                    return prompt
+                }
+            },
+        )
+
+        val job = launch {
+            try {
+                controller.startNew(
+                    roster = roster,
+                    limitName = "FAST",
+                    humanStoryteller = true,
+                    manualRolesBySeat = manualRoles,
+                    script = ClocktowerScript.TROUBLE_BREWING,
+                )
+            } catch (_: CancellationException) {
+            }
+        }
+        withTimeout(10_000L) { gateOnEmpath.await() }
+        val gameId = controller.state.value.gameId!!
+        // 模拟玩家在首夜进行到共情者前离开对局
+        job.cancel()
+        job.join()
+
+        val savedAfterLeave = savedMap[gameId]?.table
+        assertNotNull("离开对局后必须已保存检查点", savedAfterLeave)
+        assertEquals("中断时应仍停留在首夜，绝不能跳阶段", ClocktowerPhase.FIRST_NIGHT, savedAfterLeave!!.game.phase)
+        assertTrue("首夜已完成的爪牙/恶魔/洗衣妇密信应已保留", savedAfterLeave.game.storyHints[1].orEmpty().isNotEmpty())
+        assertTrue("中断前的首夜进度标记应已保存", savedAfterLeave.game.nightProgressStep >= 4)
+
+        // 恢复对局：应当从首夜剩余部分继续，随后按顺序进入白天私聊 -> 广场公聊 -> 提名 -> 完局
+        resumeAllowFinish.set(true)
+        assertTrue(controller.resume(gameId))
+        val finalState = controller.state.value
+        assertTrue("恢复后应顺利打完对局", finalState.finished)
+        val endTable = finalState.table!!
+        assertEquals("恢复继续后洗衣妇不应重复收到两遍首夜信息", 1, endTable.game.storyHints[1].orEmpty().size)
+        val seenPhases = endTable.transcript.map { it.phase }.distinct()
+        assertTrue("应正常经历白天私聊阶段", ClocktowerPhase.DAY_WHISPER in seenPhases)
+        assertTrue("应正常经历广场公聊阶段", ClocktowerPhase.DAY_PUBLIC in seenPhases)
+        assertTrue("应正常经历提名/投票阶段", ClocktowerPhase.DAY_VOTE in seenPhases)
+        assertEquals(0, phaseSequence.size)
     }
 }

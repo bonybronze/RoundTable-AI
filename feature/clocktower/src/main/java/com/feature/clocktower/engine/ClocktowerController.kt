@@ -4,6 +4,7 @@ import com.core.ai.entity.IAI
 import com.core.table.TablePacing
 import com.core.table.TableRetryCoordinator
 import com.core.table.TableTurnLimit
+import com.feature.clocktower.game.ClocktowerPhase
 import com.feature.clocktower.game.ClocktowerPlayer
 import com.feature.clocktower.game.ClocktowerRole
 import com.feature.clocktower.game.ClocktowerScript
@@ -11,10 +12,12 @@ import com.feature.clocktower.game.ClocktowerSeatProfile
 import com.feature.clocktower.game.ClocktowerSetupRules
 import com.feature.clocktower.store.ClocktowerGameStore
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.withContext
 import java.util.UUID
 import kotlin.random.Random
 
@@ -173,6 +176,7 @@ class ClocktowerController(
         limitName: String,
     ) {
         val agents = initial.game.players.associate { p -> p.seat to agentsFor(p) }
+        var latestCheckpoint: ClocktowerTable = initial
         val director = ClocktowerDirector(
             agents = agents,
             random = random,
@@ -185,6 +189,9 @@ class ClocktowerController(
                 _state.update { it.copy(progress = progress) }
             },
             onTranscript = { t ->
+                if (t.game.phase != ClocktowerPhase.DAY_VOTE && t.game.phase != ClocktowerPhase.DUSK_EXECUTION) {
+                    latestCheckpoint = t
+                }
                 _state.update { it.copy(table = t) }
             },
             onLive = { live ->
@@ -197,9 +204,11 @@ class ClocktowerController(
         )
         try {
             val endTable = director.play(initial) { updated ->
+                latestCheckpoint = updated
                 store.save(id, updated, createdAt, customPrompt, limitName, pacing.allThinkingOff)
                 _state.update { it.copy(table = updated, finished = updated.game.isFinished) }
             }
+            latestCheckpoint = endTable
             store.save(id, endTable, createdAt, customPrompt, limitName, pacing.allThinkingOff)
             _state.update {
                 it.copy(
@@ -212,6 +221,11 @@ class ClocktowerController(
                 )
             }
         } catch (ce: CancellationException) {
+            withContext(NonCancellable) {
+                runCatching {
+                    store.save(id, latestCheckpoint, createdAt, customPrompt, limitName, pacing.allThinkingOff)
+                }
+            }
             _state.update { it.copy(running = false, live = null, humanRequest = null) }
             throw ce
         } catch (t: Throwable) {

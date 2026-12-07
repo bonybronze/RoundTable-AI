@@ -159,6 +159,10 @@ data class ClocktowerGame(
     val moonchildTargetSeat: Int? = null,
     val gossipStatementToday: String? = null,
     val gossipSpeakerSeatToday: Int? = null,
+    val nightProgressStep: Int = 0,
+    val pendingNightDeaths: List<Int> = emptyList(),
+    val pendingRavenkeeperSeat: Int? = null,
+    val pendingSageSeat: Int? = null,
 ) {
     val isFinished: Boolean get() = phase == ClocktowerPhase.FINISHED || winner != null
     val alivePlayers: List<ClocktowerPlayer> get() = players.filter { it.alive }
@@ -261,6 +265,10 @@ data class ClocktowerGame(
             cerenovusTargetSeat = null,
             cerenovusMadRole = null,
             anomalizedTonightCount = 0,
+            nightProgressStep = 0,
+            pendingNightDeaths = emptyList(),
+            pendingRavenkeeperSeat = null,
+            pendingSageSeat = null,
             players = players.map { p ->
                 val nextDrunkTurns = if (p.drunkTurnsRemaining > 0) p.drunkTurnsRemaining - 1 else 0
                 val keepDrunk = p.sweetheartKeepDrunk() || nextDrunkTurns > 0
@@ -1173,6 +1181,10 @@ data class ClocktowerGame(
             minionNominatedToday = false,
             gossipStatementToday = null,
             gossipSpeakerSeatToday = null,
+            nightProgressStep = 0,
+            pendingNightDeaths = emptyList(),
+            pendingRavenkeeperSeat = null,
+            pendingSageSeat = null,
             publicHistory = publicHistory + announcement,
         )
         return base.checkImmediateEnd()
