@@ -74,7 +74,7 @@ SOFTWARE.
 
 ## 4. Built-in Live2D Models (`core/live2d/src/main/assets/live2d/model_*`)
 
-- **Directories**: `model_claude/`, `model_deepseek_fish/`, `model_gemini2/`, `model_gemini_star/`
+- **Directories**: `model_claude/`, `model_deepseek_fish/`, `model_gemini_star/`
 - **Format**: Live2D Cubism MOC3 (version 5)
 - **Origin & Attribution**:
   All bundled Live2D models are original/project-created models for RoundTable AI (see each folder's `source.txt`). No official Live2D Inc. sample models (such as Haru or Hiyori) are distributed. Character themes are inspired by AI model personas and are not official brand mascots of DeepSeek, Google Gemini, or Anthropic Claude.
