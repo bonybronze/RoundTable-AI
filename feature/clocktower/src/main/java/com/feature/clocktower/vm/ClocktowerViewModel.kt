@@ -194,6 +194,7 @@ class ClocktowerViewModel(application: Application) : AndroidViewModel(applicati
         humanStoryteller: Boolean = false,
         manualRolesByFriendId: Map<String, String> = emptyMap(),
         drunkApparentRoleKey: String? = null,
+        lunaticApparentRoleKey: String? = null,
         redHerringSeat: Int? = null,
         scriptKey: String = ClocktowerScript.TROUBLE_BREWING.name,
     ) {
@@ -233,6 +234,9 @@ class ClocktowerViewModel(application: Application) : AndroidViewModel(applicati
             null
         }
         val drunkApparentRole = drunkApparentRoleKey?.let { key ->
+            ClocktowerRole.entries.firstOrNull { it.name == key }
+        }
+        val lunaticApparentRole = lunaticApparentRoleKey?.let { key ->
             ClocktowerRole.entries.firstOrNull { it.name == key }
         }
         val forcedRole = if (actualHumanPlays) {
@@ -281,6 +285,7 @@ class ClocktowerViewModel(application: Application) : AndroidViewModel(applicati
                     humanStoryteller = humanStoryteller,
                     manualRolesBySeat = manualRolesBySeat,
                     drunkApparentRole = drunkApparentRole,
+                    lunaticApparentRole = lunaticApparentRole,
                     redHerringSeat = redHerringSeat,
                     script = script,
                 )

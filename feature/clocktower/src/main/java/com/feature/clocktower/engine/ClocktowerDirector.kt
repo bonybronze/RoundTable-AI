@@ -322,6 +322,40 @@ class ClocktowerDirector(
                 val g = table.game.appendStoryHint(demon.seat, demonMsg)
                 table = table.copy(game = g).appendSecret(demon.seat, demonMsg)
             }
+            val lunatic = table.game.players.firstOrNull { it.trueRole == ClocktowerRole.LUNATIC }
+            if (lunatic != null) {
+                val fakeMinionCount = ClocktowerSetupRules.baseDistribution(table.game.players.size).minions
+                val fakeMinions = table.game.players
+                    .filter { it.seat != lunatic.seat }
+                    .shuffled(random)
+                    .take(fakeMinionCount)
+                val fakeBluffs = ClocktowerSetupRules.rolesFor(table.game.script)
+                    .filter { r -> !r.team.isEvil && table.game.players.none { p -> p.trueRole == r } }
+                    .shuffled(random)
+                    .take(3)
+                val fakeMinionText = if (fakeMinions.isNotEmpty()) {
+                    "你的爪牙队友是：${fakeMinions.joinToString("、") { "${it.seat}号「${it.name}」" }}。"
+                } else {
+                    "本局场上无爪牙同伴。"
+                }
+                val fakeBluffText = if (fakeBluffs.isNotEmpty()) {
+                    "场外三个不在场的善良伪装角色：${fakeBluffs.joinToString("、") { it.zhName }}。"
+                } else {
+                    "准备迎战善良阵营。"
+                }
+                val suggestedLunaticMsg = "【首夜·恶魔密信】$fakeMinionText$fakeBluffText"
+                val lunaticMsg = resolveStorytellerDelivery(
+                    table = table,
+                    target = lunatic,
+                    roleTitle = "${lunatic.apparentRole.zhName}（疯子伪装）",
+                    teamLabel = lunatic.apparentRole.team.label,
+                    abilitySummary = lunatic.apparentRole.abilitySummary,
+                    contextSummary = "首夜唤醒【疯子】${lunatic.seat}号（以为自己是${lunatic.apparentRole.zhName}）：请为其指定虚假爪牙与三个伪装身份",
+                    suggestedInfo = suggestedLunaticMsg,
+                )
+                table = table.copy(game = table.game.appendStoryHint(lunatic.seat, lunaticMsg))
+                    .appendSecret(lunatic.seat, lunaticMsg)
+            }
             table = table.copy(game = table.game.copy(nightProgressStep = 2))
             onTranscript(table)
         }

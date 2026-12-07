@@ -168,6 +168,7 @@ fun UIClocktowerSetupScreen(
     var customPrompt by rememberSaveable { mutableStateOf("") }
     var manualRolesEncoded by rememberSaveable { mutableStateOf("") }
     var drunkDisguiseKey by rememberSaveable { mutableStateOf<String?>(null) }
+    var lunaticDisguiseKey by rememberSaveable { mutableStateOf<String?>(null) }
     var redHerringSeat by rememberSaveable { mutableStateOf<Int?>(null) }
     var editingSeatFriendId by remember { mutableStateOf<String?>(null) }
     var roleTeamTabName by rememberSaveable { mutableStateOf(UIClocktowerTeam.TOWNSFOLK.name) }
@@ -218,6 +219,7 @@ fun UIClocktowerSetupScreen(
             }
             val seeded = randomizeManualRoles(targetScriptKey, targetIds, activeLocks)
             drunkDisguiseKey = seeded.drunkApparentRoleKey
+            lunaticDisguiseKey = seeded.lunaticApparentRoleKey
             redHerringSeat = seeded.redHerringSeat
             seeded.rolesByFriendId
         } else {
@@ -394,6 +396,7 @@ fun UIClocktowerSetupScreen(
                                                     rolePrefKey = "RANDOM"
                                                     manualRolesEncoded = ""
                                                     drunkDisguiseKey = null
+                                                    lunaticDisguiseKey = null
                                                     redHerringSeat = null
                                                     lockedManualFriendIds = emptyList()
                                                     explicitStorytellerPicked = false
@@ -981,6 +984,7 @@ fun UIClocktowerSetupScreen(
                                 assignedByFriendId = manualRolesMap,
                                 lockedFriendIds = activeLockSet,
                                 drunkDisguiseKey = drunkDisguiseKey,
+                                lunaticDisguiseKey = lunaticDisguiseKey,
                                 redHerringSeat = redHerringSeat,
                                 check = manualCheck,
                                 onRandomize = {
@@ -988,6 +992,7 @@ fun UIClocktowerSetupScreen(
                                     val seeded = randomizeManualRoles(activeScriptKey, selectedIds, lockedMap)
                                     manualRolesEncoded = encodeRoleAssignments(seeded.rolesByFriendId)
                                     drunkDisguiseKey = seeded.drunkApparentRoleKey
+                                    lunaticDisguiseKey = seeded.lunaticApparentRoleKey
                                     redHerringSeat = seeded.redHerringSeat
                                 },
                                 onToggleLock = { fid ->
@@ -1000,6 +1005,7 @@ fun UIClocktowerSetupScreen(
                                 onClearLocks = { lockedManualFriendIds = emptyList() },
                                 onPickRoleForFriend = { fid -> editingSeatFriendId = fid },
                                 onSelectDrunkDisguise = { drunkDisguiseKey = it },
+                                onSelectLunaticDisguise = { lunaticDisguiseKey = it },
                                 onSelectRedHerring = { redHerringSeat = it },
                             )
                         } else {
@@ -1159,6 +1165,7 @@ fun UIClocktowerSetupScreen(
                         UIClocktowerManualDeal(
                             rolesByFriendId = manualRolesMap,
                             drunkApparentRoleKey = drunkDisguiseKey,
+                            lunaticApparentRoleKey = lunaticDisguiseKey,
                             redHerringSeat = redHerringSeat,
                         )
                     } else {
@@ -1204,11 +1211,16 @@ fun UIClocktowerSetupScreen(
                 } else if (updated.values.none { k -> scriptRoles.any { it.key == k && it.requiresStoryteller } }) {
                     explicitStorytellerPicked = false
                 }
-                if (pickedKey == "DRUNK" && drunkDisguiseKey == null) {
-                    val used = updated.values.toSet()
+                val used = updated.values.toSet()
+                if ("DRUNK" in used && (drunkDisguiseKey == null || drunkDisguiseKey in used)) {
                     drunkDisguiseKey = scriptRoles.firstOrNull {
                         it.team == UIClocktowerTeam.TOWNSFOLK && it.key !in used
                     }?.key
+                }
+                if ("LUNATIC" in used && lunaticDisguiseKey == null) {
+                    lunaticDisguiseKey = scriptRoles.firstOrNull {
+                        it.team == UIClocktowerTeam.DEMON && it.key in used
+                    }?.key ?: scriptRoles.firstOrNull { it.team == UIClocktowerTeam.DEMON }?.key
                 }
                 editingSeatFriendId = null
             },
@@ -1704,6 +1716,7 @@ private fun StorytellerSetupAssignmentCard(
     assignedByFriendId: Map<String, String>,
     lockedFriendIds: Set<String>,
     drunkDisguiseKey: String?,
+    lunaticDisguiseKey: String?,
     redHerringSeat: Int?,
     check: UIClocktowerManualCheck,
     onRandomize: () -> Unit,
@@ -1711,6 +1724,7 @@ private fun StorytellerSetupAssignmentCard(
     onClearLocks: () -> Unit,
     onPickRoleForFriend: (String) -> Unit,
     onSelectDrunkDisguise: (String) -> Unit,
+    onSelectLunaticDisguise: (String) -> Unit,
     onSelectRedHerring: (Int) -> Unit,
 ) {
     val allLocked = selectedIds.isNotEmpty() && selectedIds.all { it in lockedFriendIds }
@@ -1883,38 +1897,31 @@ private fun StorytellerSetupAssignmentCard(
                 it.team == UIClocktowerTeam.TOWNSFOLK && it.key !in usedKeys
             }
             if (unusedTownsfolk.isNotEmpty()) {
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text(
-                        text = "酒鬼自以为的身份（场外镇民）",
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = UIFriendBarTitleColor,
-                    )
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        unusedTownsfolk.forEach { opt ->
-                            val selected = drunkDisguiseKey == opt.key
-                            Text(
-                                text = opt.name,
-                                fontSize = 11.5.sp,
-                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-                                color = if (selected) Color.White else UIFriendBarTitleColor,
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(50))
-                                    .then(
-                                        if (selected) Modifier.background(UIActionBrush)
-                                        else Modifier
-                                            .background(UIGlassSurfaceStrong)
-                                            .border(0.7.dp, UIGlassStroke, RoundedCornerShape(50)),
-                                    )
-                                    .clickable { onSelectDrunkDisguise(opt.key) }
-                                    .padding(horizontal = 10.dp, vertical = 5.dp),
-                            )
-                        }
-                    }
-                }
+                val effectiveDrunkKey = drunkDisguiseKey
+                    ?.takeIf { k -> unusedTownsfolk.any { it.key == k } }
+                    ?: unusedTownsfolk.first().key
+                StorytellerOptionChipGroup(
+                    title = "酒鬼自以为的身份（场外镇民）",
+                    options = unusedTownsfolk.map { it.key to it.name },
+                    selectedKey = effectiveDrunkKey,
+                    onSelect = onSelectDrunkDisguise,
+                )
+            }
+        }
+
+        if ("LUNATIC" in usedKeys) {
+            val demonRoles = scriptRoles.filter { it.team == UIClocktowerTeam.DEMON }
+            if (demonRoles.isNotEmpty()) {
+                val effectiveLunaticKey = lunaticDisguiseKey
+                    ?.takeIf { k -> demonRoles.any { it.key == k } }
+                    ?: demonRoles.firstOrNull { it.key in usedKeys }?.key
+                    ?: demonRoles.first().key
+                StorytellerOptionChipGroup(
+                    title = "疯子自以为的恶魔身份（可选本板任意恶魔）",
+                    options = demonRoles.map { it.key to it.name },
+                    selectedKey = effectiveLunaticKey,
+                    onSelect = onSelectLunaticDisguise,
+                )
             }
         }
 
@@ -1924,42 +1931,58 @@ private fun StorytellerSetupAssignmentCard(
                 val role = scriptRoles.firstOrNull { it.key == assignedByFriendId[fid] }
                 if (role != null && (role.team == UIClocktowerTeam.TOWNSFOLK || role.team == UIClocktowerTeam.OUTSIDER)) {
                     val name = friends.firstOrNull { it.id == fid }?.name ?: "${idx + 1}号"
-                    (idx + 1) to "${idx + 1}号 $name"
+                    (idx + 1).toString() to "${idx + 1}号 $name"
                 } else null
             }
             if (goodSeats.isNotEmpty()) {
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text(
-                        text = "占卜师宿敌（会被查验为恶魔）",
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = UIFriendBarTitleColor,
-                    )
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        goodSeats.forEach { (seatNum, label) ->
-                            val selected = redHerringSeat == seatNum
-                            Text(
-                                text = label,
-                                fontSize = 11.5.sp,
-                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-                                color = if (selected) Color.White else UIFriendBarTitleColor,
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(50))
-                                    .then(
-                                        if (selected) Modifier.background(UIActionBrush)
-                                        else Modifier
-                                            .background(UIGlassSurfaceStrong)
-                                            .border(0.7.dp, UIGlassStroke, RoundedCornerShape(50)),
-                                    )
-                                    .clickable { onSelectRedHerring(seatNum) }
-                                    .padding(horizontal = 10.dp, vertical = 5.dp),
-                            )
-                        }
-                    }
-                }
+                StorytellerOptionChipGroup(
+                    title = "占卜师宿敌（会被查验为恶魔）",
+                    options = goodSeats,
+                    selectedKey = redHerringSeat?.toString(),
+                    onSelect = { key -> key.toIntOrNull()?.let(onSelectRedHerring) },
+                )
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun StorytellerOptionChipGroup(
+    title: String,
+    options: List<Pair<String, String>>,
+    selectedKey: String?,
+    onSelect: (String) -> Unit,
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text(
+            text = title,
+            fontSize = 12.sp,
+            fontWeight = FontWeight.SemiBold,
+            color = UIFriendBarTitleColor,
+        )
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            options.forEach { (key, label) ->
+                val selected = selectedKey == key
+                Text(
+                    text = label,
+                    fontSize = 11.5.sp,
+                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                    color = if (selected) Color.White else UIFriendBarTitleColor,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(50))
+                        .then(
+                            if (selected) Modifier.background(UIActionBrush)
+                            else Modifier
+                                .background(UIGlassSurfaceStrong)
+                                .border(0.7.dp, UIGlassStroke, RoundedCornerShape(50)),
+                        )
+                        .clickable { onSelect(key) }
+                        .padding(horizontal = 10.dp, vertical = 5.dp),
+                )
             }
         }
     }

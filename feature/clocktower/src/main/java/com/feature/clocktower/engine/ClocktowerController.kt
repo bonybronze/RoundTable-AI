@@ -65,6 +65,7 @@ class ClocktowerController(
         humanStoryteller: Boolean = false,
         manualRolesBySeat: Map<Int, ClocktowerRole>? = null,
         drunkApparentRole: ClocktowerRole? = null,
+        lunaticApparentRole: ClocktowerRole? = null,
         redHerringSeat: Int? = null,
         script: ClocktowerScript = ClocktowerScript.TROUBLE_BREWING,
     ) {
@@ -73,6 +74,7 @@ class ClocktowerController(
                 roster = roster,
                 rolesBySeat = manualRolesBySeat,
                 drunkApparentRole = drunkApparentRole,
+                lunaticApparentRole = lunaticApparentRole,
                 explicitRedHerringSeat = redHerringSeat,
                 random = random,
                 script = script,

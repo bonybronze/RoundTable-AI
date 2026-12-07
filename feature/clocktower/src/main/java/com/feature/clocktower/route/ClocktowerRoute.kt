@@ -293,9 +293,11 @@ fun ClocktowerRoute(
                     )
                     val rolesMap = dealt.players.associate { p -> p.friendId to p.trueRole.name }
                     val drunkPlayer = dealt.players.firstOrNull { it.trueRole == ClocktowerRole.DRUNK }
+                    val lunaticPlayer = dealt.players.firstOrNull { it.trueRole == ClocktowerRole.LUNATIC }
                     UIClocktowerManualDeal(
                         rolesByFriendId = rolesMap,
                         drunkApparentRoleKey = drunkPlayer?.apparentRole?.name,
+                        lunaticApparentRoleKey = lunaticPlayer?.apparentRole?.name,
                         redHerringSeat = dealt.redHerringSeat,
                     )
                 } else {
@@ -325,6 +327,7 @@ fun ClocktowerRoute(
                     humanStoryteller = mode == UIClocktowerParticipationMode.STORYTELLER,
                     manualRolesByFriendId = manualDeal?.rolesByFriendId.orEmpty(),
                     drunkApparentRoleKey = manualDeal?.drunkApparentRoleKey,
+                    lunaticApparentRoleKey = manualDeal?.lunaticApparentRoleKey,
                     redHerringSeat = manualDeal?.redHerringSeat,
                     scriptKey = scriptKey,
                 )

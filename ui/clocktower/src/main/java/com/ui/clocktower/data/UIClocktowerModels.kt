@@ -149,6 +149,7 @@ enum class UIClocktowerParticipationMode { PLAYER, STORYTELLER, SPECTATE }
 data class UIClocktowerManualDeal(
     val rolesByFriendId: Map<String, String> = emptyMap(),
     val drunkApparentRoleKey: String? = null,
+    val lunaticApparentRoleKey: String? = null,
     val redHerringSeat: Int? = null,
 )
 

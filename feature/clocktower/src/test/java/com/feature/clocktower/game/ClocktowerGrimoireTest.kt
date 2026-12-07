@@ -781,4 +781,32 @@ class ClocktowerGrimoireTest {
             assertEquals(expectedRole, oddDealt.players.first { it.seat == seat }.trueRole)
         }
     }
+
+    @Test
+    fun `说书人手动发牌可同时指定酒鬼与疯子的伪装身份`() {
+        val roster = (1..6).map { ClocktowerSeatProfile("f$it", "P$it", isHuman = false) }
+        // ALL_STARS 6 人局含方古 (+1 外来者 => 2T/2O/1M/1D)：同时包含酒鬼与疯子
+        val rolesFangGu6 = mapOf(
+            1 to ClocktowerRole.GRANDMOTHER,
+            2 to ClocktowerRole.GAMBLER,
+            3 to ClocktowerRole.DRUNK,
+            4 to ClocktowerRole.LUNATIC,
+            5 to ClocktowerRole.POISONER,
+            6 to ClocktowerRole.FANG_GU,
+        )
+        val dealt = ClocktowerSetupRules.dealManual(
+            roster = roster,
+            rolesBySeat = rolesFangGu6,
+            drunkApparentRole = ClocktowerRole.CHAMBERMAID,
+            lunaticApparentRole = ClocktowerRole.PUKKA,
+            random = Random(42),
+            script = ClocktowerScript.ALL_STARS,
+        )
+        val drunk = dealt.players.first { it.seat == 3 }
+        val lunatic = dealt.players.first { it.seat == 4 }
+        assertEquals(ClocktowerRole.DRUNK, drunk.trueRole)
+        assertEquals(ClocktowerRole.CHAMBERMAID, drunk.apparentRole)
+        assertEquals(ClocktowerRole.LUNATIC, lunatic.trueRole)
+        assertEquals(ClocktowerRole.PUKKA, lunatic.apparentRole)
+    }
 }

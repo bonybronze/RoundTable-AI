@@ -395,6 +395,7 @@ object ClocktowerSetupRules {
             inPlayDemon = chosenDemon,
             humanTakesControl = true,
             drunkApparentRole = null,
+            lunaticApparentRole = null,
             explicitRedHerringSeat = null,
             random = random,
             script = script,
@@ -564,6 +565,7 @@ object ClocktowerSetupRules {
             inPlayDemon = inPlayDemon,
             humanTakesControl = false,
             drunkApparentRole = null,
+            lunaticApparentRole = null,
             explicitRedHerringSeat = null,
             random = random,
             script = script,
@@ -632,11 +634,12 @@ object ClocktowerSetupRules {
         )
     }
 
-    /** 说书人模式：按指定剧本与座位角色、可选酒鬼伪装/宿敌座位构建魔典。 */
+    /** 说书人模式：按指定剧本与座位角色、可选酒鬼/疯子伪装/宿敌座位构建魔典。 */
     fun dealManual(
         roster: List<ClocktowerSeatProfile>,
         rolesBySeat: Map<Int, ClocktowerRole>,
         drunkApparentRole: ClocktowerRole? = null,
+        lunaticApparentRole: ClocktowerRole? = null,
         explicitRedHerringSeat: Int? = null,
         random: Random = Random.Default,
         script: ClocktowerScript = ClocktowerScript.TROUBLE_BREWING,
@@ -668,6 +671,7 @@ object ClocktowerSetupRules {
             inPlayDemon = inPlayDemon,
             humanTakesControl = false,
             drunkApparentRole = drunkApparentRole,
+            lunaticApparentRole = lunaticApparentRole,
             explicitRedHerringSeat = explicitRedHerringSeat,
             random = random,
             script = script,
@@ -683,6 +687,7 @@ object ClocktowerSetupRules {
         inPlayDemon: ClocktowerRole,
         humanTakesControl: Boolean,
         drunkApparentRole: ClocktowerRole?,
+        lunaticApparentRole: ClocktowerRole?,
         explicitRedHerringSeat: Int?,
         random: Random,
         script: ClocktowerScript,
@@ -704,7 +709,9 @@ object ClocktowerSetupRules {
                     resolvedDrunkDisguise = chosen
                     chosen
                 }
-                ClocktowerRole.LUNATIC -> inPlayDemon
+                ClocktowerRole.LUNATIC -> lunaticApparentRole?.takeIf {
+                    it.team == ClocktowerTeam.DEMON && it in scriptPool
+                } ?: inPlayDemon
                 else -> role
             }
             ClocktowerPlayer(
