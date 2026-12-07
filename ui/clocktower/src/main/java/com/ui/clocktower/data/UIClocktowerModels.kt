@@ -38,6 +38,8 @@ data class UIClocktowerScriptOption(
     val badge: String,
     val tagline: String,
     val roleCount: Int,
+    val requiresStoryteller: Boolean = false,
+    val storytellerRequiredRoleNames: List<String> = emptyList(),
 )
 
 enum class UIClocktowerTeam { UNKNOWN, TOWNSFOLK, OUTSIDER, MINION, DEMON }
@@ -199,6 +201,7 @@ data class UIClocktowerScriptRole(
     val inGameSeats: List<Int> = emptyList(),
     val isDrunkDisguise: Boolean = false,
     val isDemonBluff: Boolean = false,
+    val requiresStoryteller: Boolean = false,
 ) {
     val isInPlay: Boolean get() = inGameSeats.isNotEmpty()
 }

@@ -520,4 +520,68 @@ class ClocktowerGrimoireTest {
         assertEquals(ClocktowerRole.FANG_GU, fgOutcome.game.player(3).effectiveRole)
         assertTrue(fgOutcome.game.player(3).isEvil)
     }
+
+    @Test
+    fun `需说书人裁定的角色与剧本识别正确`() {
+        assertFalse(ClocktowerSetupRules.requiresStorytellerFor(ClocktowerScript.TROUBLE_BREWING))
+        assertFalse(ClocktowerSetupRules.requiresStorytellerFor(ClocktowerScript.ALL_STARS))
+        assertTrue(ClocktowerSetupRules.requiresStorytellerFor(ClocktowerScript.BAD_MOON_RISING))
+        assertTrue(ClocktowerSetupRules.requiresStorytellerFor(ClocktowerScript.SECTS_AND_VIOLETS))
+
+        assertEquals(
+            setOf(ClocktowerRole.GOSSIP),
+            ClocktowerSetupRules.storytellerRequiredRolesFor(ClocktowerScript.BAD_MOON_RISING).toSet(),
+        )
+        assertEquals(
+            setOf(
+                ClocktowerRole.SAVANT,
+                ClocktowerRole.ARTIST,
+                ClocktowerRole.MUTANT,
+                ClocktowerRole.CERENOVUS,
+                ClocktowerRole.PIT_HAG,
+            ),
+            ClocktowerSetupRules.storytellerRequiredRolesFor(ClocktowerScript.SECTS_AND_VIOLETS).toSet(),
+        )
+    }
+
+    @Test
+    fun `黎明重置僵怖与教父标记_士兵与僧侣只防恶魔击杀_月之子与理发师保留阵营正确`() {
+        // 1. 夜晚哪怕有外来者死亡，黎明入昼时 nobodyDiedToday 必为 true（白天尚无人死亡），outsiderDiedToday 必为 false
+        val bmrPlayers = samplePlayers(
+            listOf(
+                ClocktowerRole.SOLDIER,
+                ClocktowerRole.MONK,
+                ClocktowerRole.MOONCHILD,
+                ClocktowerRole.GODFATHER,
+                ClocktowerRole.ZOMBUUL,
+            ),
+        )
+        val nightKillOut = ClocktowerGame(players = bmrPlayers, script = ClocktowerScript.BAD_MOON_RISING)
+            .resolveSingleNightKill(3, killerSeat = 5, byDemon = true, random = Random(1))
+        val dawn = nightKillOut.game.enterDawn(nightKillOut.diedSeats)
+        assertTrue("新的一天刚开始，nobodyDiedToday 应重置为 true（不影响僵怖）", dawn.nobodyDiedToday)
+        assertFalse("昨夜外来者死亡不应触发今晚教父白天外来者死亡标记", dawn.outsiderDiedToday)
+
+        // 2. 月之子死亡后指定 1 号（善良），当晚月之子击杀可绕过士兵免死（仅限恶魔攻击免死）
+        val afterMoonPick = dawn.applyMoonchildPick(moonchildSeat = 3, targetSeat = 1)
+        val mcNight = afterMoonPick.resolveMoonchildNightKill(Random(1))
+        assertEquals(listOf(1), mcNight.diedSeats)
+        assertFalse("士兵不能免疫月之子等非恶魔夜间死亡", mcNight.game.player(1).alive)
+
+        // 3. 理发师互换镇民与恶魔时，各自保持原有的善良/邪恶阵营
+        val swapPlayers = samplePlayers(
+            listOf(
+                ClocktowerRole.CHEF,
+                ClocktowerRole.EMPATH,
+                ClocktowerRole.BARBER,
+                ClocktowerRole.POISONER,
+                ClocktowerRole.IMP,
+            ),
+        )
+        val swapped = ClocktowerGame(players = swapPlayers).applyBarberSwap(1, 5)
+        assertEquals(ClocktowerRole.IMP, swapped.player(1).effectiveRole)
+        assertFalse("原善良玩家互换后仍为善良阵营", swapped.player(1).isEvil)
+        assertEquals(ClocktowerRole.CHEF, swapped.player(5).effectiveRole)
+        assertTrue("原邪恶恶魔互换后仍为邪恶阵营", swapped.player(5).isEvil)
+    }
 }

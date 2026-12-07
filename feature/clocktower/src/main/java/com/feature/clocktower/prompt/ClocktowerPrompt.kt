@@ -70,6 +70,9 @@ object ClocktowerPrompt {
             if (game.cerenovusTargetSeat == seat && game.cerenovusMadRole != null) {
                 appendLine("- 【紧急疯狂提示】你昨晚被【洗脑师】洗脑，今天必须「疯狂」伪装声称自己是【${game.cerenovusMadRole.zhName}】，否则说书人可能将你处决！")
             }
+            if (role == ClocktowerRole.MUTANT) {
+                appendLine("- 【疯狂提醒】你是【畸形秀演员】，请伪装成镇民并避免公开「疯狂」声称自己是外来者，否则说书人随时可能将你当场处决。")
+            }
 
             if (me.isEvil) {
                 appendLine()

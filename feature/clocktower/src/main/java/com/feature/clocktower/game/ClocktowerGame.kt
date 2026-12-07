@@ -57,6 +57,7 @@ data class ClocktowerPlayer(
     val philosopherOriginalRole: ClocktowerRole? = null,
     val philosopherDrunkFromSeat: Int? = null,
     val registeredWokeTonight: Boolean = false,
+    val protectedFromDemonTonight: Boolean = false,
 ) {
     val canVote: Boolean get() = alive || !ghostVoteUsed
     val isEvil: Boolean get() = alignmentEvilOverride ?: effectiveRole.team.isEvil
@@ -155,6 +156,9 @@ data class ClocktowerGame(
     val jugglerGuesses: Map<Int, ClocktowerRole> = emptyMap(),
     val jugglerCorrectCount: Int? = null,
     val lunaticLastTargets: List<Int> = emptyList(),
+    val moonchildTargetSeat: Int? = null,
+    val gossipStatementToday: String? = null,
+    val gossipSpeakerSeatToday: Int? = null,
 ) {
     val isFinished: Boolean get() = phase == ClocktowerPhase.FINISHED || winner != null
     val alivePlayers: List<ClocktowerPlayer> get() = players.filter { it.alive }
@@ -203,7 +207,7 @@ data class ClocktowerGame(
         val goodSeat = goodTwinSeat ?: return false
         val et = findPlayer(evilSeat) ?: return false
         val gt = findPlayer(goodSeat) ?: return false
-        return et.alive && gt.alive && et.effectiveRole == ClocktowerRole.EVIL_TWIN && !et.isEvil.not()
+        return et.alive && gt.alive && et.effectiveRole == ClocktowerRole.EVIL_TWIN && et.isEvil && isSoberAndHealthy(evilSeat)
     }
 
     /** 刷新场上永久/光环型中毒（诺-达鲺两名镇民邻座、亡骨魔已死爪牙的邻近镇民）。 */
@@ -263,6 +267,7 @@ data class ClocktowerGame(
                 p.copy(
                     poisoned = false,
                     protectedTonight = false,
+                    protectedFromDemonTonight = false,
                     registeredWokeTonight = false,
                     drunkTurnsRemaining = nextDrunkTurns,
                     drunk = keepDrunk,
@@ -322,7 +327,7 @@ data class ClocktowerGame(
         if (blocked) return afterGoon
         return afterGoon.copy(
             protectedSeat = targetSeat,
-            players = afterGoon.players.map { it.copy(protectedTonight = it.seat == targetSeat) },
+            players = afterGoon.players.map { it.copy(protectedFromDemonTonight = it.seat == targetSeat) },
         )
     }
 
@@ -473,12 +478,95 @@ data class ClocktowerGame(
         if (seatA == seatB) return copy(barberPending = false)
         val swapped = players.map { p ->
             when (p.seat) {
-                seatA -> p.copy(trueRole = b.trueRole, effectiveRole = b.effectiveRole, apparentRole = b.apparentRole)
-                seatB -> p.copy(trueRole = a.trueRole, effectiveRole = a.effectiveRole, apparentRole = a.apparentRole)
+                seatA -> p.copy(
+                    trueRole = b.trueRole,
+                    effectiveRole = b.effectiveRole,
+                    apparentRole = b.apparentRole,
+                    alignmentEvilOverride = a.isEvil,
+                )
+                seatB -> p.copy(
+                    trueRole = a.trueRole,
+                    effectiveRole = a.effectiveRole,
+                    apparentRole = a.apparentRole,
+                    alignmentEvilOverride = b.isEvil,
+                )
                 else -> p
             }
         }
         return copy(players = swapped, barberPending = false).refreshPassiveAuras()
+    }
+
+    /** 麻脸巫婆将目标变为指定剧本内角色（官方规则：仅变更角色，保留目标原阵营）。 */
+    fun applyPitHagChange(pitHagSeat: Int, targetSeat: Int, newRole: ClocktowerRole): Pair<ClocktowerGame, Boolean> {
+        val (afterGoon, blocked) = checkAndApplyGoonVisit(pitHagSeat, targetSeat)
+        if (blocked) return afterGoon to false
+        if (!afterGoon.isSoberAndHealthy(pitHagSeat)) return afterGoon to false
+        if (afterGoon.players.any { it.effectiveRole == newRole }) return afterGoon to false
+        val target = afterGoon.findPlayer(targetSeat) ?: return afterGoon to false
+        val changed = afterGoon.copy(
+            anomalizedTonightCount = afterGoon.anomalizedTonightCount + 1,
+            players = afterGoon.players.map { p ->
+                if (p.seat == targetSeat) {
+                    p.copy(
+                        trueRole = newRole,
+                        effectiveRole = newRole,
+                        apparentRole = newRole,
+                        alignmentEvilOverride = target.isEvil,
+                        abilityUsed = false,
+                        slayerUsed = false,
+                        virginUsed = false,
+                    )
+                } else p
+            },
+        ).refreshPassiveAuras()
+        return changed to true
+    }
+
+    /** 月之子得知自己死亡后，公开指定一名存活玩家。 */
+    fun applyMoonchildPick(moonchildSeat: Int, targetSeat: Int): ClocktowerGame {
+        val sober = isSoberAndHealthy(moonchildSeat)
+        return copy(
+            players = players.map { if (it.seat == moonchildSeat) it.copy(abilityUsed = true) else it },
+            moonchildTargetSeat = if (sober) targetSeat else null,
+            publicHistory = publicHistory + "$moonchildSeat 号触发【月之子】，公开指定了 $targetSeat 号！",
+        )
+    }
+
+    /** 夜晚结算月之子指定目标：若对方仍存活且判定为善良，则当晚死亡。 */
+    fun resolveMoonchildNightKill(random: Random = Random.Default): ClocktowerNightKillOutcome {
+        val targetSeat = moonchildTargetSeat ?: return ClocktowerNightKillOutcome(this)
+        val cleared = copy(moonchildTargetSeat = null)
+        val target = cleared.findPlayer(targetSeat)
+        if (target == null || !target.trulyAlive) return ClocktowerNightKillOutcome(cleared)
+        if (cleared.registersAsEvil(targetSeat, allowMisregistration = true, random = random)) {
+            return ClocktowerNightKillOutcome(cleared)
+        }
+        return cleared.resolveSingleNightKill(
+            targetSeat = targetSeat,
+            killerSeat = null,
+            byDemon = false,
+            ignoreProtection = false,
+            random = random,
+        )
+    }
+
+    /** 说书人因【畸形秀演员】或【洗脑师】违背「疯狂」规则，将指定玩家当场处决。 */
+    fun applyStorytellerMadnessExecution(
+        targetSeat: Int,
+        reasonTag: String,
+        random: Random = Random.Default,
+    ): ClocktowerGame {
+        val target = findPlayer(targetSeat) ?: return this
+        if (!target.alive) return this
+        val afterExec = copy(
+            onTheBlockSeat = targetSeat,
+            onTheBlockVotes = requiredVotesToExecute,
+            executedToday = false,
+        ).settleDuskAndAdvanceNight(random = random)
+        // 如果结算已直接结束游戏，保留结束状态；若推进了夜晚则仍允许当天剩余收尾（还原 day/phase? No: in official SnV madness execution counts as day's execution and moves to dusk/night! Or mark publicHistory clearly）
+        return afterExec.copy(
+            publicHistory = afterExec.publicHistory + "【说书人疯狂处决 · $reasonTag】$targetSeat 号违背疯狂限制，被说书人当场处决。",
+        )
     }
 
     fun applyProfessorRevive(profSeat: Int, targetSeat: Int): Pair<ClocktowerGame, Boolean> {
@@ -919,6 +1007,7 @@ data class ClocktowerGame(
             initialTarget.trueRole == ClocktowerRole.MAYOR &&
             current.isSoberAndHealthy(initialTarget.seat) &&
             !initialTarget.protectedTonight &&
+            !initialTarget.protectedFromDemonTonight &&
             random.nextFloat() < 0.75f
         ) {
             val bounceCandidates = current.alivePlayers.filter { it.seat != initialTarget.seat && !it.isDemon }
@@ -927,12 +1016,13 @@ data class ClocktowerGame(
             }
         }
 
-        // 免死与保护检查（刺客无视一切保护）
+        // 免死与保护检查（刺客无视一切保护；僧侣与士兵仅防御恶魔击杀；旅店老板保护免于当晚一切常规夜死）
         if (!ignoreProtection) {
             val sailorImmunity = actualTarget.trueRole == ClocktowerRole.SAILOR && current.isSoberAndHealthy(actualTarget.seat)
-            val soldierImmunity = actualTarget.trueRole == ClocktowerRole.SOLDIER && current.isSoberAndHealthy(actualTarget.seat)
+            val soldierImmunity = byDemon && actualTarget.trueRole == ClocktowerRole.SOLDIER && current.isSoberAndHealthy(actualTarget.seat)
+            val monkImmunity = byDemon && actualTarget.protectedFromDemonTonight
             val teaLadyImmunity = current.isProtectedByTeaLady(actualTarget.seat)
-            if (actualTarget.protectedTonight || soldierImmunity || sailorImmunity || teaLadyImmunity) {
+            if (actualTarget.protectedTonight || monkImmunity || soldierImmunity || sailorImmunity || teaLadyImmunity) {
                 return ClocktowerNightKillOutcome(current)
             }
             if (actualTarget.trueRole == ClocktowerRole.FOOL && !actualTarget.foolUsed && current.isSoberAndHealthy(actualTarget.seat)) {
@@ -1077,10 +1167,12 @@ data class ClocktowerGame(
             nomineesToday = emptySet(),
             whisperPairsToday = emptyList(),
             whisperRoomsToday = emptyList(),
-            outsiderDiedToday = distinctDeaths.any { findPlayer(it)?.trueRole?.team == ClocktowerTeam.OUTSIDER },
-            nobodyDiedToday = distinctDeaths.isEmpty(),
+            outsiderDiedToday = false,
+            nobodyDiedToday = true,
             demonVotedToday = false,
             minionNominatedToday = false,
+            gossipStatementToday = null,
+            gossipSpeakerSeatToday = null,
             publicHistory = publicHistory + announcement,
         )
         return base.checkImmediateEnd()
@@ -1116,6 +1208,7 @@ data class ClocktowerGame(
         val baseGame = copy(
             players = afterShot,
             nobodyDiedToday = false,
+            outsiderDiedToday = outsiderDiedToday || target.trueRole.team == ClocktowerTeam.OUTSIDER,
             publicHistory = publicHistory + "$slayerSeat 号发动「猎手」技能击中了 $targetSeat 号！$targetSeat 号当场死亡。",
         )
         if (target.isDemon && aliveBefore >= 5 && sw != null) {
@@ -1245,7 +1338,10 @@ data class ClocktowerGame(
     }
 
     /** 黄昏结算处决并进入下一夜（或结束）。 */
-    fun settleDuskAndAdvanceNight(random: Random = Random.Default): ClocktowerGame {
+    fun settleDuskAndAdvanceNight(
+        random: Random = Random.Default,
+        pacifistSaveOverride: Boolean? = null,
+    ): ClocktowerGame {
         if (isFinished) return this
         val targetSeat = onTheBlockSeat
         if (executedToday) {
@@ -1326,9 +1422,10 @@ data class ClocktowerGame(
         val daSaved = devilAdvocateProtectedSeat == targetSeat
         val sailorSaved = target.trueRole == ClocktowerRole.SAILOR && isSoberAndHealthy(targetSeat)
         val teaLadySaved = isProtectedByTeaLady(targetSeat)
-        val pacifistSaved = !target.isEvil && players.any {
+        val hasActivePacifist = !target.isEvil && players.any {
             it.alive && it.effectiveRole == ClocktowerRole.PACIFIST && isSoberAndHealthy(it.seat)
-        } && random.nextFloat() < 0.5f
+        }
+        val pacifistSaved = hasActivePacifist && (pacifistSaveOverride ?: (random.nextFloat() < 0.5f))
 
         if (targetWasAlive && (daSaved || sailorSaved || teaLadySaved || pacifistSaved)) {
             return copy(

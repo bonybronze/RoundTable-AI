@@ -59,6 +59,8 @@ enum class ClocktowerRole(
     val firstNightOrder: Int? = null,
     val otherNightOrder: Int? = null,
     val script: ClocktowerScript = ClocktowerScript.TROUBLE_BREWING,
+    val requiresStoryteller: Boolean = false,
+    val storytellerRequirementReason: String? = null,
 ) {
     // =====================================================================
     // 一、《暗流涌动 / Trouble Brewing》(22)
@@ -105,7 +107,7 @@ enum class ClocktowerRole(
     EXORCIST("驱魔人", "Exorcist", ClocktowerTeam.TOWNSFOLK, "非首夜每晚选择一名玩家（不能与昨晚相同）；若是恶魔，他今晚无法行动且得知你是驱魔人。", otherNightOrder = 22, script = ClocktowerScript.BAD_MOON_RISING),
     INNKEEPER("旅店老板", "Innkeeper", ClocktowerTeam.TOWNSFOLK, "非首夜每晚选择两名玩家，他们今晚不会死亡，但其中一人会醉酒至下个黄昏。", otherNightOrder = 9, script = ClocktowerScript.BAD_MOON_RISING),
     GAMBLER("赌徒", "Gambler", ClocktowerTeam.TOWNSFOLK, "非首夜每晚选择一名玩家并猜测其角色；若猜错，你今晚死亡。", otherNightOrder = 11, script = ClocktowerScript.BAD_MOON_RISING),
-    GOSSIP("造谣者", "Gossip", ClocktowerTeam.TOWNSFOLK, "每个白天可公开造谣一句话；若所言属实，当晚有一名玩家会死亡。", otherNightOrder = 47, script = ClocktowerScript.BAD_MOON_RISING),
+    GOSSIP("造谣者", "Gossip", ClocktowerTeam.TOWNSFOLK, "每个白天可公开造谣一句话；若所言属实，当晚有一名玩家会死亡。", otherNightOrder = 47, script = ClocktowerScript.BAD_MOON_RISING, requiresStoryteller = true, storytellerRequirementReason = "需说书人裁定白天造谣内容是否属实并决定夜间死亡目标"),
     COURTIER("侍臣", "Courtier", ClocktowerTeam.TOWNSFOLK, "每局限一次，夜晚可指定一个角色，使拥有该角色的玩家连续三天三夜醉酒。", firstNightOrder = 19, otherNightOrder = 10, script = ClocktowerScript.BAD_MOON_RISING),
     PROFESSOR("教授", "Professor", ClocktowerTeam.TOWNSFOLK, "每局限一次，非首夜可选择一名已死亡玩家；若他是镇民，将他复活。", otherNightOrder = 45, script = ClocktowerScript.BAD_MOON_RISING),
     MINSTREL("吟游诗人", "Minstrel", ClocktowerTeam.TOWNSFOLK, "若白天有爪牙因处决而死，所有其余玩家醉酒直到明天黄昏。", script = ClocktowerScript.BAD_MOON_RISING),
@@ -143,15 +145,15 @@ enum class ClocktowerRole(
     FLOWERGIRL("卖花女", "Flowergirl", ClocktowerTeam.TOWNSFOLK, "非首夜每晚得知今天白天提名投票中是否有恶魔投了赞成票。", otherNightOrder = 58, script = ClocktowerScript.SECTS_AND_VIOLETS),
     TOWN_CRIER("城镇公告员", "Town Crier", ClocktowerTeam.TOWNSFOLK, "非首夜每晚得知今天白天是否有爪牙发起过提名。", otherNightOrder = 59, script = ClocktowerScript.SECTS_AND_VIOLETS),
     ORACLE("神谕者", "Oracle", ClocktowerTeam.TOWNSFOLK, "非首夜每晚得知当前已死亡的玩家中有几人是邪恶阵营。", otherNightOrder = 60, script = ClocktowerScript.SECTS_AND_VIOLETS),
-    SAVANT("博学者", "Savant", ClocktowerTeam.TOWNSFOLK, "每个白天说书人会给你两条信息——一条为真、一条为假，需由你自己甄别。", script = ClocktowerScript.SECTS_AND_VIOLETS),
+    SAVANT("博学者", "Savant", ClocktowerTeam.TOWNSFOLK, "每个白天说书人会给你两条信息——一条为真、一条为假，需由你自己甄别。", script = ClocktowerScript.SECTS_AND_VIOLETS, requiresStoryteller = true, storytellerRequirementReason = "每个白天需由说书人现编一真一假两条情报"),
     SEAMSTRESS("女裁缝", "Seamstress", ClocktowerTeam.TOWNSFOLK, "每局限一次，夜晚选择两名除自己外的玩家，得知他们是否属于同一阵营。", firstNightOrder = 42, otherNightOrder = 61, script = ClocktowerScript.SECTS_AND_VIOLETS),
     PHILOSOPHER("哲学家", "Philosopher", ClocktowerTeam.TOWNSFOLK, "每局限一次，夜晚声明一个善良角色并获得该能力；若该角色本就在场，则本主醉酒。", firstNightOrder = 2, otherNightOrder = 2, script = ClocktowerScript.SECTS_AND_VIOLETS),
-    ARTIST("艺术家", "Artist", ClocktowerTeam.TOWNSFOLK, "每局限一次，白天可私下向说书人提一个是非问题，并得到「是」或「否」的回答。", script = ClocktowerScript.SECTS_AND_VIOLETS),
+    ARTIST("艺术家", "Artist", ClocktowerTeam.TOWNSFOLK, "每局限一次，白天可私下向说书人提一个是非问题，并得到「是」或「否」的回答。", script = ClocktowerScript.SECTS_AND_VIOLETS, requiresStoryteller = true, storytellerRequirementReason = "需说书人亲自解答玩家提出的自由是非问题"),
     JUGGLER("杂耍艺人", "Juggler", ClocktowerTeam.TOWNSFOLK, "首个白天可公开猜测最多 5 位玩家的身份；当晚得知自己猜中了几个。", otherNightOrder = 62, script = ClocktowerScript.SECTS_AND_VIOLETS),
     SAGE("贤者", "Sage", ClocktowerTeam.TOWNSFOLK, "若恶魔在夜间杀死了你，你立即得知两名玩家，其中有一人正是杀你的恶魔。", otherNightOrder = 43, script = ClocktowerScript.SECTS_AND_VIOLETS),
 
     // 外来者 Outsiders (4)
-    MUTANT("畸形秀演员", "Mutant", ClocktowerTeam.OUTSIDER, "若你在白天公开「疯狂」声称自己是外来者，说书人随时可能将你当场处决。", script = ClocktowerScript.SECTS_AND_VIOLETS),
+    MUTANT("畸形秀演员", "Mutant", ClocktowerTeam.OUTSIDER, "若你在白天公开「疯狂」声称自己是外来者，说书人随时可能将你当场处决。", script = ClocktowerScript.SECTS_AND_VIOLETS, requiresStoryteller = true, storytellerRequirementReason = "需说书人判定发言是否构成「疯狂」并裁定是否处决"),
     SWEETHEART("心上人", "Sweetheart", ClocktowerTeam.OUTSIDER, "当你死亡后，场上会有一名玩家从此处于醉酒状态。", otherNightOrder = 41, script = ClocktowerScript.SECTS_AND_VIOLETS),
     BARBER("理发师", "Barber", ClocktowerTeam.OUTSIDER, "当你死亡时，当晚恶魔可以选择两名玩家互换他们的角色。", otherNightOrder = 40, script = ClocktowerScript.SECTS_AND_VIOLETS),
     KLUTZ("呆瓜", "Klutz", ClocktowerTeam.OUTSIDER, "当你得知自己死亡时，必须公开指定一名存活玩家；若他是邪恶的，善良方直接落败。", script = ClocktowerScript.SECTS_AND_VIOLETS),
@@ -159,8 +161,8 @@ enum class ClocktowerRole(
     // 爪牙 Minions (4)
     EVIL_TWIN("镜像双子", "Evil Twin", ClocktowerTeam.MINION, "你与一名善良玩家互知彼此身份；若该善良双子被处决则邪恶获胜，只要双子均活善良就无法取胜。", firstNightOrder = 23, script = ClocktowerScript.SECTS_AND_VIOLETS),
     WITCH("女巫", "Witch", ClocktowerTeam.MINION, "每晚选择一名玩家诅咒；若明天白天他主动发起提名，他会立刻死亡（仅剩 3 人时失效）。", firstNightOrder = 24, otherNightOrder = 15, script = ClocktowerScript.SECTS_AND_VIOLETS),
-    CERENOVUS("洗脑师", "Cerenovus", ClocktowerTeam.MINION, "每晚选择一名玩家并指定一个善良角色，次日白天他必须假装自己是该角色，否则可能被处决。", firstNightOrder = 25, otherNightOrder = 16, script = ClocktowerScript.SECTS_AND_VIOLETS),
-    PIT_HAG("麻脸巫婆", "Pit-Hag", ClocktowerTeam.MINION, "非首夜每晚可使一名玩家变成指定的新角色；若因此产生了恶魔，当晚生死由说书人裁定。", otherNightOrder = 17, script = ClocktowerScript.SECTS_AND_VIOLETS),
+    CERENOVUS("洗脑师", "Cerenovus", ClocktowerTeam.MINION, "每晚选择一名玩家并指定一个善良角色，次日白天他必须假装自己是该角色，否则可能被处决。", firstNightOrder = 25, otherNightOrder = 16, script = ClocktowerScript.SECTS_AND_VIOLETS, requiresStoryteller = true, storytellerRequirementReason = "需说书人判定次日目标是否按要求假扮指定角色并裁定处决"),
+    PIT_HAG("麻脸巫婆", "Pit-Hag", ClocktowerTeam.MINION, "非首夜每晚可使一名玩家变成指定的新角色；若因此产生了恶魔，当晚生死由说书人裁定。", otherNightOrder = 17, script = ClocktowerScript.SECTS_AND_VIOLETS, requiresStoryteller = true, storytellerRequirementReason = "若变出新恶魔，当晚生死需由说书人现场裁定"),
 
     // 恶魔 Demons (4)
     FANG_GU("方古", "Fang Gu", ClocktowerTeam.DEMON, "非首夜每晚杀一人；开局+1外来者；你首次杀死外来者时转为他变成邪恶方古并替代你死去。", otherNightOrder = 29, script = ClocktowerScript.SECTS_AND_VIOLETS),
@@ -256,6 +258,15 @@ object ClocktowerSetupRules {
         ClocktowerScript.ALL_STARS -> allStarsRoles
         else -> ClocktowerRole.entries.filter { it.script == script }
     }
+
+    fun storytellerRequiredRolesFor(script: ClocktowerScript): List<ClocktowerRole> =
+        rolesFor(script).filter { it.requiresStoryteller }
+
+    fun requiresStorytellerFor(script: ClocktowerScript): Boolean =
+        storytellerRequiredRolesFor(script).isNotEmpty()
+
+    fun requiredStorytellerRolesIn(roles: Collection<ClocktowerRole>): List<ClocktowerRole> =
+        roles.filter { it.requiresStoryteller }.distinct()
 
     fun rolePreferencesFor(script: ClocktowerScript): List<Pair<String, String>> = when (script) {
         ClocktowerScript.TROUBLE_BREWING -> listOf(

@@ -215,12 +215,15 @@ fun ClocktowerRoute(
             ),
             scripts = remember {
                 ClocktowerScript.entries.map { sc ->
+                    val requiredRoles = ClocktowerSetupRules.storytellerRequiredRolesFor(sc)
                     UIClocktowerScriptOption(
                         key = sc.name,
                         name = sc.zhName,
                         badge = sc.badge,
                         tagline = sc.tagline,
                         roleCount = ClocktowerSetupRules.rolesFor(sc).size,
+                        requiresStoryteller = requiredRoles.isNotEmpty(),
+                        storytellerRequiredRoleNames = requiredRoles.map { it.zhName },
                     )
                 }
             },
@@ -687,6 +690,12 @@ private fun mapTableState(
                     suggestedInfo = req.suggestedInfo,
                 )
             }
+            is ClocktowerHumanRequest.StorytellerTargetPick -> UIClocktowerHumanAction.PickTarget(
+                title = req.title,
+                subtitle = req.subtitle,
+                allowPass = req.allowPass,
+                targets = req.validTargets.mapNotNull { seatMap[it] },
+            )
         }
     }
 
@@ -954,6 +963,7 @@ private fun ClocktowerRole.toUiScriptRole(
     inGameSeats = inGameSeats,
     isDrunkDisguise = isDrunkDisguise,
     isDemonBluff = isDemonBluff,
+    requiresStoryteller = requiresStoryteller,
 )
 
 private fun ClocktowerTeam.toUiTeam(): UIClocktowerTeam = when (this) {

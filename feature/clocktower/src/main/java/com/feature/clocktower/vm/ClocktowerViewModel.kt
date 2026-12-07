@@ -199,6 +199,11 @@ class ClocktowerViewModel(application: Application) : AndroidViewModel(applicati
         if (_starting.value || _probing.value) return
         _setupError.value = null
         val script = ClocktowerScript.entries.firstOrNull { it.name == scriptKey } ?: ClocktowerScript.TROUBLE_BREWING
+        val scriptRequiredRoles = ClocktowerSetupRules.storytellerRequiredRolesFor(script)
+        if (scriptRequiredRoles.isNotEmpty() && !humanStoryteller) {
+            _setupError.value = "《${script.zhName}》包含【${scriptRequiredRoles.joinToString("、") { it.zhName }}】等必须由说书人裁定的角色，请先选择「扮演说书人」"
+            return
+        }
         val actualHumanPlays = humanPlays && !humanStoryteller
         val pickedFriends = selectedFriendIds.mapNotNull { friendById[it] }
         val roster = buildList {
@@ -238,6 +243,10 @@ class ClocktowerViewModel(application: Application) : AndroidViewModel(applicati
             forcedRoleKey?.let { key -> ClocktowerRole.entries.firstOrNull { it.name == key } }
         } else {
             null
+        }
+        if (forcedRole?.requiresStoryteller == true && !humanStoryteller) {
+            _setupError.value = "【${forcedRole.zhName}】需要说书人现场裁定，必须选择「扮演说书人」"
+            return
         }
 
         playJob?.cancel()

@@ -132,6 +132,8 @@ fun UIClocktowerSetupScreen(
     }
     val activeScriptKey = selectedScript?.key ?: scriptKey
     val activeScriptName = selectedScript?.name ?: "暗流涌动"
+    val scriptRequiresStoryteller = selectedScript?.requiresStoryteller == true
+    val scriptRequiredRoleNames = selectedScript?.storytellerRequiredRoleNames.orEmpty()
     val rolePreferences = remember(activeScriptKey, rolePreferencesForScript) {
         rolePreferencesForScript(activeScriptKey)
     }
@@ -142,8 +144,9 @@ fun UIClocktowerSetupScreen(
     var modeName by rememberSaveable { mutableStateOf(UIClocktowerParticipationMode.PLAYER.name) }
     val mode = runCatching { UIClocktowerParticipationMode.valueOf(modeName) }
         .getOrDefault(UIClocktowerParticipationMode.PLAYER)
-    val humanPlays = mode == UIClocktowerParticipationMode.PLAYER
-    val isStoryteller = mode == UIClocktowerParticipationMode.STORYTELLER
+    val effectiveMode = if (scriptRequiresStoryteller) UIClocktowerParticipationMode.STORYTELLER else mode
+    val humanPlays = effectiveMode == UIClocktowerParticipationMode.PLAYER
+    val isStoryteller = effectiveMode == UIClocktowerParticipationMode.STORYTELLER
     var selectedIds by rememberSaveable {
         mutableStateOf(friends.take(6).map { it.id })
     }
@@ -159,9 +162,12 @@ fun UIClocktowerSetupScreen(
         decodeRoleAssignments(manualRolesEncoded)
     }
 
-    LaunchedEffect(activeScriptKey) {
+    LaunchedEffect(activeScriptKey, scriptRequiresStoryteller) {
         if (rolePreferences.none { it.key == rolePrefKey }) {
             rolePrefKey = "RANDOM"
+        }
+        if (scriptRequiresStoryteller && mode != UIClocktowerParticipationMode.STORYTELLER) {
+            modeName = UIClocktowerParticipationMode.STORYTELLER.name
         }
     }
 
@@ -280,6 +286,9 @@ fun UIClocktowerSetupScreen(
                                                     manualRolesEncoded = ""
                                                     drunkDisguiseKey = null
                                                     redHerringSeat = null
+                                                    if (sc.requiresStoryteller) {
+                                                        modeName = UIClocktowerParticipationMode.STORYTELLER.name
+                                                    }
                                                 }
                                                 .padding(horizontal = 12.dp, vertical = 10.dp),
                                             verticalArrangement = Arrangement.spacedBy(3.dp),
@@ -296,7 +305,7 @@ fun UIClocktowerSetupScreen(
                                                     color = if (selected) Color.White else UIFriendBarTitleColor,
                                                 )
                                                 Text(
-                                                    text = "${sc.roleCount}角 · ${sc.badge}",
+                                                    text = if (sc.requiresStoryteller) "${sc.roleCount}角 · 必选说书人" else "${sc.roleCount}角 · ${sc.badge}",
                                                     fontSize = 10.sp,
                                                     fontWeight = FontWeight.SemiBold,
                                                     color = if (selected) Color.White.copy(alpha = 0.9f) else UIFriendBarTagTextBlue,
@@ -322,7 +331,11 @@ fun UIClocktowerSetupScreen(
 
                     SetupSectionTitle(
                         title = "参与方式",
-                        subtitle = "亲自参战占 1 号位、化身说书人主持暗流，或上帝观战纯 AI 博弈",
+                        subtitle = if (scriptRequiresStoryteller) {
+                            "本剧本含必须由说书人裁定的角色，已自动指定「扮演说书人」"
+                        } else {
+                            "亲自参战占 1 号位、化身说书人主持暗流，或上帝观战纯 AI 博弈"
+                        },
                     )
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -330,24 +343,40 @@ fun UIClocktowerSetupScreen(
                     ) {
                         SetupModeCard(
                             title = "亲自参战",
-                            hint = "占 1 号位，自由私聊、投票与发动技能",
-                            selected = mode == UIClocktowerParticipationMode.PLAYER,
+                            hint = if (scriptRequiresStoryteller) "当前剧本需人类说书人裁定" else "占 1 号位，自由私聊、投票与发动技能",
+                            selected = effectiveMode == UIClocktowerParticipationMode.PLAYER,
+                            enabled = !scriptRequiresStoryteller,
                             modifier = Modifier.weight(1f),
                             onClick = { modeName = UIClocktowerParticipationMode.PLAYER.name },
                         )
                         SetupModeCard(
                             title = "扮演说书人",
-                            hint = "自定全员身份，审核与修改夜间信息",
-                            selected = mode == UIClocktowerParticipationMode.STORYTELLER,
+                            hint = "自定全员身份，审核信息与疯狂/规则裁定",
+                            selected = effectiveMode == UIClocktowerParticipationMode.STORYTELLER,
+                            enabled = true,
                             modifier = Modifier.weight(1f),
                             onClick = { modeName = UIClocktowerParticipationMode.STORYTELLER.name },
                         )
                         SetupModeCard(
                             title = "上帝观战",
-                            hint = "纯 AI 博弈，实时俯瞰全部魔典与醉毒",
-                            selected = mode == UIClocktowerParticipationMode.SPECTATE,
+                            hint = if (scriptRequiresStoryteller) "当前剧本需人类说书人裁定" else "纯 AI 博弈，实时俯瞰全部魔典与醉毒",
+                            selected = effectiveMode == UIClocktowerParticipationMode.SPECTATE,
+                            enabled = !scriptRequiresStoryteller,
                             modifier = Modifier.weight(1f),
                             onClick = { modeName = UIClocktowerParticipationMode.SPECTATE.name },
+                        )
+                    }
+                    if (scriptRequiresStoryteller && scriptRequiredRoleNames.isNotEmpty()) {
+                        Text(
+                            text = "※ 《$activeScriptName》包含【${scriptRequiredRoleNames.joinToString("、")}】等需说书人现场裁定（如造谣真假、自由是非题、疯狂处决、变恶魔生死）的角色，因此必须由玩家扮演说书人。",
+                            fontSize = 11.5.sp,
+                            lineHeight = 16.sp,
+                            color = UIFriendBarTagTextBlue,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(UIRadiusControl))
+                                .background(UIFriendBarTagTextBlue.copy(alpha = 0.08f))
+                                .padding(horizontal = 11.dp, vertical = 8.dp),
                         )
                     }
 
@@ -631,7 +660,7 @@ fun UIClocktowerSetupScreen(
                     }
                     onStart(
                         selectedIds,
-                        mode,
+                        effectiveMode,
                         activeScriptKey,
                         limitKey,
                         rolePrefKey.takeIf { humanPlays && it != "RANDOM" },
@@ -759,11 +788,13 @@ private fun SetupModeCard(
     title: String,
     hint: String,
     selected: Boolean,
+    enabled: Boolean = true,
     modifier: Modifier = Modifier,
     onClick: () -> Unit,
 ) {
     Column(
         modifier = modifier
+            .alpha(if (enabled) 1f else 0.48f)
             .clip(RoundedCornerShape(UIRadiusControl))
             .background(if (selected) UIFriendBarCreateButtonText.copy(alpha = 0.08f) else UIGlassSurfaceStrong)
             .border(
@@ -771,7 +802,7 @@ private fun SetupModeCard(
                 color = if (selected) UIFriendBarCreateButtonText.copy(alpha = 0.45f) else UIGlassStroke,
                 shape = RoundedCornerShape(UIRadiusControl),
             )
-            .clickable(onClick = onClick)
+            .clickable(enabled = enabled, onClick = onClick)
             .padding(horizontal = 12.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
@@ -1376,12 +1407,29 @@ private fun StorytellerRolePickerDialog(
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                             ) {
                                 Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = role.name,
-                                        fontSize = 13.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = UIFriendBarTitleColor,
-                                    )
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    ) {
+                                        Text(
+                                            text = role.name,
+                                            fontSize = 13.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = UIFriendBarTitleColor,
+                                        )
+                                        if (role.requiresStoryteller) {
+                                            Text(
+                                                text = "需说书人",
+                                                fontSize = 10.sp,
+                                                fontWeight = FontWeight.Medium,
+                                                color = UIFriendBarTagTextBlue,
+                                                modifier = Modifier
+                                                    .clip(RoundedCornerShape(50))
+                                                    .background(UIFriendBarTagTextBlue.copy(alpha = 0.12f))
+                                                    .padding(horizontal = 6.dp, vertical = 1.dp),
+                                            )
+                                        }
+                                    }
                                     Text(
                                         text = role.abilitySummary,
                                         fontSize = 11.sp,

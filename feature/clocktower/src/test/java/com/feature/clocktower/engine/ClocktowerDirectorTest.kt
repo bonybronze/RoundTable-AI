@@ -1977,4 +1977,185 @@ class ClocktowerDirectorTest {
         assertTrue("钟表匠首夜密信应生成", snvEnd.game.storyHints[1].orEmpty().any { it.contains("钟表匠") })
         assertTrue("博学者白天情报应生成", snvEnd.game.storyHints[3].orEmpty().any { it.contains("博学者") })
     }
+
+    @Test
+    fun `玩家扮演说书人时可裁定造谣者_艺术家与疯狂处决规则`() = runBlocking {
+        // 1. 造谣者：第2天造谣后，第2夜由人类说书人裁定属实并指定目标死亡
+        val bmrPlayers = listOf(
+            ClocktowerRole.GOSSIP,
+            ClocktowerRole.SAILOR,
+            ClocktowerRole.FOOL,
+            ClocktowerRole.DEVILS_ADVOCATE,
+            ClocktowerRole.PUKKA,
+        ).mapIndexed { idx, role ->
+            ClocktowerPlayer(idx + 1, "g${idx + 1}", "G${idx + 1}", trueRole = role, effectiveRole = role, apparentRole = role)
+        }
+        val bmrInit = ClocktowerTable(
+            game = ClocktowerGame(
+                day = 1,
+                phase = ClocktowerPhase.DAY_PUBLIC,
+                players = bmrPlayers,
+                script = ClocktowerScript.BAD_MOON_RISING,
+                humanStoryteller = true,
+            ),
+        )
+        val seenStPicks = mutableListOf<String>()
+        val stAi = object : IAI {
+            override var brandName = "ST"
+            override var company = "ST"
+            override var modelSet = mutableSetOf<String>()
+            override suspend fun requestModel() = Unit
+            @Suppress("DEPRECATION")
+            override suspend fun chat(message: String, model: String) = ""
+            override suspend fun chat(
+                messages: List<ChatMessage>, model: String, systemPrompt: String?,
+                enableThinking: Boolean, jsonMode: Boolean, webSearch: Boolean,
+            ): String {
+                val prompt = messages.lastOrNull()?.content.orEmpty()
+                return if (jsonMode) {
+                    seenStPicks += prompt
+                    // 造谣者夜间裁定选中 2 号或直接投 5 号结束
+                    """{"target":null}"""
+                } else {
+                    prompt
+                }
+            }
+        }
+        fun aiForSeat(seat: Int): IAI = object : IAI {
+            override var brandName = "AI"
+            override var company = "AI"
+            override var modelSet = mutableSetOf<String>()
+            override val supportsJsonMode = true
+            override suspend fun requestModel() = Unit
+            @Suppress("DEPRECATION")
+            override suspend fun chat(message: String, model: String) = ""
+            override suspend fun chat(
+                messages: List<ChatMessage>, model: String, systemPrompt: String?,
+                enableThinking: Boolean, jsonMode: Boolean, webSearch: Boolean,
+            ): String {
+                val sys = systemPrompt.orEmpty()
+                val lastUser = messages.lastOrNull()?.content.orEmpty()
+                if (!jsonMode && !sys.contains("【输出要求】")) {
+                    return if (lastUser.contains("造谣者")) "我造谣5号是普卡" else "${seat}号发言。"
+                }
+                val actionPart = sys.substringAfterLast("行动说明：", "")
+                return when {
+                    sys.contains("target 可填 null") && actionPart.contains("自由私聊") -> """{"target":null,"reason":"略"}"""
+                    sys.contains("target 可填 null") && actionPart.contains("提名阶段") ->
+                        if (seat == 1) """{"target":5,"reason":"投5"}""" else """{"target":null,"reason":"略"}"""
+                    sys.contains("是否投出赞成处决票") ->
+                        if (seat != 5) """{"vote":true,"reason":"处决5"}""" else """{"vote":false,"reason":"否"}"""
+                    else -> """{"target":2,"reason":"选2"}"""
+                }
+            }
+            override fun chatStream(
+                messages: List<ChatMessage>, model: String, systemPrompt: String?,
+                enableThinking: Boolean, jsonMode: Boolean, webSearch: Boolean,
+            ): Flow<ChatDelta> = flow { emit(ChatDelta(content = chat(messages, model, systemPrompt, enableThinking, jsonMode, webSearch))) }
+        }
+        val agents = bmrPlayers.associate { it.seat to ClocktowerSeatAgent(it.friendId, "mock", false, aiForSeat(it.seat)) }
+        val endBmr = ClocktowerDirector(
+            agents = agents,
+            random = Random(7),
+            pacing = TablePacing(TableTurnLimit.FAST),
+            storytellerAi = stAi,
+            streamIntervalMs = 0L,
+            duskPauseMs = 0L,
+            whisperMaxRounds = 1,
+        ).play(bmrInit)
+        assertTrue(endBmr.game.isFinished)
+        assertTrue(endBmr.transcript.any { it.text.contains("造谣") && it.text.contains("我造谣5号是普卡") })
+
+        // 2. 梦陨春宵：艺术家私下自由提问 + 畸形秀疯狂处决裁定
+        val snvPlayers = listOf(
+            ClocktowerRole.ARTIST,
+            ClocktowerRole.SAVANT,
+            ClocktowerRole.MUTANT,
+            ClocktowerRole.WITCH,
+            ClocktowerRole.VORTEX,
+        ).mapIndexed { idx, role ->
+            ClocktowerPlayer(idx + 1, "m${idx + 1}", "M${idx + 1}", trueRole = role, effectiveRole = role, apparentRole = role)
+        }
+        val snvInit = ClocktowerTable(
+            game = ClocktowerGame(
+                day = 1,
+                phase = ClocktowerPhase.DAY_PUBLIC,
+                players = snvPlayers,
+                script = ClocktowerScript.SECTS_AND_VIOLETS,
+                humanStoryteller = true,
+            ),
+        )
+        val seenReqTitles = mutableListOf<String>()
+        val snvStAi = object : IAI {
+            override var brandName = "ST"
+            override var company = "ST"
+            override var modelSet = mutableSetOf<String>()
+            override suspend fun requestModel() = Unit
+            @Suppress("DEPRECATION")
+            override suspend fun chat(message: String, model: String) = ""
+            override suspend fun chat(
+                messages: List<ChatMessage>, model: String, systemPrompt: String?,
+                enableThinking: Boolean, jsonMode: Boolean, webSearch: Boolean,
+            ): String {
+                val prompt = messages.lastOrNull()?.content.orEmpty()
+                return if (jsonMode) {
+                    if (prompt.contains("疯狂")) """{"target":3}""" else """{"target":null}"""
+                } else {
+                    prompt
+                }
+            }
+        }
+        val snvAgents = snvPlayers.associate { p ->
+            p.seat to ClocktowerSeatAgent(
+                p.friendId, "mock", false,
+                object : IAI {
+                    override var brandName = "AI"
+                    override var company = "AI"
+                    override var modelSet = mutableSetOf<String>()
+                    override val supportsJsonMode = true
+                    override suspend fun requestModel() = Unit
+                    @Suppress("DEPRECATION")
+                    override suspend fun chat(message: String, model: String) = ""
+                    override suspend fun chat(
+                        messages: List<ChatMessage>, model: String, systemPrompt: String?,
+                        enableThinking: Boolean, jsonMode: Boolean, webSearch: Boolean,
+                    ): String {
+                        val sys = systemPrompt.orEmpty()
+                        val lastUser = messages.lastOrNull()?.content.orEmpty()
+                        if (!jsonMode && !sys.contains("【输出要求】")) {
+                            return if (lastUser.contains("艺术家")) "恶魔在1号2号或5号之中吗？" else "${p.seat}号发言。"
+                        }
+                        val actionPart = sys.substringAfterLast("行动说明：", "")
+                        return when {
+                            sys.contains("target 可填 null") && actionPart.contains("提名阶段") ->
+                                if (p.seat == 1) """{"target":5,"reason":"投5"}""" else """{"target":null,"reason":"略"}"""
+                            sys.contains("是否投出赞成处决票") ->
+                                if (p.seat != 5) """{"vote":true,"reason":"投5"}""" else """{"vote":false,"reason":"否"}"""
+                            else -> """{"target":null,"reason":"略"}"""
+                        }
+                    }
+                    override fun chatStream(
+                        messages: List<ChatMessage>, model: String, systemPrompt: String?,
+                        enableThinking: Boolean, jsonMode: Boolean, webSearch: Boolean,
+                    ): Flow<ChatDelta> = flow { emit(ChatDelta(content = chat(messages, model, systemPrompt, enableThinking, jsonMode, webSearch))) }
+                },
+            )
+        }
+        val endSnv = ClocktowerDirector(
+            agents = snvAgents,
+            random = Random(9),
+            pacing = TablePacing(TableTurnLimit.FAST),
+            storytellerAi = snvStAi,
+            streamIntervalMs = 0L,
+            duskPauseMs = 0L,
+            whisperMaxRounds = 1,
+            onHumanRequest = { req ->
+                if (req is ClocktowerHumanRequest.StorytellerTargetPick) seenReqTitles += req.title
+            },
+        ).play(snvInit)
+        assertTrue(endSnv.game.isFinished)
+        assertTrue("艺术家自由问题应触发密信回答", endSnv.game.storyHints[1].orEmpty().any { it.contains("恶魔在1号2号或5号之中吗") })
+        assertTrue("畸形秀演员疯狂裁定应弹给说书人并执行处决", seenReqTitles.any { it.contains("疯狂规则") })
+        assertFalse("3号畸形秀演员应因说书人疯狂处决死亡", endSnv.game.player(3).alive)
+    }
 }
