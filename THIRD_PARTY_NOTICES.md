@@ -74,7 +74,7 @@ SOFTWARE.
 
 ## 4. Built-in Live2D Models (`core/live2d/src/main/assets/live2d/model_*`)
 
-- **Directories**: `model_claude/`, `model_deepseek_fish/`, `model_gemini2/`, `model_gemini_star/`
+- **Directories**: `model_claude/`, `model_deepseek_fish/`, `model_gemini_star/`, `model_grok_ani/`, `model_qwen/`
 - **Format**: Live2D Cubism MOC3 (version 5)
 - **Origin & Attribution**:
   All bundled Live2D models are original/project-created models for RoundTable AI (see each folder's `source.txt`). No official Live2D Inc. sample models (such as Haru or Hiyori) are distributed. Character themes are inspired by AI model personas and are not official brand mascots of DeepSeek, Google Gemini, or Anthropic Claude.
@@ -136,3 +136,14 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
+
+
+---
+
+## 7. Blood on the Clocktower / 《血染钟楼》（《染·钟楼谜团》）非官方同人声明
+
+- **Original Game**: *Blood on the Clocktower*（中文常见称呼《血染钟楼》，官方中文版名称《染·钟楼谜团》）
+- **Designer & Copyright Holder**: **Steven Medway** & **The Pandemonium Institute (TPI)**
+- **Mainland China Official Publishing Partner**: **集石桌游（Gstone）** × **The Pandemonium Institute**
+- **Notice**:
+  The `feature:clocktower` and `ui:clocktower` modules in RoundTable AI are an unofficial, non-commercial, fan-made software implementation of the game mechanics for AI reasoning experimentation and personal learning. This project is not affiliated with, endorsed by, or licensed by The Pandemonium Institute, Steven Medway, or Gstone, and does not distribute any official artwork or copyrighted media assets. All game trademarks, characters, scripts, and copyrights belong to their respective owners.

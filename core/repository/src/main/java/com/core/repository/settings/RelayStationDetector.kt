@@ -298,13 +298,18 @@ object RelayStationDetector {
     private fun JsonObject.stringField(key: String): String? =
         runCatching { this[key]?.jsonPrimitive?.contentOrNull }.getOrNull()?.takeIf { it.isNotBlank() }
 
-    private fun isLocalHost(host: String): Boolean =
-        host == "localhost" ||
-            host == "127.0.0.1" ||
-            host == "10.0.2.2" ||
-            host.startsWith("10.") ||
-            host.startsWith("192.168.") ||
-            PRIVATE_172_REGEX.containsMatchIn(host)
+    private fun isLocalHost(host: String): Boolean {
+        val clean = host.trim('[', ']', '.').lowercase()
+        return clean == "localhost" ||
+            clean.endsWith(".localhost") ||
+            clean.endsWith(".local") ||
+            clean == "127.0.0.1" ||
+            clean == "::1" ||
+            clean == "10.0.2.2" ||
+            clean.startsWith("10.") ||
+            clean.startsWith("192.168.") ||
+            PRIVATE_172_REGEX.containsMatchIn(clean)
+    }
 
     private fun isIpAddress(host: String): Boolean =
         IPV4_REGEX.matches(host) || host.contains(':')

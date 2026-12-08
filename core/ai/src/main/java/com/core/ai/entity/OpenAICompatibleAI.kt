@@ -53,6 +53,8 @@ abstract class OpenAICompatibleAI(
      */
     protected open fun resolveApiModel(model: String): String = model
 
+    override fun hasBaseUrl(model: String): Boolean = configFor(model).baseUrl.isNotBlank()
+
     override suspend fun chat(
         messages: List<ChatMessage>,
         model: String,
@@ -63,7 +65,7 @@ abstract class OpenAICompatibleAI(
     ): String = rawChat(messages, model, systemPrompt, enableThinking, jsonMode, webSearch).let { response ->
         val content = response.choices.firstOrNull()?.message?.content?.let(ThinkTagSplitter::strip)
         content?.takeIf { it.isNotBlank() }
-            ?: throw emptyReplyError(model)
+            ?: throw emptyReplyError(model, hasChoice = response.choices.isNotEmpty())
     }
 
     override suspend fun chatWithUsage(
@@ -78,7 +80,7 @@ abstract class OpenAICompatibleAI(
         val text = response.choices.firstOrNull()?.message?.content
             ?.let(ThinkTagSplitter::strip)
             ?.takeIf { it.isNotBlank() }
-            ?: throw emptyReplyError(model)
+            ?: throw emptyReplyError(model, hasChoice = response.choices.isNotEmpty())
         val usage = response.usage?.toUsage() ?: TokenUsage(
             input = TokenCounter.estimateInput(apiMessages(messages, systemPrompt), null),
             output = TokenCounter.estimate(text),
@@ -101,14 +103,20 @@ abstract class OpenAICompatibleAI(
         val cfg = configFor(model)
         val first = WebRepository.instance.chat<ChatCompletionResponse>(config = cfg, body = request)
         val firstError = first.exceptionOrNull()
-        if (firstError != null && firstError !is CancellationException && firstError.isConnectionResetLike()) {
+        val response = if (firstError != null && firstError !is CancellationException && firstError.isConnectionResetLike()) {
             // 池化连接被服务端/代理半途重置：立刻清掉旧池并换新连接重发一次
             WebRepository.instance.evictIdleConnections()
-            return WebRepository.instance
+            WebRepository.instance
                 .chat<ChatCompletionResponse>(config = cfg, body = request)
                 .getOrElse { throw it }
+        } else {
+            first.getOrElse { throw it }
         }
-        return first.getOrElse { throw it }
+        val apiError = response.error?.message?.trim()?.takeIf { it.isNotEmpty() }
+        if (apiError != null && response.choices.isEmpty()) {
+            throw IllegalStateException("${modelLabelPrefix(model)}$apiError")
+        }
+        return response
     }
 
     /**
@@ -252,14 +260,16 @@ abstract class OpenAICompatibleAI(
         if (failure != null) throw failure
     }
 
-    /** 空回复报错带上厂商与模型 ID，多模型混打（狼人杀/群聊）时一眼就能定位是哪一个模型出问题。 */
-    private fun emptyReplyError(model: String): IllegalStateException {
+    private fun modelLabelPrefix(model: String): String {
         val label = listOf(brandName.trim(), resolveApiModel(model).trim())
             .filter { it.isNotEmpty() }
             .joinToString(" · ")
-        val prefix = if (label.isNotEmpty()) "[$label] " else ""
-        return IllegalStateException("${prefix}模型没有返回内容，请重试")
+        return if (label.isNotEmpty()) "[$label] " else ""
     }
+
+    /** 空回复报错带上厂商与模型 ID，多模型混打（狼人杀/群聊）时一眼就能定位是哪一个模型出问题。 */
+    private fun emptyReplyError(model: String, hasChoice: Boolean = false): EmptyReplyException =
+        EmptyReplyException("${modelLabelPrefix(model)}模型没有返回内容，请重试", hasChoice = hasChoice)
 
     /**
      * 一次性请求和流式请求的报文只差 `stream` 一个字段，其余构造逻辑必须一致。

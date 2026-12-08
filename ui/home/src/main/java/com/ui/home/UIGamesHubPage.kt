@@ -134,14 +134,14 @@ fun UIGamesHubPage(
 
                 item(key = "card-clocktower") {
                     GameHubCard(
-                        title = "血染钟楼 · 暗流涌动",
-                        subtitle = "5–12 人魔典推理 · 自由私聊、醉酒/中毒假讯、顺时针与幽灵投票",
+                        title = "血染钟楼",
+                        subtitle = "5–12 人多剧本魔典推理 · 暗流涌动 / 黯月初升 / 梦陨春宵 / 群星混典",
                         icon = Icons.Filled.MenuBook,
                         iconBrush = UIWerewolfHeroBrush,
                         activeCount = clocktowerActiveCount,
                         totalCount = clocktowerTotalCount,
-                        defaultBadge = "试验新玩法",
-                        tags = listOf("22 角色魔典", "白天自由私聊", "死后幽灵一票"),
+                        defaultBadge = "四大经典剧本",
+                        tags = listOf("4 套剧本可选", "扮演说书人", "死后幽灵一票"),
                         onOpen = onOpenClocktower,
                         onNewGame = onNewClocktower,
                     )

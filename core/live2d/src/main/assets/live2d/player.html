@@ -527,21 +527,98 @@
     return Math.max(0, Math.min(1, v));
   }
 
-  /** 读取模型 HitArea["Head"] 或按通用比例估算头部范围，用于半身裁切与头顶气泡锚点。 */
-  function readHeadMetrics(im, art) {
+  /** 查找并合并匹配给定正则的可见 drawable 包围盒。 */
+  function readMatchingBounds(im, regex) {
+    var minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+    var count = 0;
     try {
-      var headHit = im && im.hitAreas && im.hitAreas["Head"];
-      if (headHit && headHit.index != null && im.getDrawableBounds) {
-        var hb = im.getDrawableBounds(headHit.index);
-        if (hb && hb.width > 0 && hb.height > 0) return hb;
+      var core = im && im.coreModel;
+      var ids = im && im.getDrawableIDs ? im.getDrawableIDs() : null;
+      var n = ids ? ids.length : 0;
+      for (var i = 0; i < n; i++) {
+        if (core && core.getDrawableOpacity && core.getDrawableOpacity(i) <= 0.01) continue;
+        if (!regex.test(ids[i] || "")) continue;
+        var b = im.getDrawableBounds(i);
+        if (!b || !isFinite(b.x) || !isFinite(b.y) || !(b.width > 0) || !(b.height > 0)) continue;
+        if (b.x < minX) minX = b.x;
+        if (b.y < minY) minY = b.y;
+        if (b.x + b.width > maxX) maxX = b.x + b.width;
+        if (b.y + b.height > maxY) maxY = b.y + b.height;
+        count++;
       }
     } catch (e) {}
-    return {
+    if (count > 0 && maxX > minX && maxY > minY) {
+      return { x: minX, y: minY, width: maxX - minX, height: maxY - minY };
+    }
+    return null;
+  }
+
+  /** 读取模型面部/眼部或 HitArea["Head"] 真实范围，用于统一半身比例、缩略图与气泡锚点。 */
+  function readHeadMetrics(im, art) {
+    var faceBox = readMatchingBounds(im, /^(artmesh_)?face(_?\d+)?$/i) ||
+      readMatchingBounds(im, /(^|_)face($|_)/i);
+    if (faceBox && !(faceBox.height < art.height * 0.45 && faceBox.width < art.width * 0.65)) {
+      faceBox = null;
+    }
+
+    var eyeBox = readMatchingBounds(im, /^(eyewhite|eye_?white|sclera)[lr]?(_?\d+)?$/i) ||
+      readMatchingBounds(im, /^(pupil|iris|eye)[lr]?(_?\d+)?$/i);
+    if (eyeBox && !(eyeBox.height > 0 && eyeBox.height < art.height * 0.25)) {
+      eyeBox = null;
+    }
+
+    if (!faceBox && eyeBox) {
+      var estW = Math.max(eyeBox.width * 1.45, eyeBox.height * 3.0);
+      var estH = estW * 1.15;
+      var eyeMidX = eyeBox.x + eyeBox.width * 0.5;
+      var eyeMidY = eyeBox.y + eyeBox.height * 0.5;
+      faceBox = {
+        x: eyeMidX - estW * 0.5,
+        y: eyeMidY - estH * 0.56,
+        width: estW,
+        height: estH
+      };
+    }
+
+    if (!faceBox) {
+      try {
+        var headHit = im && im.hitAreas && im.hitAreas["Head"];
+        if (headHit && headHit.index != null && im.getDrawableBounds) {
+          var hb = im.getDrawableBounds(headHit.index);
+          if (hb && hb.width > 0 && hb.height > 0 && hb.height < art.height * 0.45) {
+            faceBox = hb;
+          }
+        }
+      } catch (e) {}
+    }
+
+    if (faceBox) {
+      var eyeMidY = eyeBox ? (eyeBox.y + eyeBox.height * 0.5) : (faceBox.y + faceBox.height * 0.52);
+      var chinToEye = (faceBox.y + faceBox.height) - eyeMidY;
+      var headSize = (eyeBox && chinToEye > eyeBox.height * 0.8 && chinToEye < faceBox.height * 0.75)
+        ? Math.sqrt(eyeBox.width * chinToEye) * 1.65
+        : Math.sqrt(Math.max(faceBox.width * faceBox.height, 1));
+      return {
+        x: faceBox.x,
+        y: faceBox.y,
+        width: faceBox.width,
+        height: faceBox.height,
+        eyeY: eyeMidY,
+        headSize: Math.max(headSize, 1),
+        detected: true
+      };
+    }
+
+    var fb = {
       x: art.minX + art.width * 0.28,
       y: art.minY + art.height * 0.04,
       width: art.width * 0.44,
-      height: art.height * 0.22
+      height: art.height * 0.22,
+      detected: false
     };
+    fb.eyeY = fb.y + fb.height * 0.45;
+    fb.headSize = Math.max(Math.sqrt(Math.max(fb.width * fb.height, 1)), 1);
+    return fb;
   }
 
   /** 遍历所有可见 drawable 计算模型真实绘制包围盒（去除画布四周透明留白）。 */
@@ -595,7 +672,7 @@
     var centerX = clamp01((model.x + headCenterX * scale) / w);
     var topY = clamp01((model.y + art.minY * scale) / h);
     var rightX = clamp01((model.x + (hb.x + hb.width) * scale) / w);
-    var midY = clamp01((model.y + (hb.y + hb.height * 0.38) * scale) / h);
+    var midY = clamp01((model.y + hb.eyeY * scale) / h);
     window.__live2dLastHeadAnchor = { centerX: centerX, topY: topY, rightX: rightX, midY: midY };
     if (window.__live2dHeadAnchor) {
       window.__live2dHeadAnchor(centerX, topY, rightX, midY);
@@ -606,17 +683,34 @@
     var art = readArtBounds(im, baseW, baseH);
     var hb = readHeadMetrics(im, art);
     var headCenterX = (hb && hb.width > 0) ? (hb.x + hb.width * 0.5) : (art.minX + art.width * 0.5);
+    var headSize = hb.headSize || Math.max(Math.sqrt(Math.max(hb.width * hb.height, 1)), 1);
     var crownY = art.minY;
     var upperH = art.height * 0.46;
     var stageBodyH = art.height * 0.85;
     return {
       art: art,
       hb: hb,
+      detected: !!hb.detected,
+      headSize: headSize,
+      eyeY: hb.eyeY,
       headCenterX: headCenterX,
       crownY: crownY,
       upperH: upperH,
       stageBodyH: stageBodyH
     };
+  }
+
+  function applyClampedVerticalAlign(crownY, eyeY, detected, scale, targetEyeY, fallbackCrownY, minCrownY, maxCrownY) {
+    var modelY = detected
+      ? (targetEyeY - eyeY * scale)
+      : (fallbackCrownY - crownY * scale);
+    var crownScreenY = modelY + crownY * scale;
+    if (crownScreenY < minCrownY) {
+      modelY += (minCrownY - crownScreenY);
+    } else if (detected && crownScreenY > maxCrownY) {
+      modelY -= (crownScreenY - maxCrownY);
+    }
+    return modelY;
   }
 
   function fitModel() {
@@ -630,27 +724,31 @@
     var baseW = (im && im.originalWidth) || model.width || 1;
     var baseH = (im && im.originalHeight) || model.height || 1;
 
+    var m = computeUpperBodyMetrics(im, baseW, baseH);
+    var art = m.art;
     var scale;
     if (framingMode === "half_body") {
-      var m = computeUpperBodyMetrics(im, baseW, baseH);
-      var art = m.art;
       var headCenterX = m.headCenterX;
-      var crownY = m.crownY;
-      var fullH = Math.max(art.height, m.stageBodyH, 1);
-
-      var scaleByHeight = (h * 0.90) / fullH;
       var halfSpan = Math.max(headCenterX - art.minX, art.maxX - headCenterX, 1);
-      var scaleByWidth = (w * 0.50) / halfSpan;
-      scale = Math.min(scaleByHeight, scaleByWidth);
-
+      var scaleByWidth = (w * 0.525) / halfSpan;
+      if (m.detected) {
+        scale = Math.min((h * 0.160) / m.headSize, scaleByWidth);
+      } else {
+        var fullH = Math.max(art.height, m.stageBodyH, 1);
+        scale = Math.min((h * 0.90) / fullH, scaleByWidth);
+      }
       model.scale.set(scale);
       model.x = w * 0.5 - headCenterX * scale;
-      model.y = h * 0.08 - crownY * scale;
+      model.y = applyClampedVerticalAlign(
+        m.crownY, m.eyeY, m.detected, scale,
+        h * 0.265, h * 0.08, h * 0.045, h * 0.14
+      );
     } else {
-      scale = Math.min((w * 1.06) / baseW, (h * 1.02) / baseH);
+      var artCenterX = (art.minX + art.maxX) * 0.5;
+      scale = Math.min((w * 0.94) / Math.max(art.width, 1), (h * 0.90) / Math.max(art.height, 1));
       model.scale.set(scale);
-      model.x = (w - baseW * scale) / 2;
-      model.y = h - baseH * scale + baseH * scale * 0.02;
+      model.x = w * 0.5 - artCenterX * scale;
+      model.y = h * 0.05 - art.minY * scale;
     }
 
     emitHeadAnchor(w, h, baseW, baseH, scale);
@@ -666,12 +764,20 @@
     var baseW = (im && im.originalWidth) || model.width || 1;
     var baseH = (im && im.originalHeight) || model.height || 1;
     var m = computeUpperBodyMetrics(im, baseW, baseH);
-    var bustH = Math.max(m.hb.height * 1.55, m.upperH * 0.84);
-    var halfSpan = Math.max(m.hb.width * 1.45, (m.headCenterX - m.art.minX) * 0.72, (m.art.maxX - m.headCenterX) * 0.72, 1);
-    var scale = Math.min((h * 0.90) / bustH, (w * 0.47) / halfSpan);
+    var halfSpan = Math.max(m.hb.width * 1.45, (m.headCenterX - m.art.minX) * 0.65, (m.art.maxX - m.headCenterX) * 0.65, 1);
+    var scale;
+    if (m.detected) {
+      scale = Math.min((h * 0.205) / m.headSize, (w * 0.55) / halfSpan);
+    } else {
+      var bustH = Math.max(m.hb.height * 1.55, m.upperH * 0.84);
+      scale = Math.min((h * 0.90) / bustH, (w * 0.47) / halfSpan);
+    }
     model.scale.set(scale);
     model.x = w * 0.5 - m.headCenterX * scale;
-    model.y = h * 0.05 - m.crownY * scale;
+    model.y = applyClampedVerticalAlign(
+      m.crownY, m.eyeY, m.detected, scale,
+      h * 0.30, h * 0.05, h * 0.04, h * 0.14
+    );
   }
 
   function resize(w, h) {

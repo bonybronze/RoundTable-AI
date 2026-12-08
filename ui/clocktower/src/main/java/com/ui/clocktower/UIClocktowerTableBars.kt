@@ -67,6 +67,7 @@ internal fun ClocktowerTopBar(
     textColor: Color,
     dimColor: Color,
     spectating: Boolean,
+    isStoryteller: Boolean = false,
     autoSpeak: Boolean,
     speechReady: Boolean,
     showThinking: Boolean,
@@ -111,9 +112,9 @@ internal fun ClocktowerTopBar(
                 )
             }
         }
-        if (spectating) {
+        if (spectating || isStoryteller) {
             ClocktowerTag(
-                text = "上帝",
+                text = if (isStoryteller) "说书人" else "上帝",
                 night = night,
                 color = if (night) UITableTokens.SelfBlueNight else UITableTokens.SelfBlue,
             )
@@ -186,8 +187,11 @@ internal fun ClocktowerSelfBar(
     textColor: Color,
     dimColor: Color,
     onNudge: (() -> Unit)?,
+    onAdvancePhase: (() -> Unit)? = null,
 ) {
-    if (!state.spectating && state.selfSeat == null) return
+    if (!state.spectating && !state.isStoryteller && state.selfSeat == null) return
+
+    val showEndNomination = state.canAdvancePhase && state.phaseLabel == "提名" && onAdvancePhase != null
 
     Row(
         modifier = Modifier
@@ -200,20 +204,25 @@ internal fun ClocktowerSelfBar(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        if (state.spectating) {
+        if (state.spectating || state.isStoryteller) {
             ClocktowerTag(
-                text = "观战",
+                text = if (state.isStoryteller) "说书人" else "观战",
                 night = night,
                 color = if (night) UITableTokens.SelfBlueNight else UITableTokens.SelfBlue,
             )
             Text(
-                text = "${state.seats.size} 人暗流涌动 · 全视角魔典已开启",
+                text = if (state.isStoryteller) {
+                    "${state.seats.size} 人《${state.scriptTitle}》 · 说书人全视角裁定中"
+                } else {
+                    "${state.seats.size} 人《${state.scriptTitle}》 · 全视角魔典已开启"
+                },
                 fontSize = UITableTokens.FsName,
                 color = dimColor,
                 modifier = Modifier.weight(1f),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
+            if (showEndNomination) ClocktowerEndNominationPill(night = night, onEndNomination = onAdvancePhase!!)
             if (onNudge != null) ClocktowerNudgePill(night = night, onNudge = onNudge)
             if (state.running) ClocktowerThinkingDot(color = if (night) UITableTokens.SelfBlueNight else UITableTokens.SelfBlue)
             return@Row
@@ -258,9 +267,30 @@ internal fun ClocktowerSelfBar(
             )
         }
         Spacer(Modifier.weight(1f))
+        if (showEndNomination) ClocktowerEndNominationPill(night = night, onEndNomination = onAdvancePhase!!)
         if (onNudge != null) ClocktowerNudgePill(night = night, onNudge = onNudge)
         if (state.running) ClocktowerThinkingDot(color = if (night) UITableTokens.SelfBlueNight else UITableTokens.SelfBlue)
     }
+}
+
+@Composable
+private fun ClocktowerEndNominationPill(
+    night: Boolean,
+    onEndNomination: () -> Unit,
+) {
+    val accent = if (night) UITableTokens.SelfBlueNight else UITableTokens.SelfBlue
+    Text(
+        text = "结束提名",
+        modifier = Modifier
+            .clip(RoundedCornerShape(50))
+            .background(accent.copy(alpha = if (night) 0.20f else 0.12f))
+            .border(0.6.dp, accent.copy(alpha = if (night) 0.45f else 0.30f), RoundedCornerShape(50))
+            .clickable(onClick = onEndNomination)
+            .padding(horizontal = 9.dp, vertical = 3.dp),
+        fontSize = UITableTokens.FsMeta,
+        fontWeight = FontWeight.SemiBold,
+        color = accent,
+    )
 }
 
 @Composable
@@ -271,7 +301,7 @@ internal fun ClocktowerNoteBars(
 ) {
     val hasBlock = state.onTheBlockSeat != null
     val hasPills = state.selfNotePills.isNotEmpty()
-    val hasBluffs = !state.demonBluffsText.isNullOrBlank() && state.spectating
+    val hasBluffs = !state.demonBluffsText.isNullOrBlank() && (state.spectating || state.isStoryteller)
     val whisperGroups = state.whisperRoomGroupsToday.ifEmpty {
         state.whisperPairsToday.map { listOf(it.first, it.second) }
     }
@@ -473,19 +503,39 @@ internal fun ClocktowerRetryStrip(
 internal fun ClocktowerErrorStrip(
     message: String,
     night: Boolean,
+    onOpenSettings: (() -> Unit)? = null,
 ) {
     val bg = if (night) Color(0x99351C1B) else Color(0xE6FFECEC)
     val color = if (night) Color(0xFFFFB2AE) else UIFriendBarRed
-    Row(
+    Column(
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 14.dp, vertical = 4.dp)
             .clip(RoundedCornerShape(UIRadiusControl))
             .background(bg)
             .border(0.8.dp, color.copy(alpha = 0.35f), RoundedCornerShape(UIRadiusControl))
-            .padding(horizontal = 12.dp, vertical = 8.dp),
+            .padding(horizontal = 12.dp, vertical = 9.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        Text(text = message, fontSize = UITableTokens.FsMeta, color = color)
+        Text(
+            text = "$message\n这一局的进度已存档，可直接换人或调整设置后继续。",
+            fontSize = UITableTokens.FsMeta,
+            lineHeight = 18.sp,
+            color = color,
+        )
+        if (onOpenSettings != null) {
+            Text(
+                text = "换人 / 调整设置",
+                fontSize = UITableTokens.FsMeta,
+                fontWeight = FontWeight.SemiBold,
+                color = Color.White,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(50))
+                    .background(UIFriendBarRed)
+                    .clickable(onClick = onOpenSettings)
+                    .padding(horizontal = 12.dp, vertical = 5.dp),
+            )
+        }
     }
 }
 

@@ -73,6 +73,9 @@ class AIGateway(
             AICredentials.apiKeyOf(provider.id).isNotBlank() ||
             AICredentials.groupsOf(provider.id).any { it.apiKey.isNotBlank() }
 
+    override fun hasCredentialsFor(model: String): Boolean =
+        !provider.requiresKey || configFor(model).apiKey.isNotBlank()
+
     override val priceCurrency: String
         get() = ModelPrices.currencyOf(provider.id)
 

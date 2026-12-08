@@ -1,12 +1,12 @@
 {
 	"Version": 3,
 	"FileReferences": {
-		"Moc": "gemini2.moc3",
+		"Moc": "qwen.moc3",
 		"Textures": [
-			"gemini2.2048/texture_00.png"
+			"qwen.2048/texture_00.png"
 		],
-		"DisplayInfo": "gemini2.cdi3.json",
-		"Physics": "gemini2.physics3.json"
+		"DisplayInfo": "qwen.cdi3.json",
+		"Physics": "qwen.physics3.json"
 	},
 	"Groups": [
 		{

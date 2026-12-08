@@ -107,8 +107,9 @@ internal fun ClocktowerGrimoireDialog(
 ) {
     val surface = if (night) UITableTokens.NightSurface else UITableTokens.DaySurface
     val border = if (night) UITableTokens.NightStroke else UITableTokens.DayStroke
-    val defaultTab = if (state.spectating || state.finished) 1 else 0
-    var activeTab by rememberSaveable(state.gameId, state.spectating, state.finished) {
+    val isObserver = state.spectating || state.isStoryteller
+    val defaultTab = if (isObserver || state.finished) 1 else 0
+    var activeTab by rememberSaveable(state.gameId, isObserver, state.finished) {
         mutableIntStateOf(defaultTab)
     }
     val ledgerStats = remember(state.seats, state.bubbles, state.nominations) {
@@ -137,13 +138,13 @@ internal fun ClocktowerGrimoireDialog(
             ) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = if (state.spectating || state.finished) "说书人魔典" else "魔典图鉴与台账",
+                        text = if (isObserver || state.finished) "说书人魔典" else "魔典图鉴与台账",
                         fontSize = 16.sp,
                         fontWeight = FontWeight.Bold,
                         color = textColor,
                     )
                     Text(
-                        text = "暗流涌动 · 第 ${state.day} 天 · ${state.phaseLabel}",
+                        text = "${state.scriptTitle} · 第 ${state.day} 天 · ${state.phaseLabel}",
                         fontSize = 11.5.sp,
                         color = dimColor,
                     )
@@ -211,7 +212,7 @@ private fun ScriptRolesTabContent(
     val filteredRoles = remember(state.scriptRoles, teamFilter) {
         filterClocktowerScriptRoles(state.scriptRoles, teamFilter)
     }
-    val observerOrEnded = state.spectating || state.finished
+    val observerOrEnded = state.spectating || state.isStoryteller || state.finished
     val activeRoleNames = remember(state.seats, observerOrEnded) {
         if (observerOrEnded) {
             state.seats.flatMap { listOf(it.trueRoleLabel, it.apparentRoleLabel) }.filter { it.isNotBlank() }.toSet()
@@ -373,7 +374,7 @@ private fun LedgerTabContent(
     val accent = if (night) UITableTokens.SelfBlueNight else UITableTokens.SelfBlue
     val aliveCount = state.seats.count { it.alive }
     val ghostAvailableCount = state.seats.count { !it.alive && it.ghostVoteAvailable }
-    val observerOrEnded = state.spectating || state.finished
+    val observerOrEnded = state.spectating || state.isStoryteller || state.finished
 
     Column(
         modifier = Modifier
@@ -442,12 +443,7 @@ private fun LedgerTabContent(
                 mark != null -> "标记：${mark.label}"
                 else -> "身份未公开"
             }
-            val flags = buildList {
-                if (!seat.alive) add(if (seat.ghostVoteAvailable) "亡·有幽灵票" else "已出局")
-                if (seat.isOnTheBlock) add("处决台")
-                if (seat.poisoned) add("中毒")
-                if (seat.isRedHerring) add("天敌干扰")
-            }.joinToString(" · ")
+            val flags = seat.statusFlagLabels(isReview = false).joinToString(" · ")
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -485,6 +481,9 @@ private fun LedgerTabContent(
                         )
                         if (seat.isHuman) MiniPill("你", accent, night)
                         if (seat.isOnTheBlock) MiniPill("处决台", UITableTokens.VoteRed, night)
+                        if (seat.poisoned) MiniPill("毒", UITableTokens.PoisonPurple, night)
+                        if (seat.drunk) MiniPill("醉", UITableTokens.Amber, night)
+                        if (seat.isPseudoDead) MiniPill("假死", UITableTokens.PoisonPurple, night)
                     }
                     Text(
                         text = if (flags.isNotEmpty()) "$roleText · $flags" else roleText,

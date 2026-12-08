@@ -1,8 +1,11 @@
 package com.ui.clocktower
 
 import com.ui.clocktower.data.ClocktowerReviewRoleScope
+import com.ui.clocktower.data.UIClocktowerApiState
 import com.ui.clocktower.data.UIClocktowerBubble
 import com.ui.clocktower.data.UIClocktowerBubbleKind
+import com.ui.clocktower.data.UIClocktowerFriend
+import com.ui.clocktower.data.UIClocktowerFriendSort
 import com.ui.clocktower.data.UIClocktowerLiveBubble
 import com.ui.clocktower.data.UIClocktowerNominationEntry
 import com.ui.clocktower.data.UIClocktowerScriptRole
@@ -14,6 +17,7 @@ import com.ui.clocktower.data.accentColor
 import com.ui.clocktower.data.filterClocktowerReviewRoles
 import com.ui.clocktower.data.formatClocktowerCountdown
 import com.ui.clocktower.data.formatClocktowerSpent
+import com.ui.clocktower.data.sortClocktowerFriends
 import com.ui.common.table.UITableThinkingTail
 import com.ui.common.table.UITableTokens
 import org.junit.Assert.assertEquals
@@ -479,6 +483,10 @@ class ClocktowerStageAndThinkingTest {
         assertFalse(canSeeClocktowerWhisperRoom(state, partition.rooms[1]))
         assertFalse(canSeeClocktowerWhisperRoom(state.copy(selfSeat = 6), partition.rooms[0]))
         assertTrue(canSeeClocktowerWhisperRoom(state.copy(spectating = true), partition.rooms[0]))
+        assertTrue(
+            "扮演说书人时应能直接看到所有密室内的实时对话",
+            canSeeClocktowerWhisperRoom(state.copy(selfSeat = null, spectating = false, isStoryteller = true), partition.rooms[0]),
+        )
 
         val bubbles = listOf(
             UIClocktowerBubble("w1", 1, 1, "1号", kind = UIClocktowerBubbleKind.WHISPER, scopeTag = "私聊 1↔2↔3", text = "我们3个核对一下"),
@@ -487,5 +495,131 @@ class ClocktowerStageAndThinkingTest {
         )
         assertEquals(listOf("w1", "w2"), filterClocktowerRoomWhispers(bubbles, day = 1, room = partition.rooms[0]).map { it.id })
         assertEquals(listOf("w3"), filterClocktowerRoomWhispers(bubbles, day = 1, room = partition.rooms[1]).map { it.id })
+    }
+
+    @Test
+    fun `对局消息流将并发交错的私聊按密室整合为独立卡片`() {
+        val bubbles = listOf(
+            UIClocktowerBubble("st", 1, null, null, kind = UIClocktowerBubbleKind.STORYTELLER, scopeTag = "说书人", text = "私聊配对"),
+            UIClocktowerBubble("w1a", 1, 1, "1号", kind = UIClocktowerBubbleKind.WHISPER, scopeTag = "私聊 1↔2", text = "我是洗衣妇"),
+            UIClocktowerBubble("w2a", 1, 3, "3号", kind = UIClocktowerBubbleKind.WHISPER, scopeTag = "私聊 3↔4", text = "我是共情者"),
+            UIClocktowerBubble("w1b", 1, 2, "2号", kind = UIClocktowerBubbleKind.WHISPER, scopeTag = "私聊 1↔2", text = "收到"),
+            UIClocktowerBubble("w1c", 1, 1, "1号", kind = UIClocktowerBubbleKind.WHISPER, scopeTag = "私聊 1↔2", text = "第二轮确认"),
+            UIClocktowerBubble("w2b", 1, 4, "4号", kind = UIClocktowerBubbleKind.WHISPER, scopeTag = "私聊 3↔4", text = "我信你"),
+            UIClocktowerBubble("sp", 1, 1, "1号", kind = UIClocktowerBubbleKind.SPEECH, scopeTag = "广场发言", text = "回广场"),
+        )
+        val grouped = groupClocktowerTableBubbles(bubbles)
+        assertEquals(4, grouped.size)
+        assertTrue(grouped[0] is ClocktowerTableFeedItem.Single)
+        val g12 = grouped[1] as ClocktowerTableFeedItem.WhisperGroup
+        assertEquals("私聊 1↔2", g12.scopeTag)
+        assertEquals(listOf("w1a", "w1b", "w1c"), g12.messages.map { it.id })
+        val g34 = grouped[2] as ClocktowerTableFeedItem.WhisperGroup
+        assertEquals("私聊 3↔4", g34.scopeTag)
+        assertEquals(listOf("w2a", "w2b"), g34.messages.map { it.id })
+        assertTrue(grouped[3] is ClocktowerTableFeedItem.Single)
+    }
+
+    @Test
+    fun `选人排序支持按厂商_连通优先_已选优先_按模型_按名称与默认`() {
+        val sample = listOf(
+            UIClocktowerFriend("f1", "Bob", "医生", "OpenAI · gpt-4o", vendor = "OpenAI", checkState = UIClocktowerApiState.FAILED),
+            UIClocktowerFriend("f2", "Alice", "侦探", "DeepSeek · deepseek-chat", vendor = "深度求索", checkState = UIClocktowerApiState.OK),
+            UIClocktowerFriend("f3", "Charlie", "牧师", "Anthropic · claude", vendor = "Anthropic", checkState = UIClocktowerApiState.UNCHECKED),
+            UIClocktowerFriend("f4", "David", "学者", "DeepSeek · deepseek-reasoner", vendor = "深度求索", checkState = UIClocktowerApiState.OK),
+        )
+
+        // 0. 按厂商（默认）：人数多的厂商组在前（深度求索 2 位），同数量按厂商名拼音（Anthropic 在 OpenAI 前）
+        assertEquals(
+            listOf("f2", "f4", "f3", "f1"),
+            sortClocktowerFriends(sample, emptyList(), UIClocktowerFriendSort.VENDOR).map { it.id },
+        )
+
+        // 1. 连通优先：OK（Alice, David）-> UNCHECKED（Charlie）-> FAILED（Bob）
+        assertEquals(
+            listOf("f2", "f4", "f3", "f1"),
+            sortClocktowerFriends(sample, emptyList(), UIClocktowerFriendSort.API_STATUS).map { it.id },
+        )
+
+        // 2. 已选优先：保持已选顺序（f1, f3），未选按连通优先与名称（f2, f4）
+        assertEquals(
+            listOf("f1", "f3", "f2", "f4"),
+            sortClocktowerFriends(sample, listOf("f1", "f3"), UIClocktowerFriendSort.SELECTED_FIRST).map { it.id },
+        )
+
+        // 3. 按模型：Anthropic -> DeepSeek chat -> DeepSeek reasoner -> OpenAI
+        assertEquals(
+            listOf("f3", "f2", "f4", "f1"),
+            sortClocktowerFriends(sample, emptyList(), UIClocktowerFriendSort.MODEL).map { it.id },
+        )
+
+        // 4. 按名称：Alice -> Bob -> Charlie -> David
+        assertEquals(
+            listOf("f2", "f1", "f3", "f4"),
+            sortClocktowerFriends(sample, emptyList(), UIClocktowerFriendSort.NAME).map { it.id },
+        )
+
+        // 5. 默认：保留原列表顺序
+        assertEquals(
+            listOf("f1", "f2", "f3", "f4"),
+            sortClocktowerFriends(sample, emptyList(), UIClocktowerFriendSort.DEFAULT).map { it.id },
+        )
+    }
+
+    @Test
+    fun `席位状态标记完整涵盖醉酒_保护_诅咒_疯狂_假死与复盘语义`() {
+        val liveSeat = UIClocktowerSeat(
+            seat = 1,
+            name = "酒鬼妹",
+            alive = true,
+            isHuman = false,
+            poisoned = true,
+            drunk = true,
+            isRedHerring = true,
+            isProtected = true,
+            isExecutionProtected = true,
+            witchCursed = true,
+            madRoleLabel = "洗衣妇",
+            isEvilConverted = true,
+            isGrandmotherChild = true,
+            isGoodTwin = true,
+            butlerMasterSeat = 4,
+            usedAbilityLabel = "已开枪",
+            isOnTheBlock = true,
+        )
+        assertEquals(
+            listOf(
+                "处决台",
+                "中毒",
+                "醉酒",
+                "天敌干扰",
+                "受保护",
+                "处决免死",
+                "女巫诅咒",
+                "疯狂:洗衣妇",
+                "转邪",
+                "祖母孙子",
+                "善良双子",
+                "主人:4号",
+                "已开枪",
+            ),
+            liveSeat.statusFlagLabels(isReview = false),
+        )
+
+        val pseudoDeadVigorSeat = UIClocktowerSeat(
+            seat = 2,
+            name = "僵怖哥",
+            alive = false,
+            isHuman = false,
+            drunk = true,
+            poisoned = true,
+            isPseudoDead = true,
+            vigormortisRetained = true,
+            ghostVoteAvailable = true,
+        )
+        assertEquals(
+            listOf("假死中", "曾中毒", "曾醉酒", "亡骨留能"),
+            pseudoDeadVigorSeat.statusFlagLabels(isReview = true),
+        )
     }
 }

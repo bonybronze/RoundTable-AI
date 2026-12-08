@@ -122,7 +122,16 @@ data class ChatCompletionResponse(
     val model: String = "",
     val choices: List<ChatChoice> = emptyList(),
     /** 非流式请求的服务端用量；不回的平台留 null，由本地估算兜底。 */
-    val usage: TokenUsageResponse? = null
+    val usage: TokenUsageResponse? = null,
+    /** 部分兼容中转站在 HTTP 200 下返回 {"error": {...}}，捕获后给出真实原因。 */
+    val error: ChatApiError? = null,
+)
+
+@Serializable
+data class ChatApiError(
+    val message: String? = null,
+    val type: String? = null,
+    val code: String? = null,
 )
 
 @Serializable

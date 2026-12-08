@@ -7,6 +7,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -20,12 +21,15 @@ import com.core.avatar.AvatarSkin
 import com.core.table.SeatTiming
 import com.core.table.TableTurnLimit
 import com.core.table.TableVisibility
+import com.feature.clocktower.engine.ClocktowerDirector
 import com.feature.clocktower.engine.ClocktowerHumanRequest
 import com.feature.clocktower.engine.ClocktowerMessage
 import com.feature.clocktower.engine.ClocktowerMsgKind
 import com.feature.clocktower.engine.ClocktowerTable
 import com.feature.clocktower.game.ClocktowerPhase
 import com.feature.clocktower.game.ClocktowerRole
+import com.feature.clocktower.game.ClocktowerScript
+import com.feature.clocktower.game.ClocktowerSeatProfile
 import com.feature.clocktower.game.ClocktowerSetupRules
 import com.feature.clocktower.game.ClocktowerTeam
 import com.feature.clocktower.vm.ClocktowerViewModel
@@ -41,12 +45,16 @@ import com.ui.clocktower.data.UIClocktowerBubbleKind
 import com.ui.clocktower.data.UIClocktowerFriend
 import com.ui.clocktower.data.UIClocktowerHumanAction
 import com.ui.clocktower.data.UIClocktowerLiveBubble
+import com.ui.clocktower.data.UIClocktowerManualCheck
+import com.ui.clocktower.data.UIClocktowerManualDeal
 import com.ui.clocktower.data.UIClocktowerNominationEntry
 import com.ui.clocktower.data.UIClocktowerOption
 import com.ui.clocktower.data.UIClocktowerPace
+import com.ui.clocktower.data.UIClocktowerParticipationMode
 import com.ui.clocktower.data.UIClocktowerRecord
 import com.ui.clocktower.data.UIClocktowerRetryPrompt
 import com.ui.clocktower.data.UIClocktowerReviewState
+import com.ui.clocktower.data.UIClocktowerScriptOption
 import com.ui.clocktower.data.UIClocktowerScriptRole
 import com.ui.clocktower.data.UIClocktowerSeat
 import com.ui.clocktower.data.UIClocktowerSeatPace
@@ -76,6 +84,7 @@ fun ClocktowerRoute(
     val friends by viewModel.friends.collectAsState()
     val summaries by viewModel.summaries.collectAsState()
     val apiChecks by viewModel.apiChecks.collectAsState()
+    val probeProgress by viewModel.probeProgress.collectAsState()
     val probing by viewModel.probing.collectAsState()
     val starting by viewModel.starting.collectAsState()
     val state by viewModel.state.collectAsState()
@@ -114,6 +123,7 @@ fun ClocktowerRoute(
     var nav by remember { mutableStateOf(ClocktowerNav.History) }
     var pendingEnter by remember { mutableStateOf(false) }
     var showPaceSheet by remember { mutableStateOf(false) }
+    var paceInitialTab by remember { mutableIntStateOf(0) }
     var swappingSeat by remember { mutableStateOf<Int?>(null) }
 
     LaunchedEffect(Unit) { viewModel.refresh() }
@@ -195,6 +205,7 @@ fun ClocktowerRoute(
                     name = f.name,
                     role = f.role,
                     modelLabel = "${f.brand} · ${f.model}",
+                    vendor = f.company.ifBlank { f.brand }.trim(),
                     avatarPath = f.avatarPath,
                     checkState = st,
                     checkMessage = ck?.message,
@@ -206,20 +217,101 @@ fun ClocktowerRoute(
                 UIClocktowerOption("RELAXED", "宽松 (120s/150s)", ""),
                 UIClocktowerOption("UNLIMITED", "不限时", ""),
             ),
-            rolePreferences = listOf(
-                UIClocktowerOption("RANDOM", "随机分配", ""),
-                UIClocktowerOption(ClocktowerRole.FORTUNE_TELLER.name, "占卜师", ""),
-                UIClocktowerOption(ClocktowerRole.EMPATH.name, "共情者", ""),
-                UIClocktowerOption(ClocktowerRole.DRUNK.name, "酒鬼（随机）", ""),
-                UIClocktowerOption(ClocktowerRole.SLAYER.name, "猎手", ""),
-                UIClocktowerOption(ClocktowerRole.POISONER.name, "投毒者", ""),
-                UIClocktowerOption(ClocktowerRole.IMP.name, "小恶魔", ""),
-            ),
+            scripts = remember {
+                ClocktowerScript.entries.map { sc ->
+                    val requiredRoles = ClocktowerSetupRules.storytellerRequiredRolesFor(sc)
+                    UIClocktowerScriptOption(
+                        key = sc.name,
+                        name = sc.zhName,
+                        badge = sc.badge,
+                        tagline = sc.tagline,
+                        roleCount = ClocktowerSetupRules.rolesFor(sc).size,
+                        requiresStoryteller = false,
+                        storytellerRequiredRoleNames = requiredRoles.map { it.zhName },
+                    )
+                }
+            },
+            rolePreferencesForScript = { scriptKey ->
+                val script = ClocktowerScript.entries.firstOrNull { it.name == scriptKey } ?: ClocktowerScript.TROUBLE_BREWING
+                ClocktowerSetupRules.rolePreferencesFor(script).map { (k, label) ->
+                    val role = ClocktowerRole.entries.firstOrNull { it.name == k }
+                    UIClocktowerOption(
+                        key = k,
+                        label = label,
+                        hint = role?.storytellerRequirementReason.orEmpty(),
+                        requiresStoryteller = role?.requiresStoryteller == true,
+                    )
+                }
+            },
             distributionSummaryForCount = { count ->
                 val d = ClocktowerSetupRules.baseDistribution(count)
                 "镇民 ${d.townsfolk} / 外来者 ${d.outsiders} / 爪牙 ${d.minions} / 恶魔 ${d.demons}"
             },
+            scriptRolesForScript = { scriptKey ->
+                val script = ClocktowerScript.entries.firstOrNull { it.name == scriptKey } ?: ClocktowerScript.TROUBLE_BREWING
+                ClocktowerSetupRules.rolesFor(script).map { it.toUiScriptRole() }
+            },
+            validateManualRoles = { scriptKey, roleKeys ->
+                val script = ClocktowerScript.entries.firstOrNull { it.name == scriptKey } ?: ClocktowerScript.TROUBLE_BREWING
+                if (roleKeys.size !in ClocktowerSetupRules.MIN_PLAYERS..ClocktowerSetupRules.MAX_PLAYERS) {
+                    UIClocktowerManualCheck(valid = true, summary = "")
+                } else {
+                    val roles = roleKeys.mapNotNull { k -> ClocktowerRole.entries.firstOrNull { it.name == k } }
+                    if (roles.size != roleKeys.size) {
+                        UIClocktowerManualCheck(valid = false, summary = "", error = "存在未知角色")
+                    } else {
+                        val check = ClocktowerSetupRules.validateManualDistribution(roles, script)
+                        val e = check.expectedDistribution
+                        val modTag = when {
+                            ClocktowerRole.BARON in roles -> "（含男爵调平）"
+                            ClocktowerRole.FANG_GU in roles -> "（含方古+1外来）"
+                            ClocktowerRole.VIGORMORTIS in roles -> "（含亡骨魔-1外来）"
+                            ClocktowerRole.GODFATHER in roles -> "（含教父±1外来）"
+                            else -> ""
+                        }
+                        UIClocktowerManualCheck(
+                            valid = check.valid,
+                            summary = "目标配比$modTag：镇民 ${e.townsfolk} / 外来 ${e.outsiders} / 爪牙 ${e.minions} / 恶魔 ${e.demons}",
+                            error = check.error,
+                        )
+                    }
+                }
+            },
+            randomizeManualRoles = { scriptKey, friendIds, lockedRolesByFriendId ->
+                val script = ClocktowerScript.entries.firstOrNull { it.name == scriptKey } ?: ClocktowerScript.TROUBLE_BREWING
+                if (friendIds.size in ClocktowerSetupRules.MIN_PLAYERS..ClocktowerSetupRules.MAX_PLAYERS) {
+                    val profiles = friendIds.mapIndexed { idx, fid ->
+                        ClocktowerSeatProfile(friendId = fid, name = "${idx + 1}号", isHuman = false)
+                    }
+                    val lockedBySeat = friendIds.withIndex().mapNotNull { (idx, fid) ->
+                        val roleKey = lockedRolesByFriendId[fid] ?: return@mapNotNull null
+                        val role = ClocktowerRole.entries.firstOrNull { it.name == roleKey } ?: return@mapNotNull null
+                        (idx + 1) to role
+                    }.toMap()
+                    val dealt = ClocktowerSetupRules.dealWithLocks(
+                        roster = profiles,
+                        lockedRolesBySeat = lockedBySeat,
+                        script = script,
+                        allowStorytellerRoles = true,
+                    )
+                    val rolesMap = dealt.players.associate { p -> p.friendId to p.trueRole.name }
+                    val drunkPlayer = dealt.players.firstOrNull { it.trueRole == ClocktowerRole.DRUNK }
+                    val lunaticPlayer = dealt.players.firstOrNull { it.trueRole == ClocktowerRole.LUNATIC }
+                    UIClocktowerManualDeal(
+                        rolesByFriendId = rolesMap,
+                        drunkApparentRoleKey = drunkPlayer?.apparentRole?.name,
+                        lunaticApparentRoleKey = lunaticPlayer?.apparentRole?.name,
+                        redHerringSeat = dealt.redHerringSeat,
+                        goodTwinSeat = dealt.goodTwinSeat,
+                        grandmotherChildSeat = dealt.grandmotherChildSeat,
+                    )
+                } else {
+                    UIClocktowerManualDeal()
+                }
+            },
             probing = probing,
+            probeCompleted = probeProgress.completed,
+            probeTotal = probeProgress.total,
             starting = starting,
             speechOn = autoSpeak,
             speechReady = speechReady,
@@ -227,13 +319,28 @@ fun ClocktowerRoute(
             error = setupError,
             onBack = { nav = ClocktowerNav.History },
             onProbeAll = { viewModel.probeAll(true) },
+            onCancelProbe = viewModel::cancelProbe,
             onCancelStart = viewModel::cancelStart,
             onDismissError = viewModel::clearSetupError,
             onSpeechChange = viewModel::setAutoSpeak,
             onPersonaOnChange = viewModel::setPersonaOn,
-            onStart = { selectedIds, humanPlays, limitKey, forcedRoleKey, customPrompt ->
+            onStart = { selectedIds, mode, scriptKey, limitKey, forcedRoleKey, customPrompt, manualDeal ->
                 pendingEnter = true
-                viewModel.startNewGame(selectedIds, humanPlays, limitKey, forcedRoleKey, customPrompt)
+                viewModel.startNewGame(
+                    selectedFriendIds = selectedIds,
+                    humanPlays = mode == UIClocktowerParticipationMode.PLAYER,
+                    turnLimitKey = limitKey,
+                    forcedRoleKey = forcedRoleKey,
+                    customPrompt = customPrompt,
+                    humanStoryteller = mode == UIClocktowerParticipationMode.STORYTELLER,
+                    manualRolesByFriendId = manualDeal?.rolesByFriendId.orEmpty(),
+                    drunkApparentRoleKey = manualDeal?.drunkApparentRoleKey,
+                    lunaticApparentRoleKey = manualDeal?.lunaticApparentRoleKey,
+                    redHerringSeat = manualDeal?.redHerringSeat,
+                    goodTwinSeat = manualDeal?.goodTwinSeat,
+                    grandmotherChildSeat = manualDeal?.grandmotherChildSeat,
+                    scriptKey = scriptKey,
+                )
             },
         )
 
@@ -279,7 +386,14 @@ fun ClocktowerRoute(
                         if (gid != null) viewModel.openRecord(gid)
                     },
                     onRetryDecision = viewModel::resolveRetry,
-                    onOpenSettings = { showPaceSheet = true },
+                    onOpenSettings = {
+                        paceInitialTab = 0
+                        showPaceSheet = true
+                    },
+                    onOpenSeatSwapSettings = {
+                        paceInitialTab = 1
+                        showPaceSheet = true
+                    },
                     onSwapRetrySeat = { seat -> swappingSeat = seat },
                     dayDraft = dayDraft,
                     onDayDraftChange = viewModel::updateDraft,
@@ -307,7 +421,7 @@ fun ClocktowerRoute(
                         modelByFriendId = modelByFriendId,
                         userAvatarPath = userAvatarPath,
                     )
-                    val observerOrEnded = uiTable.spectating || state.finished
+                    val observerOrEnded = uiTable.spectating || uiTable.isStoryteller || state.finished
                     UIClocktowerPaceSheet(
                         pace = pace,
                         onLimitChange = { uiLim ->
@@ -327,6 +441,7 @@ fun ClocktowerRoute(
                                 swappingSeat = seat
                             }
                         } else null,
+                        initialTab = paceInitialTab,
                         onDismiss = { showPaceSheet = false },
                     )
                 }
@@ -460,25 +575,20 @@ private fun mapTableState(
             p.seat == activeRoomSeats.first() -> activeRoomSeats[1]
             else -> activeRoomSeats.first()
         }
-        UIClocktowerSeat(
-            seat = p.seat,
-            name = p.name,
-            avatarPath = if (p.isHuman) userAvatarPath else p.avatarPath,
-            modelLabel = if (p.isHuman) "" else modelByFriendId[p.friendId].orEmpty(),
+        p.toUiSeat(
+            game = game,
+            userAvatarPath = userAvatarPath,
+            modelByFriendId = modelByFriendId,
             skinModelPath = if (p.isHuman) null else skinPaths[p.friendId],
-            alive = p.alive,
-            isHuman = p.isHuman,
-            isSpeaking = actorHighlighted,
-            whisperPartnerSeat = whisperPartner,
-            ghostVoteAvailable = !p.alive && !p.ghostVoteUsed,
-            poisoned = observerOrEnded && p.poisoned,
-            isRedHerring = observerOrEnded && p.seat == game.redHerringSeat,
-            isOnTheBlock = game.onTheBlockSeat == p.seat,
+            actorHighlighted = actorHighlighted,
+            whisperPartner = whisperPartner,
             isKnownEvilMate = isKnownEvil,
-            apparentRoleLabel = apparent,
-            trueRoleLabel = trueRole,
-            roleAbilityLabel = roleAbilityForSeat(p, canSeeRole = canSeeRole, observerOrEnded = observerOrEnded),
+            apparentRole = apparent,
+            trueRole = trueRole,
+            ability = roleAbilityForSeat(p, canSeeRole = canSeeRole, observerOrEnded = observerOrEnded),
             team = uiTeam,
+            revealSecrets = observerOrEnded,
+            isOnTheBlock = !game.isFinished && !game.phase.isNight && !game.executedToday && game.onTheBlockSeat == p.seat,
         )
     }
 
@@ -501,17 +611,20 @@ private fun mapTableState(
         }
     }
 
-    val selfBanner = humanPlayer?.let { hp ->
-        val role = hp.apparentRole
-        val evilNotice = if (hp.isEvil) {
-            val mates = game.players.filter { it.isEvil && it.seat != hp.seat }
-                .joinToString("、") { "${it.seat}号(${it.effectiveRole.zhName})" }
-            val bluffStr = if (game.demonBluffs.isNotEmpty()) {
-                " ｜ 伪装：${game.demonBluffs.joinToString("、") { it.zhName }}"
+    val selfBanner = when {
+        game.humanStoryteller -> "你正在扮演【说书人】：可俯瞰全盘魔典，并在夜间审核与修改发给玩家的信息"
+        else -> humanPlayer?.let { hp ->
+            val role = hp.apparentRole
+            val evilNotice = if (hp.isEvil) {
+                val mates = game.players.filter { it.isEvil && it.seat != hp.seat }
+                    .joinToString("、") { "${it.seat}号(${it.effectiveRole.zhName})" }
+                val bluffStr = if (game.demonBluffs.isNotEmpty()) {
+                    " ｜ 伪装：${game.demonBluffs.joinToString("、") { it.zhName }}"
+                } else ""
+                " ｜ 队友：${mates.ifBlank { "无" }}$bluffStr"
             } else ""
-            " ｜ 队友：${mates.ifBlank { "无" }}$bluffStr"
-        } else ""
-        "你的身份：【${role.zhName}】(${role.team.label}) · ${role.abilitySummary}$evilNotice"
+            "你的身份：【${role.zhName}】(${role.team.label}) · ${role.abilitySummary}$evilNotice"
+        }
     }
 
     val bluffsText = if ((observerOrEnded || humanPlayer?.isEvil == true) && game.demonBluffs.isNotEmpty()) {
@@ -520,10 +633,10 @@ private fun mapTableState(
 
     val dist = if (game.players.size in ClocktowerSetupRules.MIN_PLAYERS..ClocktowerSetupRules.MAX_PLAYERS) {
         val d = ClocktowerSetupRules.baseDistribution(game.players.size)
-        "${game.players.size} 人标准配比：镇民 ${d.townsfolk} / 外来者 ${d.outsiders} / 爪牙 ${d.minions} / 恶魔 ${d.demons}（若有男爵则外来者+2、镇民-2）"
+        "${game.players.size} 人标准配比：镇民 ${d.townsfolk} / 外来者 ${d.outsiders} / 爪牙 ${d.minions} / 恶魔 ${d.demons}（受角色外来者修正影响）"
     } else ""
 
-    val scriptRoles = ClocktowerRole.entries.map { it.toUiScriptRole() }
+    val scriptRoles = ClocktowerSetupRules.rolesFor(game.script).map { it.toUiScriptRole() }
 
     val nominationEntries = game.nominations.map { n ->
         UIClocktowerNominationEntry(
@@ -557,8 +670,10 @@ private fun mapTableState(
                 targets = req.candidates.mapNotNull { seatMap[it] },
             )
             is ClocktowerHumanRequest.WhisperSay -> UIClocktowerHumanAction.Speak(
-                title = "悄悄话 → ${req.roomDesc ?: "${req.partnerSeat}号 ${req.partnerName}"}",
-                hint = "输入私聊内容（旁人听不到）",
+                title = "悄悄话 · 第${req.turnRound}/${ClocktowerDirector.WHISPER_ROOM_MAX_ROUNDS}轮 → ${req.roomDesc ?: "${req.partnerSeat}号 ${req.partnerName}"}",
+                hint = if (req.canEndRoom) "输入第 ${req.turnRound} 轮私聊内容，或点结束密室" else "输入私聊内容（旁人听不到）",
+                endRoomLabel = if (req.canEndRoom) "结束密室" else null,
+                endRoomValue = if (req.canEndRoom) ClocktowerDirector.WHISPER_END_TOKEN else null,
             )
             is ClocktowerHumanRequest.WhisperInviteConfirm -> UIClocktowerHumanAction.WhisperInviteConfirm(
                 inviterSeat = req.inviterSeat,
@@ -579,9 +694,10 @@ private fun mapTableState(
                 hint = req.promptHint ?: "发表你的信息、怀疑或对跳逻辑",
             )
             is ClocktowerHumanRequest.Nomination -> UIClocktowerHumanAction.PickTarget(
-                title = "提名阶段：是否提名一名玩家上处决台？",
-                subtitle = "注意对方若是【贞洁者】且你是镇民可能会立即触发神迹处决",
+                title = "提名阶段（可选）：是否提名一名玩家？",
+                subtitle = "不强制每人提名，没怀疑对象可直接点「不提名 / 跳过」（若对方是【贞洁者】且你是镇民会立刻触发神迹处决）",
                 allowPass = true,
+                passLabel = "不提名 / 跳过",
                 targets = req.nominees.mapNotNull { seatMap[it] },
             )
             is ClocktowerHumanRequest.ClockwiseVote -> UIClocktowerHumanAction.ClockwiseVote(
@@ -591,6 +707,31 @@ private fun mapTableState(
                 requiredVotes = req.requiredVotes,
                 isGhostVote = req.isGhostVote,
                 mustAbstainByButler = req.mustAbstainByButler,
+            )
+            is ClocktowerHumanRequest.StorytellerInfo -> {
+                val targetPlayer = game.findPlayer(req.seat)
+                UIClocktowerHumanAction.StorytellerInfo(
+                    seat = req.seat,
+                    targetName = req.targetName,
+                    targetAvatarPath = targetPlayer?.avatarPath,
+                    roleTitle = req.roleTitle,
+                    teamLabel = req.teamLabel,
+                    team = targetPlayer?.effectiveRole?.team?.toUiTeam() ?: UIClocktowerTeam.UNKNOWN,
+                    abilitySummary = req.abilitySummary,
+                    statusSummary = req.statusSummary,
+                    isHealthyAndSober = req.isHealthyAndSober,
+                    contextSummary = req.contextSummary,
+                    suggestedInfo = req.suggestedInfo,
+                    alertBanner = req.alertBanner,
+                )
+            }
+            is ClocktowerHumanRequest.StorytellerTargetPick -> UIClocktowerHumanAction.PickTarget(
+                title = req.title,
+                subtitle = req.subtitle,
+                allowPass = req.allowPass,
+                targets = req.validTargets.mapNotNull { seatMap[it] },
+                isStorytellerPick = true,
+                alertBanner = req.alertBanner,
             )
         }
     }
@@ -657,7 +798,11 @@ private fun mapTableState(
     }
 
     val canAdvancePhase = running && !finished &&
-        (game.phase == ClocktowerPhase.DAY_WHISPER || game.phase == ClocktowerPhase.DAY_PUBLIC)
+        (
+            game.phase == ClocktowerPhase.DAY_WHISPER ||
+                game.phase == ClocktowerPhase.DAY_PUBLIC ||
+                game.phase == ClocktowerPhase.DAY_NOMINATION
+            )
     val canSlayerShootInPublic = running && !finished &&
         game.phase == ClocktowerPhase.DAY_PUBLIC &&
         humanPlayer != null &&
@@ -677,7 +822,8 @@ private fun mapTableState(
         progressLabel = progressLabel,
         isNight = game.phase.isNight && !finished,
         timeOfDay = timeOfDay,
-        spectating = humanSeat == null,
+        spectating = humanSeat == null && !game.humanStoryteller,
+        isStoryteller = game.humanStoryteller,
         selfSeat = humanSeat,
         selfRoleLabel = humanPlayer?.apparentRole?.zhName,
         selfTeamLabel = humanPlayer?.apparentRole?.team?.label,
@@ -685,8 +831,8 @@ private fun mapTableState(
         selfNotePills = selfNotes,
         winnerLabel = game.winner?.label,
         winReason = game.winReason,
-        onTheBlockSeat = game.onTheBlockSeat,
-        onTheBlockVotes = game.onTheBlockVotes,
+        onTheBlockSeat = if (game.isFinished || game.phase.isNight || game.executedToday) null else game.onTheBlockSeat,
+        onTheBlockVotes = if (game.isFinished || game.phase.isNight || game.executedToday) 0 else game.onTheBlockVotes,
         requiredVotes = game.requiredVotesToExecute,
         activeWhisperPair = activeWhisperPair,
         whisperPairsToday = game.whisperPairsToday,
@@ -706,6 +852,7 @@ private fun mapTableState(
         demonBluffsText = bluffsText,
         selfRoleBanner = selfBanner,
         scriptRoles = scriptRoles,
+        scriptTitle = game.script.zhName,
         distributionLabel = dist,
         nominations = nominationEntries,
         publicEvents = game.publicHistory,
@@ -733,25 +880,26 @@ private fun mapReviewState(
 ): UIClocktowerReviewState {
     val game = table.game
     val seats = game.players.sortedBy { it.seat }.map { p ->
-        UIClocktowerSeat(
-            seat = p.seat,
-            name = p.name,
-            avatarPath = if (p.isHuman) userAvatarPath else p.avatarPath,
-            modelLabel = if (p.isHuman) "" else modelByFriendId[p.friendId].orEmpty(),
-            alive = p.alive,
-            isHuman = p.isHuman,
-            ghostVoteAvailable = !p.alive && !p.ghostVoteUsed,
-            poisoned = p.poisoned,
-            isRedHerring = p.seat == game.redHerringSeat,
-            apparentRoleLabel = p.apparentRole.zhName,
-            trueRoleLabel = p.effectiveRole.zhName,
-            roleAbilityLabel = roleAbilityForSeat(p, canSeeRole = true, observerOrEnded = true),
+        p.toUiSeat(
+            game = game,
+            userAvatarPath = userAvatarPath,
+            modelByFriendId = modelByFriendId,
+            skinModelPath = null,
+            actorHighlighted = false,
+            whisperPartner = null,
+            isKnownEvilMate = false,
+            apparentRole = p.apparentRole.zhName,
+            trueRole = p.effectiveRole.zhName,
+            ability = roleAbilityForSeat(p, canSeeRole = true, observerOrEnded = true),
             team = p.effectiveRole.team.toUiTeam(),
+            revealSecrets = true,
+            isOnTheBlock = false,
         )
     }
     val tableRoles = buildClocktowerReviewScriptRoles(game)
     return UIClocktowerReviewState(
         id = id,
+        scriptTitle = game.script.zhName,
         day = game.day,
         winnerLabel = game.winner?.label ?: "未完结",
         evilWon = game.winner == com.feature.clocktower.game.ClocktowerWinner.EVIL,
@@ -800,6 +948,61 @@ private fun ClocktowerMessage.toUiBubble(
     )
 }
 
+private fun com.feature.clocktower.game.ClocktowerPlayer.toUiSeat(
+    game: com.feature.clocktower.game.ClocktowerGame,
+    userAvatarPath: String?,
+    modelByFriendId: Map<String, String>,
+    skinModelPath: String?,
+    actorHighlighted: Boolean,
+    whisperPartner: Int?,
+    isKnownEvilMate: Boolean,
+    apparentRole: String,
+    trueRole: String,
+    ability: String,
+    team: UIClocktowerTeam,
+    revealSecrets: Boolean,
+    isOnTheBlock: Boolean,
+): UIClocktowerSeat = UIClocktowerSeat(
+    seat = seat,
+    name = name,
+    avatarPath = if (isHuman) userAvatarPath else avatarPath,
+    modelLabel = if (isHuman) "" else modelByFriendId[friendId].orEmpty(),
+    skinModelPath = skinModelPath,
+    alive = alive,
+    isHuman = isHuman,
+    isSpeaking = actorHighlighted,
+    whisperPartnerSeat = whisperPartner,
+    ghostVoteAvailable = !alive && !ghostVoteUsed,
+    poisoned = revealSecrets && (poisoned || poisonedUntilEnd || seat == game.pukkaPoisonedSeat),
+    drunk = revealSecrets && (drunk || drunkTurnsRemaining > 0 || this.trueRole == ClocktowerRole.DRUNK),
+    isRedHerring = revealSecrets && seat == game.redHerringSeat,
+    isProtected = revealSecrets && (protectedTonight || protectedFromDemonTonight || seat == game.protectedSeat),
+    isExecutionProtected = revealSecrets && seat == game.devilAdvocateProtectedSeat,
+    witchCursed = revealSecrets && seat == game.witchCursedSeat,
+    madRoleLabel = if (revealSecrets && seat == game.cerenovusTargetSeat) game.cerenovusMadRole?.zhName else null,
+    isPseudoDead = revealSecrets && zombuulPseudoDead,
+    isEvilConverted = revealSecrets && alignmentEvilOverride == true,
+    isGrandmotherChild = revealSecrets && seat == game.grandmotherChildSeat,
+    isGoodTwin = revealSecrets && seat == game.goodTwinSeat,
+    butlerMasterSeat = if (revealSecrets && effectiveRole == ClocktowerRole.BUTLER) butlerMasterSeat else null,
+    vigormortisRetained = revealSecrets && !alive && vigormortisRetained,
+    usedAbilityLabel = if (revealSecrets) buildUsedAbilityLabel(this) else null,
+    isOnTheBlock = isOnTheBlock,
+    isKnownEvilMate = isKnownEvilMate,
+    apparentRoleLabel = apparentRole,
+    trueRoleLabel = trueRole,
+    roleAbilityLabel = ability,
+    team = team,
+)
+
+private fun buildUsedAbilityLabel(p: com.feature.clocktower.game.ClocktowerPlayer): String? = when {
+    p.slayerUsed -> "已开枪"
+    p.virginUsed -> "已破贞洁"
+    p.foolUsed -> "已免死"
+    p.abilityUsed -> "已用限次技能"
+    else -> null
+}
+
 private fun roleAbilityForSeat(
     player: com.feature.clocktower.game.ClocktowerPlayer,
     canSeeRole: Boolean,
@@ -817,7 +1020,8 @@ private fun roleAbilityForSeat(
 
 internal fun buildClocktowerReviewScriptRoles(
     game: com.feature.clocktower.game.ClocktowerGame,
-): List<UIClocktowerScriptRole> = ClocktowerRole.entries
+): List<UIClocktowerScriptRole> = (ClocktowerSetupRules.rolesFor(game.script) + game.players.map { it.effectiveRole } + game.players.map { it.trueRole })
+    .distinct()
     .sortedBy { r ->
         when (r.team) {
             ClocktowerTeam.TOWNSFOLK -> 0
@@ -855,6 +1059,7 @@ private fun ClocktowerRole.toUiScriptRole(
     inGameSeats = inGameSeats,
     isDrunkDisguise = isDrunkDisguise,
     isDemonBluff = isDemonBluff,
+    requiresStoryteller = requiresStoryteller,
 )
 
 private fun ClocktowerTeam.toUiTeam(): UIClocktowerTeam = when (this) {
@@ -912,6 +1117,7 @@ private fun buildClocktowerPace(
         limit = limit.toUiLimit(),
         seats = seatPaces,
         running = running && !finished,
+        finished = finished,
         totalTimeouts = totalTimeouts,
     )
 }

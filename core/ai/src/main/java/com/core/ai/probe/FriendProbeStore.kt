@@ -233,6 +233,7 @@ class FriendProbeCoordinator(
 
         val gate = Semaphore(maxConcurrency.coerceAtLeast(1))
         val doneCounter = AtomicInteger(0)
+        logProbeInfo("start total=${tasks.size} force=$force webSearch=$webSearch")
 
         try {
             val results = coroutineScope {
@@ -258,6 +259,11 @@ class FriendProbeCoordinator(
                                 webSearch = webSearch,
                                 searchUnsupported = result.searchUnsupported,
                             )
+                            if (result.ok) {
+                                logProbeInfo("ok [${task.brand} · ${task.model}] (${result.elapsedMs}ms)")
+                            } else {
+                                logProbeWarn("fail [${task.brand} · ${task.model}] (${result.elapsedMs}ms): ${result.message}")
+                            }
                             _checks.update { it + (key to check) }
                             val done = doneCounter.incrementAndGet()
                             _progress.value = ProbeProgress(completed = done, total = tasks.size)
@@ -266,8 +272,11 @@ class FriendProbeCoordinator(
                     }
                 }.awaitAll()
             }
+            val passed = results.count { it }
+            logProbeInfo("done passed=$passed/${results.size}")
             results.all { it }
         } catch (cancelled: CancellationException) {
+            logProbeInfo("cancelled completed=${doneCounter.get()}/${tasks.size}")
             // 只擦除还没回来的 CHECKING，已经测出的绿/红灯留给用户看
             _checks.update { current ->
                 current.filterValues { it.state != ApiCheckState.CHECKING }
@@ -279,7 +288,16 @@ class FriendProbeCoordinator(
     }
 
     companion object {
-        const val DEFAULT_MAX_CONCURRENCY = 6
+        const val DEFAULT_MAX_CONCURRENCY = 4
+        private const val LOG_TAG = "ApiProbe"
+
+        private fun logProbeInfo(msg: String) {
+            runCatching { android.util.Log.i(LOG_TAG, msg) }
+        }
+
+        private fun logProbeWarn(msg: String) {
+            runCatching { android.util.Log.w(LOG_TAG, msg) }
+        }
     }
 }
 

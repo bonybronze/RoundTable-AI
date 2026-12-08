@@ -72,7 +72,7 @@ internal fun ClocktowerSeatDossierDialog(
 ) {
     val surface = if (night) UITableTokens.NightSurface else UITableTokens.DaySurface
     val border = if (night) UITableTokens.NightStroke else UITableTokens.DayStroke
-    val canMark = !state.spectating && !state.finished && !seat.isHuman && !seat.isKnownEvilMate
+    val canMark = !state.spectating && !state.isStoryteller && !state.finished && !seat.isHuman && !seat.isKnownEvilMate
 
     val seatEntries = remember(state.bubbles, seat.seat) {
         state.bubbles.filter { it.seat == seat.seat }
@@ -122,8 +122,12 @@ internal fun ClocktowerSeatDossierDialog(
                             ClocktowerDossierTag("私聊↔${seat.whisperPartnerSeat}号", if (night) UITableTokens.SelfBlueNight else UITableTokens.SelfBlue, night)
                         }
                     }
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
                         val statusText = when {
+                            seat.isPseudoDead -> "假死中（真身存活）"
                             seat.alive -> "存活中"
                             seat.ghostVoteAvailable -> "已亡（余幽灵票）"
                             else -> "已亡（幽灵票已用）"
@@ -155,7 +159,18 @@ internal fun ClocktowerSeatDossierDialog(
                             )
                         }
                         if (seat.poisoned) ClocktowerDossierTag("中毒", UITableTokens.PoisonPurple, night)
+                        if (seat.drunk) ClocktowerDossierTag("醉酒", UITableTokens.Amber, night)
                         if (seat.isRedHerring) ClocktowerDossierTag("天敌干扰", UITableTokens.Amber, night)
+                        if (seat.isProtected) ClocktowerDossierTag("受保护", if (night) UITableTokens.TealNight else UITableTokens.Teal, night)
+                        if (seat.isExecutionProtected) ClocktowerDossierTag("处决免死", if (night) UITableTokens.TealNight else UITableTokens.Teal, night)
+                        if (seat.witchCursed) ClocktowerDossierTag("女巫诅咒", Color(0xFF9E3A63), night)
+                        if (!seat.madRoleLabel.isNullOrBlank()) ClocktowerDossierTag("疯狂:${seat.madRoleLabel}", Color(0xFFD14B8F), night)
+                        if (seat.isEvilConverted) ClocktowerDossierTag("转邪", UITableTokens.FateRed, night)
+                        if (seat.isGrandmotherChild) ClocktowerDossierTag("祖母孙子", if (night) UITableTokens.SelfBlueNight else UITableTokens.SelfBlue, night)
+                        if (seat.isGoodTwin) ClocktowerDossierTag("善良双子", if (night) UITableTokens.TealNight else UITableTokens.Teal, night)
+                        seat.butlerMasterSeat?.let { master -> ClocktowerDossierTag("主人:${master}号", dimColor, night) }
+                        if (seat.vigormortisRetained) ClocktowerDossierTag("亡骨留能", UITableTokens.FateRed, night)
+                        seat.usedAbilityLabel?.let { used -> ClocktowerDossierTag(used, dimColor, night) }
                     }
                     val model = seat.modelLabel.substringAfter(" · ", seat.modelLabel).trim()
                     if (model.isNotEmpty() && model != "人类") {

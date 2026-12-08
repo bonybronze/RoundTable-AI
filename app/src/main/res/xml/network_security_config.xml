@@ -1,18 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
-  全局禁止明文 HTTP。
-  自定义服务商允许用户手填地址，若不禁用明文流量，
-  填一个 http:// 的地址就会把 Bearer Key 明文发到网络上。
-  内网自建网关如果需要 http，请让用户走 https 反代。
+  Android XML 无法用通配符/CIDR 表达 192.168.x.x、10.x.x.x、172.16-31.x.x 等局域网段，
+  若在此处禁明文会把用户电脑/NAS 上本地部署的模型（如 Ollama / LM Studio / One-API）一起拦截。
+  因此系统层统一放行 cleartext，由 OkHttp 的 CleartextGuardInterceptor 精确执行
+  「仅允许本地/回环/私网明文 HTTP，严禁公网明文传输」的传输安全边界。
 -->
 <network-security-config>
-    <!-- 仅对本地回环放行 HTTP（供本地 Ollama / 模拟器调试），其余地址仍禁明文防泄漏 Key -->
-    <domain-config cleartextTrafficPermitted="true">
-        <domain includeSubdomains="false">localhost</domain>
-        <domain includeSubdomains="false">127.0.0.1</domain>
-        <domain includeSubdomains="false">10.0.2.2</domain>
-    </domain-config>
-    <base-config cleartextTrafficPermitted="false">
+    <base-config cleartextTrafficPermitted="true">
         <trust-anchors>
             <certificates src="system" />
         </trust-anchors>

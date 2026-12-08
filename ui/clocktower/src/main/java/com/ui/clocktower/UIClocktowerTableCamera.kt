@@ -254,7 +254,7 @@ internal fun resolveClocktowerSpotlight(
     }
 
     // 5. 白天或观战可见的当前活跃席位
-    if (state.running && (!state.isNight || state.spectating)) {
+    if (state.running && (!state.isNight || state.spectating || state.isStoryteller)) {
         val activeSeat = state.seats.firstOrNull { it.isSpeaking && !it.skinModelPath.isNullOrBlank() }
             ?: state.seats.firstOrNull { it.isSpeaking }
         if (activeSeat != null) {

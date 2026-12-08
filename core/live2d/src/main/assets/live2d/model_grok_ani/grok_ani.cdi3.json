@@ -110,18 +110,13 @@
 			"Id": "ParamBrowRAngle",
 			"GroupId": "",
 			"Name": "Brow R Angle"
-		},
-		{
-			"Id": "ParamTailWag",
-			"GroupId": "",
-			"Name": "Tail Wag"
 		}
 	],
 	"ParameterGroups": [],
 	"Parts": [
 		{
 			"Id": "Part",
-			"Name": "gemini2"
+			"Name": "grok_ani"
 		}
 	],
 	"Drawables": [
@@ -130,12 +125,20 @@
 			"Name": "back hair"
 		},
 		{
-			"Id": "Tail",
-			"Name": "tail"
-		},
-		{
 			"Id": "Legwear",
 			"Name": "legwear"
+		},
+		{
+			"Id": "HandwearL",
+			"Name": "handwear-l"
+		},
+		{
+			"Id": "HandwearR",
+			"Name": "handwear-r"
+		},
+		{
+			"Id": "Footwear",
+			"Name": "footwear"
 		},
 		{
 			"Id": "Neck",
@@ -144,14 +147,6 @@
 		{
 			"Id": "Bottomwear",
 			"Name": "bottomwear"
-		},
-		{
-			"Id": "HandwearR",
-			"Name": "handwear-r"
-		},
-		{
-			"Id": "HandwearL",
-			"Name": "handwear-l"
 		},
 		{
 			"Id": "Topwear",
@@ -218,20 +213,16 @@
 			"Name": "eyelash-l"
 		},
 		{
+			"Id": "FrontHair",
+			"Name": "front hair"
+		},
+		{
 			"Id": "EyebrowR",
 			"Name": "eyebrow-r"
 		},
 		{
 			"Id": "EyebrowL",
 			"Name": "eyebrow-l"
-		},
-		{
-			"Id": "FrontHair",
-			"Name": "front hair"
-		},
-		{
-			"Id": "Headwear",
-			"Name": "headwear"
 		}
 	]
 }

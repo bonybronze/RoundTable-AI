@@ -81,7 +81,7 @@ internal fun ClocktowerSeatColumns(
     modifier: Modifier = Modifier,
 ) {
     val ordered = remember(state.seats) { state.seats.sortedBy { it.seat } }
-    val activeMarks = if (!state.spectating && !state.finished) manualMarks else emptyMap()
+    val activeMarks = if (!state.spectating && !state.isStoryteller && !state.finished) manualMarks else emptyMap()
     val split = (ordered.size + 1) / 2
     val left = remember(ordered) { ordered.take(split) }
     val right = remember(ordered) { ordered.drop(split) }
@@ -584,29 +584,16 @@ private fun ClocktowerSeatTile(
                     ),
             )
 
-            if (seat.whisperPartnerSeat != null) {
-                val whisperColor = if (night) UITableTokens.SelfBlueNight else UITableTokens.SelfBlue
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.BottomStart)
-                        .offset(x = (-3).dp, y = 2.dp)
-                        .clip(RoundedCornerShape(50))
-                        .background(whisperColor)
-                        .border(1.2.dp, badgeRim, RoundedCornerShape(50))
-                        .padding(horizontal = 4.dp, vertical = 1.dp),
-                ) {
-                    Text(
-                        text = "↔${seat.whisperPartnerSeat}",
-                        fontSize = 7.5.sp,
-                        lineHeight = 9.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = if (night) Color(0xFF0A1424) else Color.White,
-                    )
-                }
-            }
+            val witchPurple = Color(0xFF9E3A63)
+            val madPink = Color(0xFFD14B8F)
+            val drunkAmber = Color(0xFFD9822B)
+            val protectTeal = if (night) UITableTokens.TealNight else UITableTokens.Teal
+            val hasMad = !seat.madRoleLabel.isNullOrBlank()
+            val hasAnyProtect = seat.isProtected || seat.isExecutionProtected
 
-            if (seat.isOnTheBlock) {
-                Box(
+            val topStartUsedByPrimary = seat.isOnTheBlock || seat.isRedHerring || seat.witchCursed || hasMad
+            when {
+                seat.isOnTheBlock -> Box(
                     modifier = Modifier
                         .align(Alignment.TopStart)
                         .offset(x = (-3).dp, y = (-2).dp)
@@ -617,93 +604,90 @@ private fun ClocktowerSeatTile(
                 ) {
                     Text("处决", fontSize = 7.5.sp, lineHeight = 9.sp, fontWeight = FontWeight.Bold, color = Color.White)
                 }
-            } else if (seat.isRedHerring) {
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.TopStart)
-                        .size(16.dp)
-                        .background(UITableTokens.Amber, CircleShape)
-                        .border(1.2.dp, badgeRim, CircleShape),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text("干", fontSize = 8.sp, fontWeight = FontWeight.Bold, color = Color.White)
-                }
+                seat.isRedHerring -> SeatCornerBadge("干", UITableTokens.Amber, badgeRim, Modifier.align(Alignment.TopStart))
+                seat.witchCursed -> SeatCornerBadge("咒", witchPurple, badgeRim, Modifier.align(Alignment.TopStart))
+                hasMad -> SeatCornerBadge("狂", madPink, badgeRim, Modifier.align(Alignment.TopStart))
+                hasAnyProtect -> SeatCornerBadge(
+                    if (seat.isExecutionProtected && !seat.isProtected) "免" else "护",
+                    protectTeal,
+                    badgeRim,
+                    Modifier.align(Alignment.TopStart),
+                    textColor = if (night) Color(0xFF0A2E26) else Color.White,
+                )
+            }
+
+            val topEndUsedByDrunk = seat.drunk && (seat.alive || seat.isPseudoDead) &&
+                !(!seat.alive && seat.ghostVoteAvailable) &&
+                !seat.isKnownEvilMate &&
+                !(seat.poisoned && (seat.alive || seat.isPseudoDead))
+            when {
+                !seat.alive && seat.ghostVoteAvailable -> SeatCornerBadge(
+                    "票",
+                    protectTeal,
+                    badgeRim,
+                    Modifier.align(Alignment.TopEnd),
+                    textColor = if (night) Color(0xFF0A2E26) else Color.White,
+                )
+                seat.isKnownEvilMate -> SeatCornerBadge("邪", UITableTokens.FateRed, badgeRim, Modifier.align(Alignment.TopEnd))
+                seat.poisoned && (seat.alive || seat.isPseudoDead) -> SeatCornerBadge("毒", UITableTokens.PoisonPurple, badgeRim, Modifier.align(Alignment.TopEnd))
+                seat.drunk && (seat.alive || seat.isPseudoDead) -> SeatCornerBadge("醉", drunkAmber, badgeRim, Modifier.align(Alignment.TopEnd))
+                manualMark != null -> SeatCornerBadge(
+                    manualMark.short,
+                    if (manualMark.hostile) UITableTokens.VoteRed else if (night) UITableTokens.SelfBlueNight else UITableTokens.SelfBlue,
+                    badgeRim,
+                    Modifier.align(Alignment.TopEnd),
+                    textColor = if (!manualMark.hostile && night) Color(0xFF0A1424) else Color.White,
+                )
             }
 
             when {
-                seat.isKnownEvilMate -> Box(
-                    modifier = Modifier
-                        .align(Alignment.TopEnd)
-                        .size(16.dp)
-                        .background(UITableTokens.FateRed, CircleShape)
-                        .border(1.2.dp, badgeRim, CircleShape),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text("邪", fontSize = 8.sp, fontWeight = FontWeight.Bold, color = Color.White)
-                }
-                seat.poisoned -> Box(
-                    modifier = Modifier
-                        .align(Alignment.TopEnd)
-                        .size(16.dp)
-                        .background(UITableTokens.PoisonPurple, CircleShape)
-                        .border(1.2.dp, badgeRim, CircleShape),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text("毒", fontSize = 8.sp, fontWeight = FontWeight.Bold, color = Color.White)
-                }
-                !seat.alive && seat.ghostVoteAvailable -> Box(
-                    modifier = Modifier
-                        .align(Alignment.TopEnd)
-                        .size(16.dp)
-                        .background(if (night) UITableTokens.TealNight else UITableTokens.Teal, CircleShape)
-                        .border(1.2.dp, badgeRim, CircleShape),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text(
-                        text = "票",
-                        fontSize = 8.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = if (night) Color(0xFF0A2E26) else Color.White,
-                    )
-                }
-                manualMark != null -> Box(
-                    modifier = Modifier
-                        .align(Alignment.TopEnd)
-                        .size(16.dp)
-                        .background(
-                            if (manualMark.hostile) UITableTokens.VoteRed else if (night) UITableTokens.SelfBlueNight else UITableTokens.SelfBlue,
-                            CircleShape,
+                seat.whisperPartnerSeat != null -> {
+                    val whisperColor = if (night) UITableTokens.SelfBlueNight else UITableTokens.SelfBlue
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.BottomStart)
+                            .offset(x = (-3).dp, y = 2.dp)
+                            .clip(RoundedCornerShape(50))
+                            .background(whisperColor)
+                            .border(1.2.dp, badgeRim, RoundedCornerShape(50))
+                            .padding(horizontal = 4.dp, vertical = 1.dp),
+                    ) {
+                        Text(
+                            text = "↔${seat.whisperPartnerSeat}",
+                            fontSize = 7.5.sp,
+                            lineHeight = 9.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = if (night) Color(0xFF0A1424) else Color.White,
                         )
-                        .border(1.2.dp, badgeRim, CircleShape),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text(
-                        text = manualMark.short,
-                        fontSize = 8.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = if (!manualMark.hostile && night) Color(0xFF0A1424) else Color.White,
-                    )
+                    }
                 }
+                seat.drunk && (seat.alive || seat.isPseudoDead) && !topEndUsedByDrunk ->
+                    SeatCornerBadge("醉", drunkAmber, badgeRim, Modifier.align(Alignment.BottomStart))
+                seat.witchCursed && (seat.isOnTheBlock || seat.isRedHerring) ->
+                    SeatCornerBadge("咒", witchPurple, badgeRim, Modifier.align(Alignment.BottomStart))
+                hasMad && (seat.isOnTheBlock || seat.isRedHerring || seat.witchCursed) ->
+                    SeatCornerBadge("狂", madPink, badgeRim, Modifier.align(Alignment.BottomStart))
+                hasAnyProtect && topStartUsedByPrimary -> SeatCornerBadge(
+                    if (seat.isExecutionProtected && !seat.isProtected) "免" else "护",
+                    protectTeal,
+                    badgeRim,
+                    Modifier.align(Alignment.BottomStart),
+                    textColor = if (night) Color(0xFF0A2E26) else Color.White,
+                )
             }
-            if (manualMark != null && (seat.isKnownEvilMate || seat.poisoned || (!seat.alive && seat.ghostVoteAvailable))) {
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.BottomEnd)
-                        .size(16.dp)
-                        .background(
-                            if (manualMark.hostile) UITableTokens.VoteRed else if (night) UITableTokens.SelfBlueNight else UITableTokens.SelfBlue,
-                            CircleShape,
-                        )
-                        .border(1.2.dp, badgeRim, CircleShape),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text(
-                        text = manualMark.short,
-                        fontSize = 8.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = if (!manualMark.hostile && night) Color(0xFF0A1424) else Color.White,
-                    )
-                }
+
+            if (seat.isPseudoDead) {
+                SeatCornerBadge("假", UITableTokens.PoisonPurple, badgeRim, Modifier.align(Alignment.BottomEnd))
+            } else if (!seat.alive) {
+                SeatCornerBadge("亡", UITableTokens.FateRed, badgeRim, Modifier.align(Alignment.BottomEnd))
+            } else if (manualMark != null && (seat.isKnownEvilMate || seat.poisoned || seat.drunk)) {
+                SeatCornerBadge(
+                    manualMark.short,
+                    if (manualMark.hostile) UITableTokens.VoteRed else if (night) UITableTokens.SelfBlueNight else UITableTokens.SelfBlue,
+                    badgeRim,
+                    Modifier.align(Alignment.BottomEnd),
+                    textColor = if (!manualMark.hostile && night) Color(0xFF0A1424) else Color.White,
+                )
             }
         }
 
@@ -772,4 +756,28 @@ private fun shortClocktowerModelLabel(raw: String): String {
     val t = raw.substringAfter(" · ", raw).trim()
     if (t.isEmpty() || t == "人类") return ""
     return t.substringAfterLast('/').take(14)
+}
+
+@Composable
+private fun SeatCornerBadge(
+    label: String,
+    bgColor: Color,
+    rimColor: Color,
+    modifier: Modifier = Modifier,
+    textColor: Color = Color.White,
+) {
+    Box(
+        modifier = modifier
+            .size(16.dp)
+            .background(bgColor, CircleShape)
+            .border(1.2.dp, rimColor, CircleShape),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = label,
+            fontSize = 8.sp,
+            fontWeight = FontWeight.Bold,
+            color = textColor,
+        )
+    }
 }

@@ -182,7 +182,11 @@ private fun Throwable.isRetryableTransport(): Boolean {
     if (isTimeoutLike()) return false
     if (isEmptyReply()) return true
     return when (this::class.simpleName) {
-        "ServerException", "NetworkException" -> true
+        "ServerException",
+        "NetworkException",
+        "UnauthorizedException",
+        "NotFoundException",
+        "UnsupportedOperationException" -> true
         else -> false
     }
 }

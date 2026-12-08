@@ -10,6 +10,17 @@ import com.core.ai.model.TokenUsage
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
 
+/**
+ * 模型返回了空正文（例如仅输出思维链、或正文为空）。
+ *
+ * 继承 [IllegalStateException]，保留普通对话场景的报错行为；[hasChoice] 为 true 表示服务端已按
+ * OpenAI 协议正常返回了 `choices`，`probe()` 据此确认链路、Key 与模型均有效。
+ */
+class EmptyReplyException(
+    message: String,
+    val hasChoice: Boolean = false,
+) : IllegalStateException(message)
+
 interface IAI {
     suspend fun requestModel()
 
@@ -39,6 +50,12 @@ interface IAI {
      * 该说的是「还没配 Key」。两者的处理动作完全不同。
      */
     fun hasCredentials(): Boolean = true
+
+    /** 按具体模型检查前置凭证是否齐全（用于多分组网关按 `@groupId::` 精确检查）。 */
+    fun hasCredentialsFor(model: String): Boolean = hasCredentials()
+
+    /** 当前厂商与模型对应的接口 Base URL 是否已配置非空地址。 */
+    fun hasBaseUrl(model: String): Boolean = true
 
     /** 价格标注用的货币符号，默认美元。 */
     val priceCurrency: String

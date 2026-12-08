@@ -38,6 +38,9 @@ class BaseUrlValidationTest {
         assertNull(validateBaseUrl("http://10.0.2.2:8080/v1"))
         assertNull(validateBaseUrl("http://172.16.3.7:8080/v1"))
         assertNull(validateBaseUrl("http://172.31.0.1/v1"))
+        assertNull(validateBaseUrl("Http://192.168.1.10:11434/v1"))
+        assertNull(validateBaseUrl("http://macbook.local:11434/v1"))
+        assertNull(validateBaseUrl("http://[::1]:11434/v1"))
     }
 
     @Test

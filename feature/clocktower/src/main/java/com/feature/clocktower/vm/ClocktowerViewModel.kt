@@ -10,6 +10,7 @@ import com.core.ai.model.toFriend
 import com.core.ai.probe.ApiCheck
 import com.core.ai.probe.FriendProbeStore
 import com.core.ai.probe.ProbeModelKey
+import com.core.ai.probe.ProbeProgress
 import com.core.repository.settings.CustomGroupCodec
 import com.core.repository.storage.AIProviderSettings
 import com.core.repository.storage.ClocktowerSettings
@@ -27,19 +28,25 @@ import com.feature.clocktower.engine.ClocktowerTable
 import com.feature.clocktower.engine.ClocktowerUiState
 import com.feature.clocktower.game.ClocktowerPlayer
 import com.feature.clocktower.game.ClocktowerRole
+import com.feature.clocktower.game.ClocktowerScript
 import com.feature.clocktower.game.ClocktowerSeatProfile
 import com.feature.clocktower.game.ClocktowerSetupRules
 import com.feature.clocktower.game.SELF_PLAYER_ID
 import com.feature.clocktower.store.ClocktowerGameSummary
 import com.feature.clocktower.store.ClocktowerStore
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 data class ClocktowerRecordView(
     val id: String,
@@ -91,8 +98,11 @@ class ClocktowerViewModel(application: Application) : AndroidViewModel(applicati
     private val _apiChecks = MutableStateFlow<Map<String, ApiCheck>>(emptyMap())
     val apiChecks: StateFlow<Map<String, ApiCheck>> = _apiChecks.asStateFlow()
 
-    private val _probing = MutableStateFlow(false)
-    val probing: StateFlow<Boolean> = _probing.asStateFlow()
+    private val _localProbing = MutableStateFlow(false)
+    val probeProgress: StateFlow<ProbeProgress> = FriendProbeStore.progress
+    val probing: StateFlow<Boolean> = combine(_localProbing, FriendProbeStore.progress) { local, prog ->
+        local || prog.active
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, false)
 
     private val _starting = MutableStateFlow(false)
     val starting: StateFlow<Boolean> = _starting.asStateFlow()
@@ -106,15 +116,18 @@ class ClocktowerViewModel(application: Application) : AndroidViewModel(applicati
     private val _recordView = MutableStateFlow<ClocktowerRecordView?>(null)
     val recordView: StateFlow<ClocktowerRecordView?> = _recordView.asStateFlow()
 
-    private val ais = mutableMapOf<String, IAI>()
     private var friendById: Map<String, Friend> = emptyMap()
+    private var probeJob: Job? = null
     private var playJob: Job? = null
+    private var leaveSaveJob: Job? = null
     private val humanSeatAi = TableHumanSeatAI()
 
     private val controller = ClocktowerController(
         store = store,
         agentsFor = ::buildSeatAgent,
         awaitSpeechCatchUp = { t -> speechPlayer.awaitCaughtUp(t.transcript.size) },
+        storytellerAi = humanSeatAi,
+        isDuskPauseEnabled = { speechPlayer.autoSpeak.value },
     )
     val state: StateFlow<ClocktowerUiState> = controller.state
     val retryPrompt: StateFlow<TableRetryPrompt?> = controller.retryCoordinator.prompt
@@ -166,20 +179,28 @@ class ClocktowerViewModel(application: Application) : AndroidViewModel(applicati
     }
 
     fun probeAll(force: Boolean = true) {
-        if (_probing.value || _starting.value) return
-        viewModelScope.launch {
-            _probing.value = true
+        if (probing.value || _starting.value) return
+        probeJob = viewModelScope.launch {
+            _localProbing.value = true
             try {
                 FriendProbeStore.probe(
                     friends = _friends.value,
                     force = force,
-                    loadCredentials = { runCatching { providerSettings.load() } },
+                    loadCredentials = {
+                        withContext(Dispatchers.IO) { runCatching { providerSettings.load() } }
+                    },
                     aiFor = ::aiFor,
                 )
             } finally {
-                _probing.value = false
+                _localProbing.value = false
+                probeJob = null
             }
         }
+    }
+
+    fun cancelProbe() {
+        probeJob?.cancel()
+        probeJob = null
     }
 
     fun startNewGame(
@@ -188,29 +209,77 @@ class ClocktowerViewModel(application: Application) : AndroidViewModel(applicati
         turnLimitKey: String,
         forcedRoleKey: String?,
         customPrompt: String,
+        humanStoryteller: Boolean = false,
+        manualRolesByFriendId: Map<String, String> = emptyMap(),
+        drunkApparentRoleKey: String? = null,
+        lunaticApparentRoleKey: String? = null,
+        redHerringSeat: Int? = null,
+        goodTwinSeat: Int? = null,
+        grandmotherChildSeat: Int? = null,
+        scriptKey: String = ClocktowerScript.TROUBLE_BREWING.name,
     ) {
-        if (_starting.value || _probing.value) return
+        if (_starting.value || probing.value) return
         _setupError.value = null
+        val script = ClocktowerScript.entries.firstOrNull { it.name == scriptKey } ?: ClocktowerScript.TROUBLE_BREWING
+        val actualHumanPlays = humanPlays && !humanStoryteller
         val pickedFriends = selectedFriendIds.mapNotNull { friendById[it] }
         val roster = buildList {
-            if (humanPlays) add(ClocktowerSeatProfile(friendId = SELF_PLAYER_ID, name = "我", isHuman = true))
+            if (actualHumanPlays) add(ClocktowerSeatProfile(friendId = SELF_PLAYER_ID, name = "我", isHuman = true))
             pickedFriends.forEach { f -> add(ClocktowerSeatProfile(friendId = f.id, name = f.name, avatarPath = f.avatarPath, isHuman = false)) }
         }
         if (roster.size !in ClocktowerSetupRules.MIN_PLAYERS..ClocktowerSetupRules.MAX_PLAYERS) {
-            _setupError.value = "暗流涌动需要 ${ClocktowerSetupRules.MIN_PLAYERS}–${ClocktowerSetupRules.MAX_PLAYERS} 名玩家"
+            _setupError.value = "血染钟楼需要 ${ClocktowerSetupRules.MIN_PLAYERS}–${ClocktowerSetupRules.MAX_PLAYERS} 名玩家"
             return
         }
-        val forcedRole = forcedRoleKey?.let { key -> ClocktowerRole.entries.firstOrNull { it.name == key } }
+        val manualRolesBySeat = if (humanStoryteller) {
+            val mapped = pickedFriends.mapIndexedNotNull { idx, f ->
+                val roleKey = manualRolesByFriendId[f.id] ?: return@mapIndexedNotNull null
+                val role = ClocktowerRole.entries.firstOrNull { it.name == roleKey } ?: return@mapIndexedNotNull null
+                (idx + 1) to role
+            }.toMap()
+            if (mapped.size != pickedFriends.size) {
+                _setupError.value = "请为全部 ${pickedFriends.size} 位玩家指定有效角色"
+                return
+            }
+            val check = ClocktowerSetupRules.validateManualDistribution(
+                pickedFriends.indices.map { mapped.getValue(it + 1) },
+                script = script,
+            )
+            if (!check.valid) {
+                _setupError.value = check.error ?: "角色配比不符合《${script.zhName}》规则"
+                return
+            }
+            mapped
+        } else {
+            null
+        }
+        val drunkApparentRole = drunkApparentRoleKey?.let { key ->
+            ClocktowerRole.entries.firstOrNull { it.name == key }
+        }
+        val lunaticApparentRole = lunaticApparentRoleKey?.let { key ->
+            ClocktowerRole.entries.firstOrNull { it.name == key }
+        }
+        val forcedRole = if (actualHumanPlays) {
+            forcedRoleKey?.let { key -> ClocktowerRole.entries.firstOrNull { it.name == key } }
+        } else {
+            null
+        }
+        if (forcedRole?.requiresStoryteller == true && !humanStoryteller) {
+            _setupError.value = "【${forcedRole.zhName}】需要说书人现场裁定，必须选择「扮演说书人」"
+            return
+        }
 
         playJob?.cancel()
         playJob = viewModelScope.launch {
+            leaveSaveJob?.join()
             _starting.value = true
             val ready = try {
-                runCatching { providerSettings.load() }
                 FriendProbeStore.probe(
                     friends = pickedFriends,
                     force = false,
-                    loadCredentials = { runCatching { providerSettings.load() } },
+                    loadCredentials = {
+                        withContext(Dispatchers.IO) { runCatching { providerSettings.load() } }
+                    },
                     aiFor = ::aiFor,
                 )
             } finally {
@@ -227,13 +296,21 @@ class ClocktowerViewModel(application: Application) : AndroidViewModel(applicati
             _seatThinking.value = roster.mapIndexed { idx, p ->
                 (idx + 1) to (!p.isHuman && (friendById[p.friendId]?.thinkingEnabled == true))
             }.toMap()
-            configureSeatVoices(pickedFriends, humanPlays)
+            configureSeatVoices(pickedFriends, actualHumanPlays)
             try {
                 controller.startNew(
                     roster = roster,
                     limitName = turnLimitKey,
                     customPrompt = customPrompt.trim().takeIf { it.isNotEmpty() },
                     forcedHumanRole = forcedRole,
+                    humanStoryteller = humanStoryteller,
+                    manualRolesBySeat = manualRolesBySeat,
+                    drunkApparentRole = drunkApparentRole,
+                    lunaticApparentRole = lunaticApparentRole,
+                    redHerringSeat = redHerringSeat,
+                    goodTwinSeat = goodTwinSeat,
+                    grandmotherChildSeat = grandmotherChildSeat,
+                    script = script,
                 )
             } catch (ce: CancellationException) {
                 throw ce
@@ -253,6 +330,7 @@ class ClocktowerViewModel(application: Application) : AndroidViewModel(applicati
     fun resumeGame(id: String) {
         playJob?.cancel()
         playJob = viewModelScope.launch {
+            leaveSaveJob?.join()
             _historyError.value = null
             runCatching { providerSettings.load() }
             val snap = store.load(id)
@@ -287,6 +365,7 @@ class ClocktowerViewModel(application: Application) : AndroidViewModel(applicati
 
     fun openRecord(id: String) {
         viewModelScope.launch {
+            leaveSaveJob?.join()
             val snap = store.load(id)
             if (snap == null) {
                 _historyError.value = "该对局记录读取失败"
@@ -302,6 +381,7 @@ class ClocktowerViewModel(application: Application) : AndroidViewModel(applicati
 
     fun deleteGame(id: String) {
         viewModelScope.launch {
+            leaveSaveJob?.join()
             if (state.value.gameId == id) leaveTable()
             store.delete(id)
             refreshSummaries()
@@ -316,11 +396,18 @@ class ClocktowerViewModel(application: Application) : AndroidViewModel(applicati
     }
 
     fun leaveTable() {
-        playJob?.cancel()
+        val activeJob = playJob
         playJob = null
         speechPlayer.stop(clearQueue = true)
         controller.closeTable()
-        refreshSummaries()
+        if (activeJob != null) {
+            leaveSaveJob = viewModelScope.launch {
+                runCatching { activeJob.cancelAndJoin() }
+                refreshSummaries()
+            }
+        } else {
+            refreshSummaries()
+        }
     }
 
     fun toggleAutoSpeak() {
@@ -382,21 +469,16 @@ class ClocktowerViewModel(application: Application) : AndroidViewModel(applicati
                 return@launch
             }
 
-            val updatedPlayers = currentTable.game.players.map { p ->
-                if (p.seat == seat) {
-                    p.copy(
-                        friendId = targetFriend.id,
-                        name = targetFriend.name,
-                        avatarPath = targetFriend.avatarPath,
-                    )
-                } else {
-                    p
-                }
-            }
-            val newTable = currentTable.copy(game = currentTable.game.copy(players = updatedPlayers))
+            val updatedGame = currentTable.game.swapSeatIdentity(
+                seat = seat,
+                friendId = targetFriend.id,
+                name = targetFriend.name,
+                avatarPath = targetFriend.avatarPath,
+            )
+            val newTable = currentTable.copy(game = updatedGame)
             controller.pacing.resetSeat(seat)
             _seatThinking.update { it + (seat to targetFriend.thinkingEnabled) }
-            configureSeatVoicesByPlayers(updatedPlayers)
+            configureSeatVoicesByPlayers(updatedGame.players)
             speechPlayer.reset(newTable.transcript.size)
             try {
                 controller.swapSeatAndResume(newTable)
@@ -510,7 +592,7 @@ class ClocktowerViewModel(application: Application) : AndroidViewModel(applicati
         viewModelScope.launch { runCatching { clocktowerSettings.setPersonaOn(enabled) } }
     }
 
-    private fun aiFor(brand: String): IAI? = ais[brand] ?: aiFactory.createAI(brand)?.also { ais[brand] = it }
+    private fun aiFor(brand: String): IAI? = aiFactory.createAI(brand)
 
     override fun onCleared() {
         super.onCleared()

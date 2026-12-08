@@ -6,7 +6,7 @@
 
 > 原名 `AIFriend` —— 保持原包名 `com.yetote.aifriend` 不变，支持旧版无缝覆盖升级。
 
-集多厂商大模型聚合对话、多 AI 串行讨论聊天室、云端多音色朗读与纯客户端规则引擎驱动的 **AI 狼人杀** / **AI 谁是卧底** 于一体。
+集多厂商大模型聚合对话、多 AI 串行讨论聊天室、云端多音色朗读与纯客户端规则引擎驱动的 **AI 狼人杀** / **AI 谁是卧底** / **AI 血染钟楼** 于一体。
 
 [![Release](https://img.shields.io/badge/Release-v0.1.0-0891B2?style=flat-square&logo=github)](https://github.com/yetote/RoundTable-AI/releases/tag/v0.1.0)
 [![Android](https://img.shields.io/badge/Android-7.0%2B%20(API%2024--36)-3DDC84?style=flat-square&logo=android&logoColor=white)](app/build.gradle.kts)
@@ -17,6 +17,7 @@
 [📸 界面预览](#-界面预览) ·
 [🐺 AI 狼人杀](#-ai-狼人杀) ·
 [🕵️ AI 谁是卧底](#️-ai-谁是卧底) ·
+[🕰️ AI 血染钟楼](#️-ai-血染钟楼) ·
 [🎭 形象与 VRM](#-live2d-与-vrm-3d-形象) ·
 [🔌 模型与朗读](#-模型与朗读生态) ·
 [🏗️ 架构与模块](#️-架构与模块) ·
@@ -182,6 +183,19 @@ flowchart LR
 - **完整对局流程**：开局探活锁座 → 随机顺序轮流描述（`DESCRIBE`）→ 全员放逐投票（`VOTE`）→ 平票 PK（`TIE_PK_DESCRIBE` / `TIE_PK_VOTE`）→ 触发条件满足时的白板爆词反杀（`WHITEBOARD_GUESS`）。
 - **双轨 GM 裁定**：默认引导选用轻量小模型担任 GM 进行语义违规与消极描述纠偏；若未指定 GM 模型，则自动无缝降级为本地正则规则校验。
 - **独立持久化**：完整对局状态保存于 `undercover.db`（`version = 1`），支持进行中续玩与局后底牌/票型/发言审计复盘。
+
+---
+
+## 🕰️ AI 血染钟楼
+
+独立社交推理引擎与牌桌模块（`feature:clocktower` + `ui:clocktower`），基于纯客户端状态机推进夜醒、说书人结算、私聊与广场公投：
+
+- **四大剧本**：内置 **暗流涌动（Trouble Brewing）**、**黯月初升（Bad Moon Rising）**、**梦陨春宵（Sects & Violets）** 以及精选混编 **群星混典（All-Stars Mix）**。
+- **多样游玩视角**：支持**人类玩家参战**、**纯 AI 观战**与**玩家扮演说书人**（自主发牌/调整魔典与裁定信息），并支持实时落库与中途中断续玩、局内热换人。
+- **贴近面杀的昼夜机制**：首夜/他夜信息与技能并发结算、白天自由多轮私聊（含 2 人单聊与双方同意邀约第 3 人小聚）、广场点名接麦发言、猎手开枪、顺时针处决投票与魔典复盘。
+
+> [!NOTE]
+> **《血染钟楼》版权与归属声明**：《血染钟楼》（英文原名 *Blood on the Clocktower*，中国大陆官方中文版译名《染·钟楼谜团》）由 **Steven Medway** 设计，版权及商标权归海外版权方 **The Pandemonium Institute（TPI）** 所有；中国大陆地区官方中文正版由 **集石桌游（Gstone）** 与 **The Pandemonium Institute** 联合出品发行。本项目为爱好者制作的开源、非商业 AI 对局练习与技术演示实现，与上述版权方及出版商无官方隶属或授权关系，仓库内不包含任何官方原版美术资产。
 
 ---
 
@@ -359,31 +373,37 @@ flowchart TB
     APP --> FR["feature:room"]
     APP --> FW["feature:werewolf"]
     APP --> FU["feature:undercover"]
+    APP --> FC["feature:clocktower"]
 
     FH --> UH["ui:home"]
     FA --> UA["ui:agent"]
     FR --> UR["ui:room"]
     FW --> UW["ui:werewolf"]
     FU --> UU["ui:undercover"]
+    FC --> UT["ui:clocktower"]
 
     UA --> UC["ui:common · 主题 / 头像 / 组件"]
     UR --> UC
     UW --> UC
     UU --> UC
+    UT --> UC
     UH --> UC
 
     FA --> CAI["core:ai · 厂商协议 / 预算 / 价位"]
     FR --> CAI
     FW --> CAI
     FU --> CAI
+    FC --> CAI
 
     FA --> CREPO["core:repository · Room / DataStore / 余额"]
     FR --> CREPO
     FW --> CREPO
     FU --> CREPO
+    FC --> CREPO
 
     FW --> CTTS["core:tts · 多引擎语音队列"]
     FU --> CTTS
+    FC --> CTTS
     FA --> CTTS
 
     FA --> CPER["core:persona · 56 人格模板"]
@@ -396,9 +416,11 @@ flowchart TB
     FR --> CCOM
     FW --> CCOM
     FU --> CCOM
+    FC --> CCOM
 
     FA --> CAVA["core:avatar · 形象目录与引擎 SPI"]
     FW --> CAVA
+    FC --> CAVA
     UA --> CAVA
     UC --> CAVA
     APP --> CAVA
@@ -416,9 +438,10 @@ flowchart TB
 | | `feature:room` | 多 AI 聊天室、随机串行调度、自由对话与共享纪要 |
 | | `feature:werewolf` | 狼人杀规则引擎、双波次调度、三档提示词、`PublicLedger`、`RoundBoard`、`.wwg` 导入导出 |
 | | `feature:undercover` | 谁是卧底规则引擎、80 组词库、小模型 GM / 正则裁判与复盘 |
-| **表现层** | `ui:common` | Atelier 昼夜 & Starry 星光双主题体系、`UIAvatar`、Markdown 气泡、通用弹窗 |
-| | `ui:home` / `agent` / `room` / `werewolf` / `undercover` | 对应模块 Jetpack Compose 页面、手势裁剪、双列牌桌、思考气泡与时间线回放 |
-| **基础层** | `core:ai` / `tts` / `persona` / `repository` / `network` / `common` | 统一 `IAI` 接口、TTS 引擎、纯 Kotlin 人格库、Room 数据库、脱敏 Ktor 客户端 |
+| | `feature:clocktower` | 血染钟楼规则引擎、四大剧本、说书人模式、并发私聊/夜醒调度、实时落库与魔典复盘 |
+| **表现层** | `ui:common` | Atelier 昼夜 & Starry 星光双主题体系、`UIAvatar`、Markdown 气泡、通用弹窗与桌游共用组件 |
+| | `ui:home` / `agent` / `room` / `werewolf` / `undercover` / `clocktower` | 对应模块 Jetpack Compose 页面、手势裁剪、双列牌桌、思考气泡与时间线回放 |
+| **基础层** | `core:ai` / `tts` / `table` / `persona` / `repository` / `network` / `common` | 统一 `IAI` 接口、TTS 引擎、桌游并发/节拍底座、纯 Kotlin 人格库、Room 数据库、脱敏 Ktor 客户端 |
 | | `core:avatar` / `core:live2d` / `core:vrm` | 引擎无关形象目录与 `ServiceLoader` SPI、Live2D Web 运行时与内置模型、VRM 3D 解析与本地/ZIP 导入 |
 
 ---
@@ -457,4 +480,5 @@ flowchart TB
 ## 📄 开源协议与第三方声明
 
 - 本项目主体代码基于 [Apache License 2.0](LICENSE) 协议开源。
-- Live2D Cubism SDK Core、PixiJS、`pixi-live2d-display` 及内置模型归属详见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)（应用内「设置 → 关于与许可 → 第三方许可与声明」亦可查看）。
+- **《血染钟楼》（*Blood on the Clocktower* / 官方中文名《染·钟楼谜团》）**：由 **Steven Medway** 设计，海外版权方为 **The Pandemonium Institute（TPI）**，中国大陆地区官方中文正版由 **集石桌游（Gstone）** 与 **The Pandemonium Institute** 联合出品发行；本应用内置规则引擎仅用于非商业同人学习与技术演示，不享有官方授权亦不代表任何版权方立场。
+- Live2D Cubism SDK Core、PixiJS、`pixi-live2d-display`、Three.js、`@pixiv/three-vrm` 及内置模型归属详见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)（应用内「设置 → 关于与许可 → 第三方许可与声明」亦可查看）。

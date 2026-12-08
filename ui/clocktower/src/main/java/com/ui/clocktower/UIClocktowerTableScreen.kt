@@ -45,6 +45,7 @@ fun UIClocktowerTableScreen(
     onOpenReview: () -> Unit,
     onRetryDecision: (Boolean) -> Unit,
     onOpenSettings: (() -> Unit)? = null,
+    onOpenSeatSwapSettings: (() -> Unit)? = null,
     onSwapRetrySeat: ((Int) -> Unit)? = null,
     dayDraft: String = "",
     onDayDraftChange: ((String) -> Unit)? = null,
@@ -132,11 +133,12 @@ fun UIClocktowerTableScreen(
                 textColor = textColor,
                 dimColor = dimColor,
                 spectating = state.spectating,
+                isStoryteller = state.isStoryteller,
                 autoSpeak = state.autoSpeak,
                 speechReady = state.speechReady,
                 showThinking = state.showThinking,
                 onOpenGrimoire = if (state.seats.isNotEmpty()) ({ showGrimoire = true }) else null,
-                onToggleThinking = if (!state.spectating && !state.finished) onToggleShowThinking else null,
+                onToggleThinking = if (!state.spectating && !state.isStoryteller && !state.finished) onToggleShowThinking else null,
                 onToggleSpeak = onToggleAutoSpeak,
                 onOpenSettings = onOpenSettings,
                 onBack = onBack,
@@ -148,6 +150,7 @@ fun UIClocktowerTableScreen(
                 textColor = textColor,
                 dimColor = dimColor,
                 onNudge = if (state.running && state.humanAction == null && !state.finished) onNudgeThinking else null,
+                onAdvancePhase = onAdvancePhase,
             )
 
             ClocktowerNoteBars(
@@ -166,7 +169,7 @@ fun UIClocktowerTableScreen(
                 )
             }
 
-            if (state.showThinking && !state.spectating && state.running && !state.finished) {
+            if (state.showThinking && !state.spectating && !state.isStoryteller && state.running && !state.finished) {
                 ClocktowerCheatStrip(night = night)
             }
 
@@ -180,7 +183,12 @@ fun UIClocktowerTableScreen(
             }
 
             if (!state.error.isNullOrBlank()) {
-                ClocktowerErrorStrip(message = state.error, night = night)
+                val openSwap = onOpenSeatSwapSettings ?: onOpenSettings
+                ClocktowerErrorStrip(
+                    message = state.error,
+                    night = night,
+                    onOpenSettings = openSwap?.takeIf { !state.finished },
+                )
             }
 
             if (whisperSplitActive) {

@@ -31,6 +31,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalConfiguration
@@ -85,7 +86,7 @@ internal fun computeTableThinkingBubbleLayout(
     val maxBaseX = (bubbleWidthPx - basePad).coerceAtLeast(minBaseX)
     val localAnchorX = anchorX - bubbleLeft
     val tailBaseLocalX = localAnchorX.coerceIn(minBaseX, maxBaseX)
-    val maxSkew = tailHalfPx * 2.2f
+    val maxSkew = tailHalfPx * 1.35f
     val tailTipLocalX = localAnchorX.coerceIn(
         (tailBaseLocalX - maxSkew).coerceAtLeast(4f),
         (tailBaseLocalX + maxSkew).coerceAtMost(bubbleWidthPx - 4f),
@@ -96,6 +97,54 @@ internal fun computeTableThinkingBubbleLayout(
         placeBelow = placeBelow,
         tailBaseLocalX = tailBaseLocalX,
         tailTipLocalX = tailTipLocalX,
+    )
+}
+
+internal data class TailGeometry(
+    val cornerRadius: Float,
+    val tailLeftX: Float,
+    val tailRightX: Float,
+    val baseY: Float,
+    val tipX: Float,
+    val tipY: Float,
+    val ctrlLeftX: Float,
+    val ctrlRightX: Float,
+    val ctrlY: Float,
+)
+
+internal fun computeTailGeometry(
+    width: Float,
+    height: Float,
+    cornerRadius: Float,
+    placeBelow: Boolean,
+    tailBaseLocalX: Float,
+    tailTipLocalX: Float,
+    tailHalfWidth: Float,
+    tailReach: Float,
+): TailGeometry {
+    val r = cornerRadius.coerceAtMost(minOf(width, height) * 0.3f)
+    val minLeft = r + 2f
+    val maxRight = (width - r - 2f).coerceAtLeast(minLeft + 4f)
+    val tailLeftX = (tailBaseLocalX - tailHalfWidth).coerceIn(minLeft, (maxRight - 4f).coerceAtLeast(minLeft))
+    val tailRightX = (tailLeftX + tailHalfWidth * 2f).coerceAtMost(maxRight)
+    val baseY = if (placeBelow) 0f else height
+    val tipY = if (placeBelow) -tailReach else height + tailReach
+    // 控制点按左右各自起点到尖端的同一比例插值，确保任意斜度下两边单调收敛到尖端、绝不交叉重合
+    val ctrlWeightX = 0.35f
+    val ctrlWeightY = 0.44f
+    val ctrlLeftX = tailLeftX + (tailTipLocalX - tailLeftX) * ctrlWeightX
+    val ctrlRightX = tailRightX + (tailTipLocalX - tailRightX) * ctrlWeightX
+    val ctrlY = baseY + (tipY - baseY) * ctrlWeightY
+    return TailGeometry(
+        cornerRadius = r,
+        tailLeftX = tailLeftX,
+        tailRightX = tailRightX,
+        baseY = baseY,
+        tipX = tailTipLocalX,
+        tipY = tipY,
+        ctrlLeftX = ctrlLeftX,
+        ctrlRightX = ctrlRightX,
+        ctrlY = ctrlY,
     )
 }
 
@@ -111,47 +160,32 @@ internal fun buildTableThinkingBalloonPath(
 ): Path {
     val path = Path()
     if (width <= 4f || height <= 4f) return path
-    val r = cornerRadius.coerceAtMost(minOf(width, height) * 0.3f)
-    val minLeft = r + 2f
-    val maxRight = (width - r - 2f).coerceAtLeast(minLeft + 4f)
-    val tailLeftX = (tailBaseLocalX - tailHalfWidth).coerceIn(minLeft, (maxRight - 4f).coerceAtLeast(minLeft))
-    val tailRightX = (tailLeftX + tailHalfWidth * 2f).coerceAtMost(maxRight)
-    val tailSpan = (tailRightX - tailLeftX).coerceAtLeast(4f)
+    val g = computeTailGeometry(
+        width = width,
+        height = height,
+        cornerRadius = cornerRadius,
+        placeBelow = placeBelow,
+        tailBaseLocalX = tailBaseLocalX,
+        tailTipLocalX = tailTipLocalX,
+        tailHalfWidth = tailHalfWidth,
+        tailReach = tailReach,
+    )
+    val r = g.cornerRadius
 
     path.moveTo(r, 0f)
     if (placeBelow) {
-        path.lineTo(tailLeftX, 0f)
-        path.quadraticTo(
-            tailLeftX + tailSpan * 0.25f,
-            -tailReach * 0.48f,
-            tailTipLocalX,
-            -tailReach,
-        )
-        path.quadraticTo(
-            tailRightX - tailSpan * 0.16f,
-            -tailReach * 0.36f,
-            tailRightX,
-            0f,
-        )
+        path.lineTo(g.tailLeftX, 0f)
+        path.quadraticTo(g.ctrlLeftX, g.ctrlY, g.tipX, g.tipY)
+        path.quadraticTo(g.ctrlRightX, g.ctrlY, g.tailRightX, 0f)
     }
     path.lineTo(width - r, 0f)
     path.quadraticTo(width, 0f, width, r)
     path.lineTo(width, height - r)
     path.quadraticTo(width, height, width - r, height)
     if (!placeBelow) {
-        path.lineTo(tailRightX, height)
-        path.quadraticTo(
-            tailRightX - tailSpan * 0.16f,
-            height + tailReach * 0.36f,
-            tailTipLocalX,
-            height + tailReach,
-        )
-        path.quadraticTo(
-            tailLeftX + tailSpan * 0.25f,
-            height + tailReach * 0.48f,
-            tailLeftX,
-            height,
-        )
+        path.lineTo(g.tailRightX, height)
+        path.quadraticTo(g.ctrlRightX, g.ctrlY, g.tipX, g.tipY)
+        path.quadraticTo(g.ctrlLeftX, g.ctrlY, g.tailLeftX, height)
     }
     path.lineTo(r, height)
     path.quadraticTo(0f, height, 0f, height - r)
@@ -161,7 +195,7 @@ internal fun buildTableThinkingBalloonPath(
     return path
 }
 
-private fun buildPointerTipAccentPath(
+internal fun buildPointerTipAccentPath(
     width: Float,
     height: Float,
     cornerRadius: Float,
@@ -172,20 +206,33 @@ private fun buildPointerTipAccentPath(
     tailReach: Float,
 ): Path {
     val path = Path()
-    val r = cornerRadius.coerceAtMost(minOf(width, height) * 0.3f)
-    val minLeft = r + 2f
-    val maxRight = (width - r - 2f).coerceAtLeast(minLeft + 4f)
-    val tailLeftX = (tailBaseLocalX - tailHalfWidth).coerceIn(minLeft, (maxRight - 4f).coerceAtLeast(minLeft))
-    val tailRightX = (tailLeftX + tailHalfWidth * 2f).coerceAtMost(maxRight)
-    val tipY = if (placeBelow) -tailReach else height + tailReach
-    val baseY = if (placeBelow) 0f else height
-    val t = 0.56f
-    val midLeftX = tailLeftX + (tailTipLocalX - tailLeftX) * t
-    val midRightX = tailRightX + (tailTipLocalX - tailRightX) * t
-    val midY = baseY + (tipY - baseY) * 0.48f
-    path.moveTo(midLeftX, midY)
-    path.lineTo(tailTipLocalX, tipY)
-    path.lineTo(midRightX, midY)
+    if (width <= 4f || height <= 4f) return path
+    val g = computeTailGeometry(
+        width = width,
+        height = height,
+        cornerRadius = cornerRadius,
+        placeBelow = placeBelow,
+        tailBaseLocalX = tailBaseLocalX,
+        tailTipLocalX = tailTipLocalX,
+        tailHalfWidth = tailHalfWidth,
+        tailReach = tailReach,
+    )
+    // 用 de Casteljau 细分严格贴合外轮廓的左右二阶贝塞尔后段，消除直线三角压边造成的尖端重影
+    val s = 0.58f
+    val oneMinusS = 1f - s
+    fun quadSplitX(baseX: Float, ctrlX: Float): Float =
+        oneMinusS * oneMinusS * baseX + 2f * oneMinusS * s * ctrlX + s * s * g.tipX
+
+    val leftSplitX = quadSplitX(g.tailLeftX, g.ctrlLeftX)
+    val rightSplitX = quadSplitX(g.tailRightX, g.ctrlRightX)
+    val splitY = oneMinusS * oneMinusS * g.baseY + 2f * oneMinusS * s * g.ctrlY + s * s * g.tipY
+    val subCtrlLeftX = oneMinusS * g.ctrlLeftX + s * g.tipX
+    val subCtrlRightX = oneMinusS * g.ctrlRightX + s * g.tipX
+    val subCtrlY = oneMinusS * g.ctrlY + s * g.tipY
+
+    path.moveTo(leftSplitX, splitY)
+    path.quadraticTo(subCtrlLeftX, subCtrlY, g.tipX, g.tipY)
+    path.quadraticTo(subCtrlRightX, subCtrlY, rightSplitX, splitY)
     path.close()
     return path
 }
@@ -377,7 +424,9 @@ fun UITableThinkingBubble(
                         drawPath(path = balloonPath, color = shadowColor.copy(alpha = shadowColor.alpha * 0.55f))
                     }
                     drawPath(path = balloonPath, color = fill)
-                    drawPath(path = tipAccentPath, color = accent.copy(alpha = if (night) 0.92f else 0.85f))
+                    clipPath(balloonPath) {
+                        drawPath(path = tipAccentPath, color = accent.copy(alpha = if (night) 0.92f else 0.85f))
+                    }
                     drawPath(
                         path = balloonPath,
                         color = border,

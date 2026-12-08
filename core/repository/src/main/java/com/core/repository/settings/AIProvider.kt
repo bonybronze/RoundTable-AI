@@ -125,14 +125,25 @@ fun validateBaseUrl(input: String): String? {
 
 /** 本地 / 局域网的 http 地址是安全的：流量不出内网。 */
 private fun isLocalAddress(url: String): Boolean {
-    val host = url.removePrefix("http://").removePrefix("HTTPS://").removePrefix("https://")
-        .substringBefore('/').substringBefore(':').lowercase()
+    val authority = url.replaceFirst(Regex("(?i)^https?://"), "")
+        .substringBefore('/')
+        .substringBefore('?')
+        .substringAfterLast('@')
+    val host = if (authority.startsWith("[")) {
+        authority.substringAfter('[').substringBefore(']')
+    } else {
+        authority.substringBefore(':')
+    }.trimEnd('.').lowercase()
     return host == "localhost" ||
+        host.endsWith(".localhost") ||
+        host.endsWith(".local") ||
         host == "127.0.0.1" ||
+        host == "::1" ||
         host == "10.0.2.2" ||            // Android 模拟器访问宿主机
         host.startsWith("10.") ||
         host.startsWith("192.168.") ||
-        Regex("""^172\.(1[6-9]|2\d|3[01])\.""").containsMatchIn(host)
+        Regex("""^172\.(1[6-9]|2\d|3[01])\.""").containsMatchIn(host) ||
+        Regex("""^f[cd][0-9a-f]{0,2}:""").containsMatchIn(host)
 }
 
 /**

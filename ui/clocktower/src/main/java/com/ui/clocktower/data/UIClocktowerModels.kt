@@ -2,14 +2,111 @@ package com.ui.clocktower.data
 
 import androidx.compose.ui.graphics.Color
 import com.ui.common.table.UITableTokens
+import java.text.Collator
+import java.util.Locale
 
 enum class UIClocktowerApiState { UNCHECKED, CHECKING, OK, FAILED }
+
+enum class UIClocktowerFriendSort(val label: String) {
+    VENDOR("按厂商"),
+    API_STATUS("连通优先"),
+    SELECTED_FIRST("已选优先"),
+    MODEL("按模型"),
+    NAME("按名称"),
+    DEFAULT("默认"),
+}
+
+private fun UIClocktowerApiState.sortRank(): Int = when (this) {
+    UIClocktowerApiState.OK -> 0
+    UIClocktowerApiState.CHECKING -> 1
+    UIClocktowerApiState.UNCHECKED -> 2
+    UIClocktowerApiState.FAILED -> 3
+}
+
+private fun UIClocktowerFriend.effectiveVendor(): String =
+    vendor.trim()
+        .ifBlank { modelLabel.substringBefore("·").trim() }
+        .ifBlank { "其他" }
+
+/**
+ * 按厂商分组并排序（好友人数多的厂商组排前面，同数量按厂商名拼音排序；组内按连通状态与名称排序）。
+ */
+fun groupClocktowerFriendsByVendor(
+    friends: List<UIClocktowerFriend>,
+): List<Pair<String, List<UIClocktowerFriend>>> {
+    if (friends.isEmpty()) return emptyList()
+    val collator = Collator.getInstance(Locale.CHINA)
+    val inGroupComparator = compareBy<UIClocktowerFriend> { it.checkState.sortRank() }
+        .then { a, b ->
+            val cmp = collator.compare(a.name, b.name)
+            if (cmp != 0) cmp else a.name.compareTo(b.name, ignoreCase = true)
+        }
+    return friends
+        .groupBy { it.effectiveVendor() }
+        .entries
+        .map { (vendorName, list) -> vendorName to list.sortedWith(inGroupComparator) }
+        .sortedWith { a, b ->
+            val sizeCmp = b.second.size.compareTo(a.second.size)
+            if (sizeCmp != 0) sizeCmp else collator.compare(a.first, b.first)
+        }
+}
+
+/**
+ * 对「选人」列表的好友按指定方式排序，同时保证同优先级按中文拼音/名称与原始顺序稳定输出。
+ */
+fun sortClocktowerFriends(
+    friends: List<UIClocktowerFriend>,
+    selectedIds: List<String>,
+    sort: UIClocktowerFriendSort,
+): List<UIClocktowerFriend> {
+    if (friends.size <= 1 || sort == UIClocktowerFriendSort.DEFAULT) return friends
+    val collator = Collator.getInstance(Locale.CHINA)
+    val nameComparator = Comparator<UIClocktowerFriend> { a, b ->
+        val cmp = collator.compare(a.name, b.name)
+        if (cmp != 0) cmp else a.name.compareTo(b.name, ignoreCase = true)
+    }
+    return when (sort) {
+        UIClocktowerFriendSort.DEFAULT -> friends
+        UIClocktowerFriendSort.VENDOR -> groupClocktowerFriendsByVendor(friends).flatMap { it.second }
+        UIClocktowerFriendSort.API_STATUS -> friends.sortedWith(
+            compareBy<UIClocktowerFriend> { it.checkState.sortRank() }.then(nameComparator),
+        )
+        UIClocktowerFriendSort.SELECTED_FIRST -> {
+            val selectedOrder = selectedIds.withIndex().associate { it.value to it.index }
+            friends.sortedWith { a, b ->
+                val idxA = selectedOrder[a.id]
+                val idxB = selectedOrder[b.id]
+                when {
+                    idxA != null && idxB != null -> idxA.compareTo(idxB)
+                    idxA != null -> -1
+                    idxB != null -> 1
+                    else -> {
+                        val rankCmp = a.checkState.sortRank().compareTo(b.checkState.sortRank())
+                        if (rankCmp != 0) rankCmp else nameComparator.compare(a, b)
+                    }
+                }
+            }
+        }
+        UIClocktowerFriendSort.MODEL -> friends.sortedWith(
+            Comparator<UIClocktowerFriend> { a, b ->
+                val modelCmp = collator.compare(a.modelLabel, b.modelLabel)
+                if (modelCmp != 0) return@Comparator modelCmp
+                val rankCmp = a.checkState.sortRank().compareTo(b.checkState.sortRank())
+                if (rankCmp != 0) rankCmp else nameComparator.compare(a, b)
+            },
+        )
+        UIClocktowerFriendSort.NAME -> friends.sortedWith(
+            nameComparator.thenBy { it.checkState.sortRank() },
+        )
+    }
+}
 
 data class UIClocktowerFriend(
     val id: String,
     val name: String,
     val role: String,
     val modelLabel: String,
+    val vendor: String = "",
     val avatarPath: String? = null,
     val checkState: UIClocktowerApiState = UIClocktowerApiState.UNCHECKED,
     val checkMessage: String? = null,
@@ -30,11 +127,39 @@ data class UIClocktowerOption(
     val key: String,
     val label: String,
     val hint: String,
+    val requiresStoryteller: Boolean = false,
+)
+
+data class UIClocktowerScriptOption(
+    val key: String,
+    val name: String,
+    val badge: String,
+    val tagline: String,
+    val roleCount: Int,
+    val requiresStoryteller: Boolean = false,
+    val storytellerRequiredRoleNames: List<String> = emptyList(),
 )
 
 enum class UIClocktowerTeam { UNKNOWN, TOWNSFOLK, OUTSIDER, MINION, DEMON }
 
 enum class UIClocktowerTimeOfDay { DAY, DUSK, NIGHT }
+
+enum class UIClocktowerParticipationMode { PLAYER, STORYTELLER, SPECTATE }
+
+data class UIClocktowerManualDeal(
+    val rolesByFriendId: Map<String, String> = emptyMap(),
+    val drunkApparentRoleKey: String? = null,
+    val lunaticApparentRoleKey: String? = null,
+    val redHerringSeat: Int? = null,
+    val goodTwinSeat: Int? = null,
+    val grandmotherChildSeat: Int? = null,
+)
+
+data class UIClocktowerManualCheck(
+    val valid: Boolean,
+    val summary: String,
+    val error: String? = null,
+)
 
 data class UIClocktowerSeat(
     val seat: Int,
@@ -48,14 +173,50 @@ data class UIClocktowerSeat(
     val whisperPartnerSeat: Int? = null,
     val ghostVoteAvailable: Boolean = false,
     val poisoned: Boolean = false,
+    val drunk: Boolean = false,
     val isRedHerring: Boolean = false,
+    val isProtected: Boolean = false,
+    val isExecutionProtected: Boolean = false,
+    val witchCursed: Boolean = false,
+    val madRoleLabel: String? = null,
+    val isPseudoDead: Boolean = false,
+    val isEvilConverted: Boolean = false,
+    val isGrandmotherChild: Boolean = false,
+    val isGoodTwin: Boolean = false,
+    val butlerMasterSeat: Int? = null,
+    val vigormortisRetained: Boolean = false,
+    val usedAbilityLabel: String? = null,
     val isOnTheBlock: Boolean = false,
     val isKnownEvilMate: Boolean = false,
     val apparentRoleLabel: String = "",
     val trueRoleLabel: String = "",
     val roleAbilityLabel: String = "",
     val team: UIClocktowerTeam = UIClocktowerTeam.UNKNOWN,
-)
+) {
+    fun statusFlagLabels(isReview: Boolean = false): List<String> = buildList {
+        if (!alive) {
+            when {
+                isPseudoDead -> add("假死中")
+                !isReview -> add(if (ghostVoteAvailable) "亡·有幽灵票" else "亡·幽灵票已用")
+                ghostVoteAvailable -> add("余幽灵票")
+            }
+        }
+        if (isOnTheBlock && !isReview) add("处决台")
+        if (poisoned) add(if (isReview) "曾中毒" else "中毒")
+        if (drunk) add(if (isReview) "曾醉酒" else "醉酒")
+        if (isRedHerring) add("天敌干扰")
+        if (isProtected && !isReview) add("受保护")
+        if (isExecutionProtected && !isReview) add("处决免死")
+        if (witchCursed && !isReview) add("女巫诅咒")
+        if (!madRoleLabel.isNullOrBlank() && !isReview) add("疯狂:$madRoleLabel")
+        if (isEvilConverted) add("转邪")
+        if (isGrandmotherChild) add("祖母孙子")
+        if (isGoodTwin) add("善良双子")
+        if (butlerMasterSeat != null) add("主人:${butlerMasterSeat}号")
+        if (vigormortisRetained) add("亡骨留能")
+        if (!usedAbilityLabel.isNullOrBlank()) add(usedAbilityLabel)
+    }
+}
 
 enum class UIClocktowerBubbleKind { STORYTELLER, SPEECH, WHISPER, NOMINATION, VOTE, SECRET }
 
@@ -108,7 +269,10 @@ sealed interface UIClocktowerHumanAction {
         val title: String,
         val subtitle: String,
         val allowPass: Boolean,
+        val passLabel: String = "跳过 / 不选",
         val targets: List<UIClocktowerSeat>,
+        val isStorytellerPick: Boolean = false,
+        val alertBanner: String? = null,
     ) : UIClocktowerHumanAction
 
     data class PickPair(
@@ -119,6 +283,8 @@ sealed interface UIClocktowerHumanAction {
     data class Speak(
         val title: String,
         val hint: String,
+        val endRoomLabel: String? = null,
+        val endRoomValue: String? = null,
     ) : UIClocktowerHumanAction
 
     data class WhisperInviteConfirm(
@@ -137,6 +303,21 @@ sealed interface UIClocktowerHumanAction {
         val requiredVotes: Int,
         val isGhostVote: Boolean,
         val mustAbstainByButler: Boolean,
+    ) : UIClocktowerHumanAction
+
+    data class StorytellerInfo(
+        val seat: Int,
+        val targetName: String,
+        val targetAvatarPath: String? = null,
+        val roleTitle: String,
+        val teamLabel: String,
+        val abilitySummary: String,
+        val statusSummary: String,
+        val isHealthyAndSober: Boolean,
+        val contextSummary: String,
+        val suggestedInfo: String,
+        val team: UIClocktowerTeam,
+        val alertBanner: String? = null,
     ) : UIClocktowerHumanAction
 }
 
@@ -161,6 +342,7 @@ data class UIClocktowerScriptRole(
     val inGameSeats: List<Int> = emptyList(),
     val isDrunkDisguise: Boolean = false,
     val isDemonBluff: Boolean = false,
+    val requiresStoryteller: Boolean = false,
 ) {
     val isInPlay: Boolean get() = inGameSeats.isNotEmpty()
 }
@@ -224,6 +406,7 @@ data class UIClocktowerTableState(
     val isNight: Boolean = false,
     val timeOfDay: UIClocktowerTimeOfDay = if (isNight) UIClocktowerTimeOfDay.NIGHT else UIClocktowerTimeOfDay.DAY,
     val spectating: Boolean = false,
+    val isStoryteller: Boolean = false,
     val selfSeat: Int? = null,
     val selfRoleLabel: String? = null,
     val selfTeamLabel: String? = null,
@@ -252,6 +435,7 @@ data class UIClocktowerTableState(
     val demonBluffsText: String? = null,
     val selfRoleBanner: String? = null,
     val scriptRoles: List<UIClocktowerScriptRole> = emptyList(),
+    val scriptTitle: String = "暗流涌动",
     val distributionLabel: String = "",
     val nominations: List<UIClocktowerNominationEntry> = emptyList(),
     val publicEvents: List<String> = emptyList(),
@@ -261,7 +445,7 @@ data class UIClocktowerTableState(
     val autoSpeak: Boolean,
     val speechReady: Boolean,
     val showThinking: Boolean,
-    val effectiveShowThinking: Boolean = spectating || finished || showThinking,
+    val effectiveShowThinking: Boolean = spectating || isStoryteller || finished || showThinking,
     val hiddenThinkingSeats: Set<Int> = emptySet(),
     val bubbleVisible: Map<Int, Boolean> = emptyMap(),
     val speakingSeat: Int? = null,
@@ -336,6 +520,7 @@ data class UIClocktowerPace(
     val limit: UIClocktowerTurnLimit,
     val seats: List<UIClocktowerSeatPace> = emptyList(),
     val running: Boolean = false,
+    val finished: Boolean = false,
     val totalTimeouts: Int = 0,
 )
 
@@ -362,6 +547,7 @@ fun formatClocktowerSpent(ms: Long): String {
 
 data class UIClocktowerReviewState(
     val id: String,
+    val scriptTitle: String = "暗流涌动",
     val day: Int,
     val winnerLabel: String,
     val evilWon: Boolean = false,

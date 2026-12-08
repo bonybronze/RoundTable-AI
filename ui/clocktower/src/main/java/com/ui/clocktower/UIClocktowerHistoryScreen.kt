@@ -86,7 +86,7 @@ fun UIClocktowerHistoryScreen(
 
     UIGradientBackground(modifier = Modifier.pageInsetsTop()) {
         Column(modifier = Modifier.fillMaxSize()) {
-            UITopBar(title = "血染钟楼", subtitle = "暗流涌动", onBack = onBack) {
+            UITopBar(title = "血染钟楼", subtitle = "暗流涌动 / 黯月初升 / 梦陨春宵", onBack = onBack) {
                 if (records.isNotEmpty()) {
                     Text(
                         text = "${records.size} 局",
@@ -505,7 +505,7 @@ private fun ClocktowerEmptyState(modifier: Modifier = Modifier) {
         )
         Spacer(Modifier.height(6.dp))
         Text(
-            text = "暗流涌动 5–12 人 AI 推理剧场 · 私聊与魔典博弈",
+            text = "多剧本 5–12 人 AI 推理剧场 · 私聊与魔典博弈",
             fontSize = 13.sp,
             color = UIFriendBarItemSubtitleColor,
             textAlign = TextAlign.Center,
@@ -540,7 +540,7 @@ private fun ClocktowerNewGameBar(onClick: () -> Unit) {
             contentAlignment = Alignment.Center,
         ) {
             Text(
-                text = "新开一局 · 暗流涌动",
+                text = "新开一局 · 选择剧本",
                 fontSize = 16.sp,
                 fontWeight = FontWeight.SemiBold,
                 color = Color.White,

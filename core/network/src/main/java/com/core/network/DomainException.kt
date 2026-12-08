@@ -32,6 +32,10 @@ sealed class DomainException(
         message = when {
             e.isTimeoutLike() -> TIMEOUT_HINT
             e.isConnectionResetLike() -> RESET_HINT
+            e.isCleartextBlockedLike() -> CLEARTEXT_HINT
+            e.isSslLike() -> SSL_HINT
+            e.isConnectRefusedOrUnreachableLike() -> CONNECT_HINT
+            e.isUnknownHostLike() -> DNS_HINT
             else -> "网络开小差了，请检查网络连接"
         },
         cause = e,
@@ -45,6 +49,18 @@ private const val TIMEOUT_HINT =
 private const val RESET_HINT =
     "连接被服务端或代理中断（流被重置），请稍后重试或检查代理/线路设置"
 
+private const val CLEARTEXT_HINT =
+    "明文 HTTP 请求被拦截：仅本地或局域网地址允许 HTTP，公网地址请改用 HTTPS"
+
+private const val CONNECT_HINT =
+    "无法连接目标地址（连接被拒绝或端口未放行）。若模型部署在电脑本地，真机测试请填写电脑局域网 IP（如 192.168.x.x）而非 127.0.0.1/localhost，并确认服务监听 0.0.0.0 与防火墙已放行"
+
+private const val DNS_HINT =
+    "无法解析域名或主机名，请检查地址拼写或当前网络 DNS"
+
+private const val SSL_HINT =
+    "HTTPS 证书校验失败（本地或内网自建若无受信任证书，可改用内网 HTTP 地址或配置受信任证书）"
+
 /**
  * 这次传输失败是不是「等太久了」。
  *
@@ -55,6 +71,38 @@ private const val RESET_HINT =
 private fun Throwable.isTimeoutLike(): Boolean =
     generateSequence(this) { it.cause }
         .any { cause -> cause::class.simpleName?.contains("Timeout", ignoreCase = true) == true }
+
+private fun Throwable.isCleartextBlockedLike(): Boolean =
+    generateSequence(this) { it.cause }.any { cause ->
+        cause is CleartextBlockedIOException ||
+            (cause::class.simpleName.equals("UnknownServiceException", ignoreCase = true) &&
+                cause.message?.contains("CLEARTEXT", ignoreCase = true) == true)
+    }
+
+private fun Throwable.isConnectRefusedOrUnreachableLike(): Boolean =
+    generateSequence(this) { it.cause }.any { cause ->
+        val name = cause::class.simpleName.orEmpty()
+        name.equals("ConnectException", ignoreCase = true) ||
+            name.equals("NoRouteToHostException", ignoreCase = true) ||
+            name.equals("PortUnreachableException", ignoreCase = true) ||
+            (cause.message?.let { msg ->
+                "failed to connect" in msg.lowercase() ||
+                    "econnrefused" in msg.lowercase() ||
+                    "ehostunreach" in msg.lowercase() ||
+                    "enetunreach" in msg.lowercase()
+            } == true)
+    }
+
+private fun Throwable.isUnknownHostLike(): Boolean =
+    generateSequence(this) { it.cause }.any { cause ->
+        cause::class.simpleName.equals("UnknownHostException", ignoreCase = true)
+    }
+
+private fun Throwable.isSslLike(): Boolean =
+    generateSequence(this) { it.cause }.any { cause ->
+        val name = cause::class.simpleName.orEmpty()
+        name.contains("SSL", ignoreCase = true) || name.contains("Cert", ignoreCase = true)
+    }
 
 /**
  * 这次传输失败是不是 HTTP/2 `RST_STREAM` 或连接被对端/代理强行重置。
