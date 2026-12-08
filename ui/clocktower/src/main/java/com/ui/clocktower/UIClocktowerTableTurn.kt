@@ -1,5 +1,6 @@
 package com.ui.clocktower
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -22,6 +23,8 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -77,6 +80,8 @@ internal fun ClocktowerTurnPanel(
     val accent = if (night) UITableTokens.SelfBlueNight else UITableTokens.SelfBlue
     val ctrlFill = if (night) UITableTokens.NightControlFill else UITableTokens.DayControlFill
     val ctrlBorder = if (night) UITableTokens.NightControlBorder else UITableTokens.DayControlBorder
+    // 记住说书人在本局中的信息展开偏好：长提示可一键收起，避免每次都要重新点
+    var storytellerInfoExpanded by rememberSaveable { mutableStateOf(true) }
 
     Column(
         modifier = modifier
@@ -97,82 +102,107 @@ internal fun ClocktowerTurnPanel(
     ) {
         when (action) {
             is UIClocktowerHumanAction.PickTarget -> {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
+                val hasCollapsibleInfo = (action.isStorytellerPick || !action.alertBanner.isNullOrBlank()) &&
+                    (!action.alertBanner.isNullOrBlank() || action.subtitle.isNotBlank())
+                val infoVisible = !hasCollapsibleInfo || storytellerInfoExpanded
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    Text(
-                        text = action.title,
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = textColor,
-                        modifier = Modifier.weight(1f),
-                    )
-                    if (action.allowPass) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
                         Text(
-                            text = action.passLabel,
-                            fontSize = UITableTokens.FsMeta,
-                            fontWeight = FontWeight.SemiBold,
+                            text = action.title,
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.Bold,
                             color = textColor,
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(50))
-                                .background(ctrlFill)
-                                .border(0.8.dp, ctrlBorder, RoundedCornerShape(50))
-                                .clickable { onSubmitTarget(null) }
-                                .padding(horizontal = 12.dp, vertical = 6.dp),
+                            modifier = Modifier.weight(1f),
                         )
-                    }
-                }
-                if (!action.alertBanner.isNullOrBlank()) {
-                    StorytellerAlertBanner(text = action.alertBanner, night = night)
-                }
-                if (action.subtitle.isNotBlank()) {
-                    Text(
-                        text = action.subtitle,
-                        fontSize = UITableTokens.FsMeta,
-                        color = if (action.isStorytellerPick) textColor.copy(alpha = 0.88f) else dimColor,
-                        lineHeight = 16.sp,
-                    )
-                }
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    action.targets.forEach { t ->
-                        val chipRole = t.trueRoleLabel.ifBlank { t.apparentRoleLabel }
-                        val roleAccent = if (action.isStorytellerPick && t.team != UIClocktowerTeam.UNKNOWN) {
-                            t.team.accentColor(night = night)
-                        } else {
-                            accent
-                        }
-                        val statusBgAlpha = if (night) 0.22f else 0.12f
-                        Row(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(50))
-                                .background(roleAccent.copy(alpha = statusBgAlpha))
-                                .border(0.75.dp, roleAccent.copy(alpha = if (night) 0.48f else 0.30f), RoundedCornerShape(50))
-                                .clickable { onSubmitTarget(t.seat) }
-                                .padding(start = 6.dp, end = 12.dp, top = 5.dp, bottom = 5.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        ) {
-                            UIAvatar(name = t.name, avatarPath = t.avatarPath, size = 20.dp, shape = CircleShape)
+                        if (action.allowPass) {
                             Text(
-                                text = if (action.isStorytellerPick && chipRole.isNotBlank()) {
-                                    "${t.seat}号 ${t.name}·$chipRole"
-                                } else {
-                                    "${t.seat}号 ${t.name}"
-                                },
-                                fontSize = UITableTokens.FsName,
+                                text = action.passLabel,
+                                fontSize = UITableTokens.FsMeta,
                                 fontWeight = FontWeight.SemiBold,
-                                color = roleAccent,
+                                color = textColor,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(50))
+                                    .background(ctrlFill)
+                                    .border(0.8.dp, ctrlBorder, RoundedCornerShape(50))
+                                    .clickable { onSubmitTarget(null) }
+                                    .padding(horizontal = 12.dp, vertical = 6.dp),
                             )
-                            if (action.isStorytellerPick) {
-                                if (t.poisoned) StorytellerMicroStatus("毒", if (night) Color(0xFFB88AF7) else UITableTokens.PoisonPurple)
-                                if (t.drunk) StorytellerMicroStatus("醉", Color(0xFFD9822B))
-                                if (t.isProtected || t.isExecutionProtected) StorytellerMicroStatus("护", if (night) UITableTokens.TealNight else UITableTokens.Teal)
-                                if (!t.alive) StorytellerMicroStatus("亡", UITableTokens.VoteRed)
+                        }
+                        if (hasCollapsibleInfo) {
+                            StorytellerInfoToggleButton(
+                                expanded = storytellerInfoExpanded,
+                                hasAlert = !action.alertBanner.isNullOrBlank(),
+                                night = night,
+                                textColor = textColor,
+                                ctrlFill = ctrlFill,
+                                ctrlBorder = ctrlBorder,
+                                onToggle = { storytellerInfoExpanded = !storytellerInfoExpanded },
+                            )
+                        }
+                    }
+                    AnimatedVisibility(visible = infoVisible) {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            if (!action.alertBanner.isNullOrBlank()) {
+                                StorytellerAlertBanner(text = action.alertBanner, night = night)
+                            }
+                            if (action.subtitle.isNotBlank()) {
+                                Text(
+                                    text = action.subtitle,
+                                    fontSize = UITableTokens.FsMeta,
+                                    color = if (action.isStorytellerPick) textColor.copy(alpha = 0.88f) else dimColor,
+                                    lineHeight = 16.sp,
+                                )
+                            }
+                        }
+                    }
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        action.targets.forEach { t ->
+                            val chipRole = t.trueRoleLabel.ifBlank { t.apparentRoleLabel }
+                            val roleAccent = if (action.isStorytellerPick && t.team != UIClocktowerTeam.UNKNOWN) {
+                                t.team.accentColor(night = night)
+                            } else {
+                                accent
+                            }
+                            val statusBgAlpha = if (night) 0.22f else 0.12f
+                            Row(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(50))
+                                    .background(roleAccent.copy(alpha = statusBgAlpha))
+                                    .border(0.75.dp, roleAccent.copy(alpha = if (night) 0.48f else 0.30f), RoundedCornerShape(50))
+                                    .clickable { onSubmitTarget(t.seat) }
+                                    .padding(start = 6.dp, end = 12.dp, top = 5.dp, bottom = 5.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                UIAvatar(name = t.name, avatarPath = t.avatarPath, size = 20.dp, shape = CircleShape)
+                                Text(
+                                    text = if (action.isStorytellerPick && chipRole.isNotBlank()) {
+                                        "${t.seat}号 ${t.name}·$chipRole"
+                                    } else {
+                                        "${t.seat}号 ${t.name}"
+                                    },
+                                    fontSize = UITableTokens.FsName,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = roleAccent,
+                                )
+                                if (action.isStorytellerPick) {
+                                    if (t.poisoned) StorytellerMicroStatus("毒", if (night) Color(0xFFB88AF7) else UITableTokens.PoisonPurple)
+                                    if (t.drunk) StorytellerMicroStatus("醉", Color(0xFFD9822B))
+                                    if (t.isProtected || t.isExecutionProtected) StorytellerMicroStatus("护", if (night) UITableTokens.TealNight else UITableTokens.Teal)
+                                    if (!t.alive) StorytellerMicroStatus("亡", UITableTokens.VoteRed)
+                                }
                             }
                         }
                     }
@@ -527,7 +557,7 @@ internal fun ClocktowerTurnPanel(
                 ) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
+                        verticalAlignment = Alignment.Top,
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
                         UIAvatar(name = action.targetName, avatarPath = action.targetAvatarPath, size = 34.dp)
@@ -570,35 +600,48 @@ internal fun ClocktowerTurnPanel(
                                 )
                             }
                         }
-                    }
-
-                    if (!action.alertBanner.isNullOrBlank()) {
-                        StorytellerAlertBanner(text = action.alertBanner, night = night)
-                    }
-
-                    // 角色技能与场上参照信息
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(UIRadiusControl))
-                            .background(ctrlFill)
-                            .border(0.75.dp, ctrlBorder, RoundedCornerShape(UIRadiusControl))
-                            .padding(horizontal = 12.dp, vertical = 8.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp),
-                    ) {
-                        Text(
-                            text = "角色技能：${action.abilitySummary}",
-                            fontSize = 12.sp,
-                            color = textColor,
-                            lineHeight = 16.sp,
+                        StorytellerInfoToggleButton(
+                            expanded = storytellerInfoExpanded,
+                            hasAlert = !action.alertBanner.isNullOrBlank(),
+                            night = night,
+                            textColor = textColor,
+                            ctrlFill = ctrlFill,
+                            ctrlBorder = ctrlBorder,
+                            onToggle = { storytellerInfoExpanded = !storytellerInfoExpanded },
                         )
-                        if (action.contextSummary.isNotBlank()) {
-                            Text(
-                                text = "判定参考：${action.contextSummary}",
-                                fontSize = 11.5.sp,
-                                color = dimColor,
-                                lineHeight = 15.sp,
-                            )
+                    }
+
+                    AnimatedVisibility(visible = storytellerInfoExpanded) {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            if (!action.alertBanner.isNullOrBlank()) {
+                                StorytellerAlertBanner(text = action.alertBanner, night = night)
+                            }
+
+                            // 角色技能与场上参照信息
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(UIRadiusControl))
+                                    .background(ctrlFill)
+                                    .border(0.75.dp, ctrlBorder, RoundedCornerShape(UIRadiusControl))
+                                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                Text(
+                                    text = "角色技能：${action.abilitySummary}",
+                                    fontSize = 12.sp,
+                                    color = textColor,
+                                    lineHeight = 16.sp,
+                                )
+                                if (action.contextSummary.isNotBlank()) {
+                                    Text(
+                                        text = "判定参考：${action.contextSummary}",
+                                        fontSize = 11.5.sp,
+                                        color = dimColor,
+                                        lineHeight = 15.sp,
+                                    )
+                                }
+                            }
                         }
                     }
 
@@ -648,6 +691,43 @@ internal fun ClocktowerTurnPanel(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun StorytellerInfoToggleButton(
+    expanded: Boolean,
+    hasAlert: Boolean,
+    night: Boolean,
+    textColor: Color,
+    ctrlFill: Color,
+    ctrlBorder: Color,
+    onToggle: () -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .clip(RoundedCornerShape(50))
+            .background(ctrlFill)
+            .border(0.8.dp, ctrlBorder, RoundedCornerShape(50))
+            .clickable(onClick = onToggle)
+            .padding(horizontal = 7.dp, vertical = 5.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(3.dp),
+    ) {
+        if (!expanded && hasAlert) {
+            Box(
+                modifier = Modifier
+                    .size(6.dp)
+                    .clip(CircleShape)
+                    .background(if (night) Color(0xFFF5A54A) else Color(0xFFD9822B)),
+            )
+        }
+        Icon(
+            imageVector = if (expanded) Icons.Filled.KeyboardArrowUp else Icons.Filled.KeyboardArrowDown,
+            contentDescription = if (expanded) "隐藏说书人信息" else "展开说书人信息",
+            tint = textColor,
+            modifier = Modifier.size(18.dp),
+        )
     }
 }
 
