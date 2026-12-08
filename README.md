@@ -365,92 +365,50 @@ flowchart LR
 
 ## 🏗️ 架构与模块
 
-项目共 **22 个 Gradle 模块**，整体按 **`app` → `feature` → `ui` → `core`** 四层组织（依赖关系严格按各模块真实 `build.gradle.kts` 绘制）：
+项目共 **22 个 Gradle 模块**，整体按 **`app` → `feature` → `ui` → `core`** 四层组织（依赖关系严格按各模块真实 `build.gradle.kts` 归纳）：
 
 ```mermaid
 flowchart TB
-    subgraph LAYER_APP["1. App 层 · 宿主入口与全局装配"]
-        APP["app · 单 Activity 宿主 / 清单 / 签名打包"]
+    subgraph L1["1. App 层 · 宿主入口与装配"]
+        APP["app · 单 Activity 宿主 / AndroidManifest / 签名打包"]
     end
 
-    subgraph LAYER_FEATURE["2. Feature 层 · 业务状态机与规则引擎"]
-        direction TB
+    subgraph L2["2. Feature 层 · 业务调度与游戏规则引擎"]
+        direction LR
         FH["feature:home · 首页聚合 & 全局路由中心"]
-        subgraph FEAT_CHAT["社交对话线"]
-            FA["feature:agent · 1:1 智能体 / 探活"]
-            FR["feature:room · 多 AI 聊天室 / 纪要"]
-        end
-        subgraph FEAT_GAME["AI 桌游引擎线"]
-            FW["feature:werewolf · 狼人杀引擎"]
-            FU["feature:undercover · 谁是卧底引擎"]
-            FC["feature:clocktower · 血染钟楼引擎"]
-        end
-        FH --> FA & FR & FW & FU & FC
+        FC_CHAT["feature:agent / feature:room · 1:1 智能体 & 多 AI 聊天室"]
+        FC_GAME["feature:werewolf / undercover / clocktower · 三大桌游状态机"]
+        FH -. "横向拉起其余业务" .-> FC_CHAT & FC_GAME
     end
 
-    subgraph LAYER_UI["3. UI 层 · Compose 界面与共享组件"]
-        direction TB
-        subgraph UI_PAGES["业务界面"]
-            UH["ui:home"]
-            UA["ui:agent · 形象舞台 / 裁剪"]
-            UR["ui:room"]
-            UW["ui:werewolf"]
-            UU["ui:undercover"]
-            UT["ui:clocktower"]
-        end
-        UC["ui:common · Atelier / Starry 主题 / 头像 / Markdown / 桌游共用 UI"]
-        UH --> UA & UR
-        UH & UA & UR & UW & UU & UT --> UC
+    subgraph L3["3. UI 层 · Compose 界面与共享组件"]
+        direction LR
+        UI_CLEAN["ui:home / room / werewolf / undercover / clocktower · 纯展示（仅依赖 ui:common）"]
+        UI_AGENT["ui:agent · 1:1 界面 / 裁剪 / 探活"]
+        UI_COM["ui:common · 双主题 / 头像 / Markdown / 桌游共用 UI"]
+        UI_CLEAN & UI_AGENT --> UI_COM
     end
 
-    subgraph LAYER_CORE["4. Core 层 · 领域底座、基础设施与运行时"]
-        direction TB
-        subgraph CORE_DOMAIN["能力与运行时模块"]
-            CTAB["core:table · 桌游并发窗口 / 节拍底座"]
-            CAI["core:ai · 统一 IAI / 预算 / 价位"]
-            CTTS["core:tts · 多引擎语音队列"]
-            CPER["core:persona · 56 人格库"]
-            CL2D["core:live2d · Live2D Web 运行时"]
-            CVRM["core:vrm · VRM 3D 引擎"]
-        end
-        subgraph CORE_BASE["存储 / 形象契约 / 公共 / 网络叶子"]
-            CREPO["core:repository · Room / DataStore"]
-            CCOM["core:common · 基类 / 事件 / 网络诊断"]
-            CAVA["core:avatar · 形象目录 & SPI"]
-            CNET["core:network · Ktor / 日志脱敏"]
-        end
-        CTAB --> CAI & CCOM
-        CL2D -. ServiceLoader .-> CAVA
-        CVRM -. ServiceLoader .-> CAVA
-        CAI --> CREPO & CCOM & CNET
-        CTTS --> CREPO & CNET
-        CREPO --> CNET
-        CCOM --> CNET
+    subgraph L4["4. Core 层 · 能力底座、运行时与基础设施"]
+        direction LR
+        C_GAME["core:table · 桌游并发 & 节拍底座"]
+        C_CAP["core:ai · core:tts · core:persona · 模型 / 语音 / 56 人格"]
+        C_AV["core:avatar + live2d / vrm · 形象 SPI & 2D/3D 运行时"]
+        C_BASE["core:repository · common · network · Room / 状态基类 / Ktor 叶子"]
+        C_GAME --> C_CAP --> C_BASE
     end
 
-    %% App 层跨层组装依赖
     APP --> FH
-    APP --> CCOM & CREPO & CAVA & CL2D & CVRM
+    APP -. "装配运行时" .-> C_AV
 
-    %% Feature -> UI 层（含 feature:home 路由引用）
-    FH --> UH & UA & UR & UC
-    FA --> UA & UC
-    FR --> UR & UC
-    FW --> UW
-    FU --> UU
-    FC --> UT
+    FH --> UI_CLEAN
+    FC_CHAT --> UI_AGENT & UI_CLEAN
+    FC_GAME --> UI_CLEAN
 
-    %% Feature -> Core 层能力依赖
-    FH --> CAI & CCOM & CREPO & CTTS
-    FA --> CAI & CCOM & CREPO & CTTS & CNET & CPER & CAVA
-    FR --> CAI & CCOM & CREPO
-    FW --> CTAB & CAI & CCOM & CREPO & CTTS & CAVA
-    FU --> CTAB & CAI & CREPO & CTTS
-    FC --> CTAB & CAI & CREPO & CTTS & CAVA
-
-    %% UI -> Core 层（仅 ui:common 依赖形象接口；ui:agent 存在跨层直连）
-    UC --> CAVA
-    UA --> CAI & CCOM & CPER & CAVA
+    FC_GAME --> C_GAME
+    FC_CHAT & FC_GAME --> C_CAP
+    UI_COM --> C_AV
+    UI_AGENT -. "跨层特例：直连 ai / persona / common" .-> C_CAP
 ```
 
 ### 四层职责与依赖清单
