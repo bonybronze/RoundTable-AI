@@ -365,84 +365,121 @@ flowchart LR
 
 ## 🏗️ 架构与模块
 
+项目共 **22 个 Gradle 模块**，整体按 **`app` → `feature` → `ui` → `core`** 四层组织（依赖关系严格按各模块真实 `build.gradle.kts` 绘制）：
+
 ```mermaid
 flowchart TB
-    APP["app · 单 Activity 入口与导航"]
-    APP --> FH["feature:home"]
-    APP --> FA["feature:agent"]
-    APP --> FR["feature:room"]
-    APP --> FW["feature:werewolf"]
-    APP --> FU["feature:undercover"]
-    APP --> FC["feature:clocktower"]
+    subgraph LAYER_APP["1. App 层 · 宿主入口与全局装配"]
+        APP["app · 单 Activity 宿主 / 清单 / 签名打包"]
+    end
 
-    FH --> UH["ui:home"]
-    FA --> UA["ui:agent"]
-    FR --> UR["ui:room"]
-    FW --> UW["ui:werewolf"]
-    FU --> UU["ui:undercover"]
-    FC --> UT["ui:clocktower"]
+    subgraph LAYER_FEATURE["2. Feature 层 · 业务状态机与规则引擎"]
+        direction TB
+        FH["feature:home · 首页聚合 & 全局路由中心"]
+        subgraph FEAT_CHAT["社交对话线"]
+            FA["feature:agent · 1:1 智能体 / 探活"]
+            FR["feature:room · 多 AI 聊天室 / 纪要"]
+        end
+        subgraph FEAT_GAME["AI 桌游引擎线"]
+            FW["feature:werewolf · 狼人杀引擎"]
+            FU["feature:undercover · 谁是卧底引擎"]
+            FC["feature:clocktower · 血染钟楼引擎"]
+        end
+        FH --> FA & FR & FW & FU & FC
+    end
 
-    UA --> UC["ui:common · 主题 / 头像 / 组件"]
-    UR --> UC
-    UW --> UC
-    UU --> UC
-    UT --> UC
-    UH --> UC
+    subgraph LAYER_UI["3. UI 层 · Compose 界面与共享组件"]
+        direction TB
+        subgraph UI_PAGES["业务界面"]
+            UH["ui:home"]
+            UA["ui:agent · 形象舞台 / 裁剪"]
+            UR["ui:room"]
+            UW["ui:werewolf"]
+            UU["ui:undercover"]
+            UT["ui:clocktower"]
+        end
+        UC["ui:common · Atelier / Starry 主题 / 头像 / Markdown / 桌游共用 UI"]
+        UH --> UA & UR
+        UH & UA & UR & UW & UU & UT --> UC
+    end
 
-    FA --> CAI["core:ai · 厂商协议 / 预算 / 价位"]
-    FR --> CAI
-    FW --> CAI
-    FU --> CAI
-    FC --> CAI
+    subgraph LAYER_CORE["4. Core 层 · 领域底座、基础设施与运行时"]
+        direction TB
+        subgraph CORE_DOMAIN["能力与运行时模块"]
+            CTAB["core:table · 桌游并发窗口 / 节拍底座"]
+            CAI["core:ai · 统一 IAI / 预算 / 价位"]
+            CTTS["core:tts · 多引擎语音队列"]
+            CPER["core:persona · 56 人格库"]
+            CL2D["core:live2d · Live2D Web 运行时"]
+            CVRM["core:vrm · VRM 3D 引擎"]
+        end
+        subgraph CORE_BASE["存储 / 形象契约 / 公共 / 网络叶子"]
+            CREPO["core:repository · Room / DataStore"]
+            CCOM["core:common · 基类 / 事件 / 网络诊断"]
+            CAVA["core:avatar · 形象目录 & SPI"]
+            CNET["core:network · Ktor / 日志脱敏"]
+        end
+        CTAB --> CAI & CCOM
+        CL2D -. ServiceLoader .-> CAVA
+        CVRM -. ServiceLoader .-> CAVA
+        CAI --> CREPO & CCOM & CNET
+        CTTS --> CREPO & CNET
+        CREPO --> CNET
+        CCOM --> CNET
+    end
 
-    FA --> CREPO["core:repository · Room / DataStore / 余额"]
-    FR --> CREPO
-    FW --> CREPO
-    FU --> CREPO
-    FC --> CREPO
+    %% App 层跨层组装依赖
+    APP --> FH
+    APP --> CCOM & CREPO & CAVA & CL2D & CVRM
 
-    FW --> CTTS["core:tts · 多引擎语音队列"]
-    FU --> CTTS
-    FC --> CTTS
-    FA --> CTTS
+    %% Feature -> UI 层（含 feature:home 路由引用）
+    FH --> UH & UA & UR & UC
+    FA --> UA & UC
+    FR --> UR & UC
+    FW --> UW
+    FU --> UU
+    FC --> UT
 
-    FA --> CPER["core:persona · 56 人格模板"]
+    %% Feature -> Core 层能力依赖
+    FH --> CAI & CCOM & CREPO & CTTS
+    FA --> CAI & CCOM & CREPO & CTTS & CNET & CPER & CAVA
+    FR --> CAI & CCOM & CREPO
+    FW --> CTAB & CAI & CCOM & CREPO & CTTS & CAVA
+    FU --> CTAB & CAI & CREPO & CTTS
+    FC --> CTAB & CAI & CREPO & CTTS & CAVA
 
-    CAI --> CNET["core:network · Ktor / 日志脱敏"]
-    CREPO --> CNET
-    CTTS --> CNET
-
-    FA --> CCOM["core:common · 状态基类 / 事件"]
-    FR --> CCOM
-    FW --> CCOM
-    FU --> CCOM
-    FC --> CCOM
-
-    FA --> CAVA["core:avatar · 形象目录与引擎 SPI"]
-    FW --> CAVA
-    FC --> CAVA
-    UA --> CAVA
+    %% UI -> Core 层（仅 ui:common 依赖形象接口；ui:agent 存在跨层直连）
     UC --> CAVA
-    APP --> CAVA
-    APP --> CL2D["core:live2d · Live2D 引擎与资产"]
-    APP --> CVRM["core:vrm · VRM 3D 引擎与导入"]
-    CL2D -. ServiceLoader .-> CAVA
-    CVRM -. ServiceLoader .-> CAVA
+    UA --> CAI & CCOM & CPER & CAVA
 ```
 
-| 分层 | 模块 | 核心职责 |
-| :--- | :--- | :--- |
-| **入口层** | `app` | 单 Activity 宿主、`AndroidManifest`、依赖组装与签名打包 |
-| **业务层** | `feature:home` | 首页状态聚合、搜索排序、置顶删除与桌游导航 |
-| | `feature:agent` | 1:1 智能体对话、创建/编辑、批量生成与连通探活 |
-| | `feature:room` | 多 AI 聊天室、随机串行调度、自由对话与共享纪要 |
-| | `feature:werewolf` | 狼人杀规则引擎、双波次调度、三档提示词、`PublicLedger`、`RoundBoard`、`.wwg` 导入导出 |
-| | `feature:undercover` | 谁是卧底规则引擎、80 组词库、小模型 GM / 正则裁判与复盘 |
-| | `feature:clocktower` | 血染钟楼规则引擎、四大剧本、说书人模式、并发私聊/夜醒调度、实时落库与魔典复盘 |
-| **表现层** | `ui:common` | Atelier 昼夜 & Starry 星光双主题体系、`UIAvatar`、Markdown 气泡、通用弹窗与桌游共用组件 |
-| | `ui:home` / `agent` / `room` / `werewolf` / `undercover` / `clocktower` | 对应模块 Jetpack Compose 页面、手势裁剪、双列牌桌、思考气泡与时间线回放 |
-| **基础层** | `core:ai` / `tts` / `table` / `persona` / `repository` / `network` / `common` | 统一 `IAI` 接口、TTS 引擎、桌游并发/节拍底座、纯 Kotlin 人格库、Room 数据库、脱敏 Ktor 客户端 |
-| | `core:avatar` / `core:live2d` / `core:vrm` | 引擎无关形象目录与 `ServiceLoader` SPI、Live2D Web 运行时与内置模型、VRM 3D 解析与本地/ZIP 导入 |
+### 四层职责与依赖清单
+
+| 层级 | 模块 | 核心内容 | 直接依赖模块 |
+| :--- | :--- | :--- | :--- |
+| **App 层** | `app` | 单 Activity 宿主、`AndroidManifest`、主题承载与签名打包 | `feature:home`、`core:{common, repository, avatar, live2d, vrm}` |
+| **Feature 层** | `feature:home` | 首页列表聚合、搜索/置顶/删除、应用全局路由入口 | `feature:{agent, room, werewolf, undercover, clocktower}`、`ui:{home, agent, room, common}`、`core:{ai, common, repository, tts}` |
+| | `feature:agent` | 1:1 对话流、智能体创建/编辑、批量生成与模型探活 | `ui:{agent, common}`、`core:{ai, avatar, common, network, persona, repository, tts}` |
+| | `feature:room` | 多 AI 随机串行讨论、`@` 定向、滚动共享纪要 | `ui:{room, common}`、`core:{ai, common, repository}` |
+| | `feature:werewolf` | 狼人杀状态机、14 套板子、防剧透、`.wwg` 导入导出 | `ui:werewolf`、`core:{table, ai, avatar, common, repository, tts}` |
+| | `feature:undercover` | 谁是卧底状态机、80 组词库、双轨 GM 裁判与复盘 | `ui:undercover`、`core:{table, ai, repository, tts}` |
+| | `feature:clocktower` | 血染钟楼四大剧本、说书人模式、并发私聊/夜醒与实时落库 | `ui:clocktower`、`core:{table, ai, avatar, repository, tts}` |
+| **UI 层** | `ui:common` | Atelier / Starry 双主题、`UIAvatar`、Markdown、桌游共用弹窗与滚动组件 | `core:avatar` |
+| | `ui:home` | 首页卡片页、桌游聚合入口、全局设置与模型配置页 | `ui:{common, agent, room}` |
+| | `ui:agent` | 1:1 聊天页、头像手势裁剪、形象选择、API 探活面板 | `ui:common`、`core:{ai, avatar, common, persona}` |
+| | `ui:room` / `werewolf` / `undercover` / `clocktower` | 对应业务线 Compose 界面、牌桌渲染、思考气泡与复盘时间线 | 仅依赖 `ui:common` |
+| **Core 层** | `core:table` | 桌游共用的并发滑窗（`windowedAsync`）、防超时与「催一下」节拍底座 | `core:{ai, common}` |
+| | `core:ai` | 多厂商统一 `IAI` 协议、思考预算与价位目录 | `core:{repository, common, network}` |
+| | `core:tts` | 5 家云端多音色语音队列与文本清洗 | `core:{repository, network}` |
+| | `core:repository` / `common` | Room 数据库与 DataStore 存储；状态基类、网络诊断 | `core:network` |
+| | `core:live2d` / `vrm` | Live2D WebView 运行时与内置模型；VRM 3D 引擎与 ZIP 导入 | `core:avatar`（`ServiceLoader` 实现） |
+| | `core:avatar` / `persona` / `network` | 形象 SPI 契约、56 人格纯 Kotlin 库、Ktor 客户端与脱敏日志（纯叶子） | 无内部模块依赖 |
+
+> [!NOTE]
+> **架构合理性观察（基于真实 Gradle 依赖）**：
+> 1. **桌游线分层最纯粹**：`feature:{werewolf, undercover, clocktower}` 统一通过 `core:table` 复用并发与节拍能力，而对应的 `ui:{werewolf, undercover, clocktower}`（及 `ui:room`）全部严格只依赖 `ui:common`，展示层零业务/网络耦合。
+> 2. **`feature:home` 承担了过重的总路由职责**：`app` 当前未直连其他业务模块，而是通过 `feature:home` 横向拉起其余 5 个 `feature:*` 与 3 个 `ui:*`；后续如拆分为独立导航层，可进一步解除同层 `feature` 间耦合。
+> 3. **局部跨层依赖待收敛**：`ui:agent` 目前直连了 `core:{ai, persona, common}`，`feature:{agent, room, home}` 也直接引入了 `ui:common` 或 `core:network`，后续可通过在 `feature` 暴露纯 UI 状态模型将其收敛回单向依赖。
 
 ---
 
