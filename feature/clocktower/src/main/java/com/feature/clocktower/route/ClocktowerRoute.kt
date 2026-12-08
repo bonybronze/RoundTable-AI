@@ -571,25 +571,20 @@ private fun mapTableState(
             p.seat == activeRoomSeats.first() -> activeRoomSeats[1]
             else -> activeRoomSeats.first()
         }
-        UIClocktowerSeat(
-            seat = p.seat,
-            name = p.name,
-            avatarPath = if (p.isHuman) userAvatarPath else p.avatarPath,
-            modelLabel = if (p.isHuman) "" else modelByFriendId[p.friendId].orEmpty(),
+        p.toUiSeat(
+            game = game,
+            userAvatarPath = userAvatarPath,
+            modelByFriendId = modelByFriendId,
             skinModelPath = if (p.isHuman) null else skinPaths[p.friendId],
-            alive = p.alive,
-            isHuman = p.isHuman,
-            isSpeaking = actorHighlighted,
-            whisperPartnerSeat = whisperPartner,
-            ghostVoteAvailable = !p.alive && !p.ghostVoteUsed,
-            poisoned = observerOrEnded && p.poisoned,
-            isRedHerring = observerOrEnded && p.seat == game.redHerringSeat,
-            isOnTheBlock = !game.isFinished && !game.phase.isNight && !game.executedToday && game.onTheBlockSeat == p.seat,
+            actorHighlighted = actorHighlighted,
+            whisperPartner = whisperPartner,
             isKnownEvilMate = isKnownEvil,
-            apparentRoleLabel = apparent,
-            trueRoleLabel = trueRole,
-            roleAbilityLabel = roleAbilityForSeat(p, canSeeRole = canSeeRole, observerOrEnded = observerOrEnded),
+            apparentRole = apparent,
+            trueRole = trueRole,
+            ability = roleAbilityForSeat(p, canSeeRole = canSeeRole, observerOrEnded = observerOrEnded),
             team = uiTeam,
+            revealSecrets = observerOrEnded,
+            isOnTheBlock = !game.isFinished && !game.phase.isNight && !game.executedToday && game.onTheBlockSeat == p.seat,
         )
     }
 
@@ -878,20 +873,20 @@ private fun mapReviewState(
 ): UIClocktowerReviewState {
     val game = table.game
     val seats = game.players.sortedBy { it.seat }.map { p ->
-        UIClocktowerSeat(
-            seat = p.seat,
-            name = p.name,
-            avatarPath = if (p.isHuman) userAvatarPath else p.avatarPath,
-            modelLabel = if (p.isHuman) "" else modelByFriendId[p.friendId].orEmpty(),
-            alive = p.alive,
-            isHuman = p.isHuman,
-            ghostVoteAvailable = !p.alive && !p.ghostVoteUsed,
-            poisoned = p.poisoned,
-            isRedHerring = p.seat == game.redHerringSeat,
-            apparentRoleLabel = p.apparentRole.zhName,
-            trueRoleLabel = p.effectiveRole.zhName,
-            roleAbilityLabel = roleAbilityForSeat(p, canSeeRole = true, observerOrEnded = true),
+        p.toUiSeat(
+            game = game,
+            userAvatarPath = userAvatarPath,
+            modelByFriendId = modelByFriendId,
+            skinModelPath = null,
+            actorHighlighted = false,
+            whisperPartner = null,
+            isKnownEvilMate = false,
+            apparentRole = p.apparentRole.zhName,
+            trueRole = p.effectiveRole.zhName,
+            ability = roleAbilityForSeat(p, canSeeRole = true, observerOrEnded = true),
             team = p.effectiveRole.team.toUiTeam(),
+            revealSecrets = true,
+            isOnTheBlock = false,
         )
     }
     val tableRoles = buildClocktowerReviewScriptRoles(game)
@@ -944,6 +939,61 @@ private fun ClocktowerMessage.toUiBubble(
         reasoning = reasoning,
         tokenText = tok,
     )
+}
+
+private fun com.feature.clocktower.game.ClocktowerPlayer.toUiSeat(
+    game: com.feature.clocktower.game.ClocktowerGame,
+    userAvatarPath: String?,
+    modelByFriendId: Map<String, String>,
+    skinModelPath: String?,
+    actorHighlighted: Boolean,
+    whisperPartner: Int?,
+    isKnownEvilMate: Boolean,
+    apparentRole: String,
+    trueRole: String,
+    ability: String,
+    team: UIClocktowerTeam,
+    revealSecrets: Boolean,
+    isOnTheBlock: Boolean,
+): UIClocktowerSeat = UIClocktowerSeat(
+    seat = seat,
+    name = name,
+    avatarPath = if (isHuman) userAvatarPath else avatarPath,
+    modelLabel = if (isHuman) "" else modelByFriendId[friendId].orEmpty(),
+    skinModelPath = skinModelPath,
+    alive = alive,
+    isHuman = isHuman,
+    isSpeaking = actorHighlighted,
+    whisperPartnerSeat = whisperPartner,
+    ghostVoteAvailable = !alive && !ghostVoteUsed,
+    poisoned = revealSecrets && (poisoned || poisonedUntilEnd || seat == game.pukkaPoisonedSeat),
+    drunk = revealSecrets && (drunk || drunkTurnsRemaining > 0 || this.trueRole == ClocktowerRole.DRUNK),
+    isRedHerring = revealSecrets && seat == game.redHerringSeat,
+    isProtected = revealSecrets && (protectedTonight || protectedFromDemonTonight || seat == game.protectedSeat),
+    isExecutionProtected = revealSecrets && seat == game.devilAdvocateProtectedSeat,
+    witchCursed = revealSecrets && seat == game.witchCursedSeat,
+    madRoleLabel = if (revealSecrets && seat == game.cerenovusTargetSeat) game.cerenovusMadRole?.zhName else null,
+    isPseudoDead = revealSecrets && zombuulPseudoDead,
+    isEvilConverted = revealSecrets && alignmentEvilOverride == true,
+    isGrandmotherChild = revealSecrets && seat == game.grandmotherChildSeat,
+    isGoodTwin = revealSecrets && seat == game.goodTwinSeat,
+    butlerMasterSeat = if (revealSecrets && effectiveRole == ClocktowerRole.BUTLER) butlerMasterSeat else null,
+    vigormortisRetained = revealSecrets && !alive && vigormortisRetained,
+    usedAbilityLabel = if (revealSecrets) buildUsedAbilityLabel(this) else null,
+    isOnTheBlock = isOnTheBlock,
+    isKnownEvilMate = isKnownEvilMate,
+    apparentRoleLabel = apparentRole,
+    trueRoleLabel = trueRole,
+    roleAbilityLabel = ability,
+    team = team,
+)
+
+private fun buildUsedAbilityLabel(p: com.feature.clocktower.game.ClocktowerPlayer): String? = when {
+    p.slayerUsed -> "已开枪"
+    p.virginUsed -> "已破贞洁"
+    p.foolUsed -> "已免死"
+    p.abilityUsed -> "已用限次技能"
+    else -> null
 }
 
 private fun roleAbilityForSeat(

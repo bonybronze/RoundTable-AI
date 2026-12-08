@@ -573,12 +573,8 @@ private fun ReviewSeatRow(
             } else {
                 seat.trueRoleLabel
             }
-            val extra = buildList {
-                if (seat.poisoned) add("曾中毒")
-                if (seat.isRedHerring) add("天敌干扰")
-                if (!seat.alive && seat.ghostVoteAvailable) add("余幽灵票")
-                if (seat.modelLabel.isNotBlank()) add(seat.modelLabel)
-            }.joinToString(" · ")
+            val extra = (seat.statusFlagLabels(isReview = true) + listOfNotNull(seat.modelLabel.takeIf { it.isNotBlank() }))
+                .joinToString(" · ")
             Text(
                 text = if (extra.isNotBlank()) "$detail · $extra" else detail,
                 fontSize = 12.sp,

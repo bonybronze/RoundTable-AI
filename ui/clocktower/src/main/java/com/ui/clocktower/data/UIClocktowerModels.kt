@@ -173,14 +173,50 @@ data class UIClocktowerSeat(
     val whisperPartnerSeat: Int? = null,
     val ghostVoteAvailable: Boolean = false,
     val poisoned: Boolean = false,
+    val drunk: Boolean = false,
     val isRedHerring: Boolean = false,
+    val isProtected: Boolean = false,
+    val isExecutionProtected: Boolean = false,
+    val witchCursed: Boolean = false,
+    val madRoleLabel: String? = null,
+    val isPseudoDead: Boolean = false,
+    val isEvilConverted: Boolean = false,
+    val isGrandmotherChild: Boolean = false,
+    val isGoodTwin: Boolean = false,
+    val butlerMasterSeat: Int? = null,
+    val vigormortisRetained: Boolean = false,
+    val usedAbilityLabel: String? = null,
     val isOnTheBlock: Boolean = false,
     val isKnownEvilMate: Boolean = false,
     val apparentRoleLabel: String = "",
     val trueRoleLabel: String = "",
     val roleAbilityLabel: String = "",
     val team: UIClocktowerTeam = UIClocktowerTeam.UNKNOWN,
-)
+) {
+    fun statusFlagLabels(isReview: Boolean = false): List<String> = buildList {
+        if (!alive) {
+            when {
+                isPseudoDead -> add("假死中")
+                !isReview -> add(if (ghostVoteAvailable) "亡·有幽灵票" else "亡·幽灵票已用")
+                ghostVoteAvailable -> add("余幽灵票")
+            }
+        }
+        if (isOnTheBlock && !isReview) add("处决台")
+        if (poisoned) add(if (isReview) "曾中毒" else "中毒")
+        if (drunk) add(if (isReview) "曾醉酒" else "醉酒")
+        if (isRedHerring) add("天敌干扰")
+        if (isProtected && !isReview) add("受保护")
+        if (isExecutionProtected && !isReview) add("处决免死")
+        if (witchCursed && !isReview) add("女巫诅咒")
+        if (!madRoleLabel.isNullOrBlank() && !isReview) add("疯狂:$madRoleLabel")
+        if (isEvilConverted) add("转邪")
+        if (isGrandmotherChild) add("祖母孙子")
+        if (isGoodTwin) add("善良双子")
+        if (butlerMasterSeat != null) add("主人:${butlerMasterSeat}号")
+        if (vigormortisRetained) add("亡骨留能")
+        if (!usedAbilityLabel.isNullOrBlank()) add(usedAbilityLabel)
+    }
+}
 
 enum class UIClocktowerBubbleKind { STORYTELLER, SPEECH, WHISPER, NOMINATION, VOTE, SECRET }
 

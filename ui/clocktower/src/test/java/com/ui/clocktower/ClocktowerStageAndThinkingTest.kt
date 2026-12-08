@@ -565,4 +565,61 @@ class ClocktowerStageAndThinkingTest {
             sortClocktowerFriends(sample, emptyList(), UIClocktowerFriendSort.DEFAULT).map { it.id },
         )
     }
+
+    @Test
+    fun `席位状态标记完整涵盖醉酒_保护_诅咒_疯狂_假死与复盘语义`() {
+        val liveSeat = UIClocktowerSeat(
+            seat = 1,
+            name = "酒鬼妹",
+            alive = true,
+            isHuman = false,
+            poisoned = true,
+            drunk = true,
+            isRedHerring = true,
+            isProtected = true,
+            isExecutionProtected = true,
+            witchCursed = true,
+            madRoleLabel = "洗衣妇",
+            isEvilConverted = true,
+            isGrandmotherChild = true,
+            isGoodTwin = true,
+            butlerMasterSeat = 4,
+            usedAbilityLabel = "已开枪",
+            isOnTheBlock = true,
+        )
+        assertEquals(
+            listOf(
+                "处决台",
+                "中毒",
+                "醉酒",
+                "天敌干扰",
+                "受保护",
+                "处决免死",
+                "女巫诅咒",
+                "疯狂:洗衣妇",
+                "转邪",
+                "祖母孙子",
+                "善良双子",
+                "主人:4号",
+                "已开枪",
+            ),
+            liveSeat.statusFlagLabels(isReview = false),
+        )
+
+        val pseudoDeadVigorSeat = UIClocktowerSeat(
+            seat = 2,
+            name = "僵怖哥",
+            alive = false,
+            isHuman = false,
+            drunk = true,
+            poisoned = true,
+            isPseudoDead = true,
+            vigormortisRetained = true,
+            ghostVoteAvailable = true,
+        )
+        assertEquals(
+            listOf("假死中", "曾中毒", "曾醉酒", "亡骨留能"),
+            pseudoDeadVigorSeat.statusFlagLabels(isReview = true),
+        )
+    }
 }

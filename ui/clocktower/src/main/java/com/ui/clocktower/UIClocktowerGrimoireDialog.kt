@@ -443,12 +443,7 @@ private fun LedgerTabContent(
                 mark != null -> "标记：${mark.label}"
                 else -> "身份未公开"
             }
-            val flags = buildList {
-                if (!seat.alive) add(if (seat.ghostVoteAvailable) "亡·有幽灵票" else "亡·幽灵票已用")
-                if (seat.isOnTheBlock) add("处决台")
-                if (seat.poisoned) add("中毒")
-                if (seat.isRedHerring) add("天敌干扰")
-            }.joinToString(" · ")
+            val flags = seat.statusFlagLabels(isReview = false).joinToString(" · ")
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -486,6 +481,9 @@ private fun LedgerTabContent(
                         )
                         if (seat.isHuman) MiniPill("你", accent, night)
                         if (seat.isOnTheBlock) MiniPill("处决台", UITableTokens.VoteRed, night)
+                        if (seat.poisoned) MiniPill("毒", UITableTokens.PoisonPurple, night)
+                        if (seat.drunk) MiniPill("醉", UITableTokens.Amber, night)
+                        if (seat.isPseudoDead) MiniPill("假死", UITableTokens.PoisonPurple, night)
                     }
                     Text(
                         text = if (flags.isNotEmpty()) "$roleText · $flags" else roleText,
