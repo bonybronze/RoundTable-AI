@@ -430,19 +430,33 @@ flowchart TB
     CVRM -. ServiceLoader .-> CAVA
 ```
 
-| 分层 | 模块 | 核心职责 |
-| :--- | :--- | :--- |
-| **入口层** | `app` | 单 Activity 宿主、`AndroidManifest`、依赖组装与签名打包 |
-| **业务层** | `feature:home` | 首页状态聚合、搜索排序、置顶删除与桌游导航 |
-| | `feature:agent` | 1:1 智能体对话、创建/编辑、批量生成与连通探活 |
-| | `feature:room` | 多 AI 聊天室、随机串行调度、自由对话与共享纪要 |
-| | `feature:werewolf` | 狼人杀规则引擎、双波次调度、三档提示词、`PublicLedger`、`RoundBoard`、`.wwg` 导入导出 |
-| | `feature:undercover` | 谁是卧底规则引擎、80 组词库、小模型 GM / 正则裁判与复盘 |
-| | `feature:clocktower` | 血染钟楼规则引擎、四大剧本、说书人模式、并发私聊/夜醒调度、实时落库与魔典复盘 |
-| **表现层** | `ui:common` | Atelier 昼夜 & Starry 星光双主题体系、`UIAvatar`、Markdown 气泡、通用弹窗与桌游共用组件 |
-| | `ui:home` / `agent` / `room` / `werewolf` / `undercover` / `clocktower` | 对应模块 Jetpack Compose 页面、手势裁剪、双列牌桌、思考气泡与时间线回放 |
-| **基础层** | `core:ai` / `tts` / `table` / `persona` / `repository` / `network` / `common` | 统一 `IAI` 接口、TTS 引擎、桌游并发/节拍底座、纯 Kotlin 人格库、Room 数据库、脱敏 Ktor 客户端 |
-| | `core:avatar` / `core:live2d` / `core:vrm` | 引擎无关形象目录与 `ServiceLoader` SPI、Live2D Web 运行时与内置模型、VRM 3D 解析与本地/ZIP 导入 |
+### 四层职责与依赖清单
+
+| 层级 | 模块 | 核心内容 | 直接依赖模块 |
+| :--- | :--- | :--- | :--- |
+| **App 层** | `app` | 单 Activity 宿主、`AndroidManifest`、主题承载与签名打包 | `feature:home`、`core:{common, repository, avatar, live2d, vrm}` |
+| **Feature 层** | `feature:home` | 首页列表聚合、搜索/置顶/删除、应用全局路由入口 | `feature:{agent, room, werewolf, undercover, clocktower}`、`ui:{home, agent, room, common}`、`core:{ai, common, repository, tts}` |
+| | `feature:agent` | 1:1 对话流、智能体创建/编辑、批量生成与模型探活 | `ui:{agent, common}`、`core:{ai, avatar, common, network, persona, repository, tts}` |
+| | `feature:room` | 多 AI 随机串行讨论、`@` 定向、滚动共享纪要 | `ui:{room, common}`、`core:{ai, common, repository}` |
+| | `feature:werewolf` | 狼人杀状态机、14 套板子、防剧透、`.wwg` 导入导出 | `ui:werewolf`、`core:{table, ai, avatar, common, repository, tts}` |
+| | `feature:undercover` | 谁是卧底状态机、80 组词库、双轨 GM 裁判与复盘 | `ui:undercover`、`core:{table, ai, repository, tts}` |
+| | `feature:clocktower` | 血染钟楼四大剧本、说书人模式、并发私聊/夜醒与实时落库 | `ui:clocktower`、`core:{table, ai, avatar, repository, tts}` |
+| **UI 层** | `ui:common` | Atelier / Starry 双主题、`UIAvatar`、Markdown、桌游共用弹窗与滚动组件 | `core:avatar` |
+| | `ui:home` | 首页卡片页、桌游聚合入口、全局设置与模型配置页 | `ui:{common, agent, room}` |
+| | `ui:agent` | 1:1 聊天页、头像手势裁剪、形象选择、API 探活面板 | `ui:common`、`core:{ai, avatar, common, persona}` |
+| | `ui:room` / `werewolf` / `undercover` / `clocktower` | 对应业务线 Compose 界面、牌桌渲染、思考气泡与复盘时间线 | 仅依赖 `ui:common` |
+| **Core 层** | `core:table` | 桌游共用的并发滑窗（`windowedAsync`）、防超时与「催一下」节拍底座 | `core:{ai, common}` |
+| | `core:ai` | 多厂商统一 `IAI` 协议、思考预算与价位目录 | `core:{repository, common, network}` |
+| | `core:tts` | 5 家云端多音色语音队列与文本清洗 | `core:{repository, network}` |
+| | `core:repository` / `common` | Room 数据库与 DataStore 存储；状态基类、网络诊断 | `core:network` |
+| | `core:live2d` / `vrm` | Live2D WebView 运行时与内置模型；VRM 3D 引擎与 ZIP 导入 | `core:avatar`（`ServiceLoader` 实现） |
+| | `core:avatar` / `persona` / `network` | 形象 SPI 契约、56 人格纯 Kotlin 库、Ktor 客户端与脱敏日志（纯叶子） | 无内部模块依赖 |
+
+> [!NOTE]
+> **架构合理性观察（基于真实 Gradle 依赖）**：
+> 1. **桌游线分层最纯粹**：`feature:{werewolf, undercover, clocktower}` 统一通过 `core:table` 复用并发与节拍能力，而对应的 `ui:{werewolf, undercover, clocktower}`（及 `ui:room`）全部严格只依赖 `ui:common`，展示层零业务/网络耦合。
+> 2. **`feature:home` 承担了过重的总路由职责**：`app` 当前未直连其他业务模块，而是通过 `feature:home` 横向拉起其余 5 个 `feature:*` 与 3 个 `ui:*`；后续如拆分为独立导航层，可进一步解除同层 `feature` 间耦合。
+> 3. **局部跨层依赖待收敛**：`ui:agent` 目前直连了 `core:{ai, persona, common}`，`feature:{agent, room, home}` 也直接引入了 `ui:common` 或 `core:network`，后续可通过在 `feature` 暴露纯 UI 状态模型将其收敛回单向依赖。
 
 ---
 
