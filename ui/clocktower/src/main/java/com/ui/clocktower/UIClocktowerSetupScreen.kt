@@ -109,6 +109,8 @@ fun UIClocktowerSetupScreen(
     validateManualRoles: (String, List<String>) -> UIClocktowerManualCheck = { _, _ -> UIClocktowerManualCheck(true, "") },
     randomizeManualRoles: (String, List<String>, Map<String, String>) -> UIClocktowerManualDeal = { _, _, _ -> UIClocktowerManualDeal() },
     probing: Boolean,
+    probeCompleted: Int = 0,
+    probeTotal: Int = 0,
     starting: Boolean,
     speechOn: Boolean = true,
     speechReady: Boolean = true,
@@ -116,6 +118,7 @@ fun UIClocktowerSetupScreen(
     error: String?,
     onBack: () -> Unit,
     onProbeAll: () -> Unit,
+    onCancelProbe: () -> Unit = {},
     onCancelStart: () -> Unit,
     onDismissError: () -> Unit,
     onSpeechChange: (Boolean) -> Unit = {},
@@ -443,6 +446,8 @@ fun UIClocktowerSetupScreen(
                         totalCount = totalCount,
                         seatPreviews = seatPreviews,
                         probing = probing,
+                        probeCompleted = probeCompleted,
+                        probeTotal = probeTotal,
                         starting = starting,
                         search = search,
                         friendSort = friendSort,
@@ -450,6 +455,7 @@ fun UIClocktowerSetupScreen(
                         onSearchChange = { search = it },
                         onFriendSortChange = { friendSortKey = it.name },
                         onProbeAll = onProbeAll,
+                        onCancelProbe = onCancelProbe,
                         onSelectedIdsChange = { nextIds ->
                             selectedIds = nextIds
                             syncManualDeal(targetIds = nextIds)
@@ -840,6 +846,8 @@ private fun SetupTabSelectFriends(
     totalCount: Int,
     seatPreviews: List<SetupSeatPreview>,
     probing: Boolean,
+    probeCompleted: Int,
+    probeTotal: Int,
     starting: Boolean,
     search: String,
     friendSort: UIClocktowerFriendSort,
@@ -847,6 +855,7 @@ private fun SetupTabSelectFriends(
     onSearchChange: (String) -> Unit,
     onFriendSortChange: (UIClocktowerFriendSort) -> Unit,
     onProbeAll: () -> Unit,
+    onCancelProbe: () -> Unit,
     onSelectedIdsChange: (List<String>) -> Unit,
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -899,12 +908,17 @@ private fun SetupTabSelectFriends(
             fontSize = 12.sp,
             color = UIFriendBarItemSubtitleColor,
         )
+        val probeLabel = when {
+            probing && probeTotal > 0 -> "探活 $probeCompleted/$probeTotal · 取消"
+            probing -> "探活中 · 取消"
+            else -> "探活"
+        }
         Text(
-            text = if (probing) "探活中…" else "探活",
+            text = probeLabel,
             modifier = Modifier
                 .clip(RoundedCornerShape(50))
                 .background(UIFriendBarTagTextBlue.copy(alpha = 0.12f))
-                .clickable(enabled = !probing && !starting, onClick = onProbeAll)
+                .clickable(enabled = !starting, onClick = if (probing) onCancelProbe else onProbeAll)
                 .padding(horizontal = 12.dp, vertical = 5.dp),
             fontSize = 12.sp,
             fontWeight = FontWeight.SemiBold,
@@ -1656,6 +1670,16 @@ private fun SetupFriendRow(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
+            if (friend.checkState == UIClocktowerApiState.FAILED && !friend.checkMessage.isNullOrBlank()) {
+                Text(
+                    text = friend.checkMessage,
+                    fontSize = 11.sp,
+                    lineHeight = 14.sp,
+                    color = UIFriendBarRed.copy(alpha = 0.88f),
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
         }
         val stateLabel = when (friend.checkState) {
             UIClocktowerApiState.OK -> "连通" to UIFriendBarOnlineGreen

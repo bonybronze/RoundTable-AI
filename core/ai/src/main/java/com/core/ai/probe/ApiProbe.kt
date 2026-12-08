@@ -1,5 +1,6 @@
 package com.core.ai.probe
 
+import com.core.ai.entity.EmptyReplyException
 import com.core.ai.entity.IAI
 import com.core.ai.model.ChatMessage
 import com.core.network.getReadableMessage
@@ -41,11 +42,11 @@ private const val PROBE_PROMPT = "这是一次连通性检查，请只回复 OK�
 /**
  * 默认超时。
  *
- * 比正常对话宽松（20 秒），因为要覆盖冷启动、深度思考、跨区线路这些情况；
- * 但必须有上限，否则一个卡死的厂商会把整个开局流程钉在配置页上——
+ * 比正常对话宽松（30 秒），因为要覆盖冷启动、聚合网关上默认开启深度思考的模型、
+ * 跨区线路这些情况；但必须有上限，否则一个卡死的厂商会把整个开局流程钉在配置页上——
  * 用户看到的是「点了开局没反应」，比明确报错更糟。
  */
-const val DEFAULT_PROBE_TIMEOUT_MS = 20_000L
+const val DEFAULT_PROBE_TIMEOUT_MS = 30_000L
 
 /**
  * 要求联网检索时的超时。
@@ -83,9 +84,17 @@ suspend fun IAI.probe(
     val startedAt = System.currentTimeMillis()
     fun elapsed() = System.currentTimeMillis() - startedAt
 
+    if (!hasBaseUrl(model)) {
+        return ApiProbeResult(
+            ok = false,
+            elapsedMs = 0,
+            message = "还没有配置「$brandName」的接口地址（Base URL）",
+        )
+    }
+
     // 没有 Key 就不发：这一发必然 401，拿回来的「Key 无效」会把人引到错的方向，
     // 他要么以为自己填错了，要么以为 Key 过期了，实际上只是还没填
-    if (!hasCredentials()) {
+    if (!hasCredentialsFor(model)) {
         return ApiProbeResult(
             ok = false,
             elapsedMs = 0,
@@ -123,6 +132,13 @@ suspend fun IAI.probe(
         // 空内容也算通：模型回空串是它自己的问题，但链路、Key、模型名都是对的，
         // 而这三样才是开局前要确认的
         ApiProbeResult(ok = true, elapsedMs = elapsed())
+    } catch (empty: EmptyReplyException) {
+        // 服务端已正常按 OpenAI 协议回包（choices 非空）但正文被思考链占满或为空时，链路与凭证均通
+        if (empty.hasChoice) {
+            ApiProbeResult(ok = true, elapsedMs = elapsed())
+        } else {
+            ApiProbeResult(ok = false, elapsedMs = elapsed(), message = getReadableMessage(empty))
+        }
     } catch (timeout: TimeoutCancellationException) {
         // 必须先于 CancellationException 捕获：它是它的子类
         ApiProbeResult(

@@ -10,6 +10,7 @@ import com.core.ai.model.toFriend
 import com.core.ai.probe.ApiCheck
 import com.core.ai.probe.FriendProbeStore
 import com.core.ai.probe.ProbeModelKey
+import com.core.ai.probe.ProbeProgress
 import com.core.repository.settings.CustomGroupCodec
 import com.core.repository.storage.AIProviderSettings
 import com.core.repository.storage.ClocktowerSettings
@@ -34,13 +35,18 @@ import com.feature.clocktower.game.SELF_PLAYER_ID
 import com.feature.clocktower.store.ClocktowerGameSummary
 import com.feature.clocktower.store.ClocktowerStore
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 data class ClocktowerRecordView(
     val id: String,
@@ -92,8 +98,11 @@ class ClocktowerViewModel(application: Application) : AndroidViewModel(applicati
     private val _apiChecks = MutableStateFlow<Map<String, ApiCheck>>(emptyMap())
     val apiChecks: StateFlow<Map<String, ApiCheck>> = _apiChecks.asStateFlow()
 
-    private val _probing = MutableStateFlow(false)
-    val probing: StateFlow<Boolean> = _probing.asStateFlow()
+    private val _localProbing = MutableStateFlow(false)
+    val probeProgress: StateFlow<ProbeProgress> = FriendProbeStore.progress
+    val probing: StateFlow<Boolean> = combine(_localProbing, FriendProbeStore.progress) { local, prog ->
+        local || prog.active
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, false)
 
     private val _starting = MutableStateFlow(false)
     val starting: StateFlow<Boolean> = _starting.asStateFlow()
@@ -107,8 +116,8 @@ class ClocktowerViewModel(application: Application) : AndroidViewModel(applicati
     private val _recordView = MutableStateFlow<ClocktowerRecordView?>(null)
     val recordView: StateFlow<ClocktowerRecordView?> = _recordView.asStateFlow()
 
-    private val ais = mutableMapOf<String, IAI>()
     private var friendById: Map<String, Friend> = emptyMap()
+    private var probeJob: Job? = null
     private var playJob: Job? = null
     private var leaveSaveJob: Job? = null
     private val humanSeatAi = TableHumanSeatAI()
@@ -169,20 +178,28 @@ class ClocktowerViewModel(application: Application) : AndroidViewModel(applicati
     }
 
     fun probeAll(force: Boolean = true) {
-        if (_probing.value || _starting.value) return
-        viewModelScope.launch {
-            _probing.value = true
+        if (probing.value || _starting.value) return
+        probeJob = viewModelScope.launch {
+            _localProbing.value = true
             try {
                 FriendProbeStore.probe(
                     friends = _friends.value,
                     force = force,
-                    loadCredentials = { runCatching { providerSettings.load() } },
+                    loadCredentials = {
+                        withContext(Dispatchers.IO) { runCatching { providerSettings.load() } }
+                    },
                     aiFor = ::aiFor,
                 )
             } finally {
-                _probing.value = false
+                _localProbing.value = false
+                probeJob = null
             }
         }
+    }
+
+    fun cancelProbe() {
+        probeJob?.cancel()
+        probeJob = null
     }
 
     fun startNewGame(
@@ -200,7 +217,7 @@ class ClocktowerViewModel(application: Application) : AndroidViewModel(applicati
         grandmotherChildSeat: Int? = null,
         scriptKey: String = ClocktowerScript.TROUBLE_BREWING.name,
     ) {
-        if (_starting.value || _probing.value) return
+        if (_starting.value || probing.value) return
         _setupError.value = null
         val script = ClocktowerScript.entries.firstOrNull { it.name == scriptKey } ?: ClocktowerScript.TROUBLE_BREWING
         val actualHumanPlays = humanPlays && !humanStoryteller
@@ -256,11 +273,12 @@ class ClocktowerViewModel(application: Application) : AndroidViewModel(applicati
             leaveSaveJob?.join()
             _starting.value = true
             val ready = try {
-                runCatching { providerSettings.load() }
                 FriendProbeStore.probe(
                     friends = pickedFriends,
                     force = false,
-                    loadCredentials = { runCatching { providerSettings.load() } },
+                    loadCredentials = {
+                        withContext(Dispatchers.IO) { runCatching { providerSettings.load() } }
+                    },
                     aiFor = ::aiFor,
                 )
             } finally {
@@ -573,7 +591,7 @@ class ClocktowerViewModel(application: Application) : AndroidViewModel(applicati
         viewModelScope.launch { runCatching { clocktowerSettings.setPersonaOn(enabled) } }
     }
 
-    private fun aiFor(brand: String): IAI? = ais[brand] ?: aiFactory.createAI(brand)?.also { ais[brand] = it }
+    private fun aiFor(brand: String): IAI? = aiFactory.createAI(brand)
 
     override fun onCleared() {
         super.onCleared()

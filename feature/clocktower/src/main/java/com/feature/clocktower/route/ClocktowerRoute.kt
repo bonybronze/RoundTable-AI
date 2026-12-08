@@ -84,6 +84,7 @@ fun ClocktowerRoute(
     val friends by viewModel.friends.collectAsState()
     val summaries by viewModel.summaries.collectAsState()
     val apiChecks by viewModel.apiChecks.collectAsState()
+    val probeProgress by viewModel.probeProgress.collectAsState()
     val probing by viewModel.probing.collectAsState()
     val starting by viewModel.starting.collectAsState()
     val state by viewModel.state.collectAsState()
@@ -309,6 +310,8 @@ fun ClocktowerRoute(
                 }
             },
             probing = probing,
+            probeCompleted = probeProgress.completed,
+            probeTotal = probeProgress.total,
             starting = starting,
             speechOn = autoSpeak,
             speechReady = speechReady,
@@ -316,6 +319,7 @@ fun ClocktowerRoute(
             error = setupError,
             onBack = { nav = ClocktowerNav.History },
             onProbeAll = { viewModel.probeAll(true) },
+            onCancelProbe = viewModel::cancelProbe,
             onCancelStart = viewModel::cancelStart,
             onDismissError = viewModel::clearSetupError,
             onSpeechChange = viewModel::setAutoSpeak,

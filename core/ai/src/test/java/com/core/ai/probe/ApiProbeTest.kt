@@ -1,5 +1,6 @@
 package com.core.ai.probe
 
+import com.core.ai.entity.EmptyReplyException
 import com.core.ai.entity.IAI
 import com.core.ai.model.ChatMessage
 import kotlinx.coroutines.CancellationException
@@ -23,6 +24,8 @@ class ApiProbeTest {
     /** 只负责按剧本回话或抛错的最小 IAI。 */
     private class FakeAI(
         private val configured: Boolean = true,
+        private val configuredByModel: Boolean = configured,
+        private val hasBaseUrlConfigured: Boolean = true,
         // 放在中间：respond 必须是最后一个参数，尾随 lambda 的写法才成立
         override val supportsWebSearch: Boolean = false,
         private val respond: suspend () -> String,
@@ -40,6 +43,10 @@ class ApiProbeTest {
         override suspend fun requestModel() = Unit
 
         override fun hasCredentials(): Boolean = configured
+
+        override fun hasCredentialsFor(model: String): Boolean = configuredByModel
+
+        override fun hasBaseUrl(model: String): Boolean = hasBaseUrlConfigured
 
         override suspend fun chat(
             messages: List<ChatMessage>,
@@ -186,5 +193,45 @@ class ApiProbeTest {
         ai.probe("m")
 
         assertEquals(listOf(false), ai.searchFlags)
+    }
+
+    @Test
+    fun `模型仅回思维链或空正文但正常返回 choices 时探活判连通`() = runBlocking {
+        val result = FakeAI {
+            throw EmptyReplyException("[Gate · qwen] 模型没有返回内容，请重试", hasChoice = true)
+        }.probe("qwen")
+
+        assertTrue(result.ok)
+        assertNull(result.message)
+    }
+
+    @Test
+    fun `服务端异常返回空 choices 时探活仍判失败`() = runBlocking {
+        val result = FakeAI {
+            throw EmptyReplyException("[Gate · qwen] 模型没有返回内容，请重试", hasChoice = false)
+        }.probe("qwen")
+
+        assertFalse(result.ok)
+        assertTrue(result.message.orEmpty().contains("模型没有返回内容"))
+    }
+
+    @Test
+    fun `缺少 Base URL 时不发请求直接提示`() = runBlocking {
+        val ai = FakeAI(hasBaseUrlConfigured = false) { "OK" }
+        val result = ai.probe("m")
+
+        assertFalse(result.ok)
+        assertEquals(0, ai.chatCalls)
+        assertTrue(result.message.orEmpty().contains("Base URL"))
+    }
+
+    @Test
+    fun `按模型分组检查缺少 Key 时直接提示`() = runBlocking {
+        val ai = FakeAI(configured = true, configuredByModel = false) { "OK" }
+        val result = ai.probe("@g_empty::m")
+
+        assertFalse(result.ok)
+        assertEquals(0, ai.chatCalls)
+        assertTrue(result.message.orEmpty().contains("API Key"))
     }
 }
