@@ -107,6 +107,26 @@ data class ClocktowerNominationOutcome(
 )
 
 @Serializable
+data class ClocktowerWhisperCheckpoint(
+    val round: Int = 1,
+    val doneInviteSeats: Set<Int> = emptySet(),
+    val invitesBySeat: Map<Int, Int?> = emptyMap(),
+    val declinedByInitiator: Map<Int, Set<Int>> = emptyMap(),
+    val activeRooms: List<List<Int>> = emptyList(),
+    val roomTurnsDone: Map<String, Int> = emptyMap(),
+)
+
+@Serializable
+data class ClocktowerActiveVoteCheckpoint(
+    val nominator: Int,
+    val nominee: Int,
+    val prosecutionDone: Boolean = false,
+    val defenseDone: Boolean = false,
+    val votesBySeat: Map<Int, Boolean> = emptyMap(),
+    val yesVotersOrder: List<Int> = emptyList(),
+)
+
+@Serializable
 data class ClocktowerGame(
     val day: Int = 1,
     val phase: ClocktowerPhase = ClocktowerPhase.FIRST_NIGHT,
@@ -160,9 +180,16 @@ data class ClocktowerGame(
     val gossipStatementToday: String? = null,
     val gossipSpeakerSeatToday: Int? = null,
     val nightProgressStep: Int = 0,
+    val nightCompletedKeys: Set<String> = emptySet(),
     val pendingNightDeaths: List<Int> = emptyList(),
     val pendingRavenkeeperSeat: Int? = null,
     val pendingSageSeat: Int? = null,
+    val whisperCheckpoint: ClocktowerWhisperCheckpoint? = null,
+    val publicPendingMentionsToday: List<Int> = emptyList(),
+    val dayPublicDiscussionDone: Boolean = false,
+    val dayPublicCompletedActions: Set<String> = emptySet(),
+    val activeVote: ClocktowerActiveVoteCheckpoint? = null,
+    val duskSettledDay: Int? = null,
 ) {
     val isFinished: Boolean get() = phase == ClocktowerPhase.FINISHED || winner != null
     val alivePlayers: List<ClocktowerPlayer> get() = players.filter { it.alive }
@@ -303,9 +330,16 @@ data class ClocktowerGame(
             cerenovusMadRole = null,
             anomalizedTonightCount = 0,
             nightProgressStep = 0,
+            nightCompletedKeys = emptySet(),
             pendingNightDeaths = emptyList(),
             pendingRavenkeeperSeat = null,
             pendingSageSeat = null,
+            whisperCheckpoint = null,
+            publicPendingMentionsToday = emptyList(),
+            dayPublicDiscussionDone = false,
+            dayPublicCompletedActions = emptySet(),
+            activeVote = null,
+            duskSettledDay = null,
             players = players.map { p ->
                 val nextDrunkTurns = if (p.drunkTurnsRemaining > 0) p.drunkTurnsRemaining - 1 else 0
                 val keepDrunk = p.sweetheartKeepDrunk() || nextDrunkTurns > 0
@@ -1261,9 +1295,16 @@ data class ClocktowerGame(
             gossipStatementToday = null,
             gossipSpeakerSeatToday = null,
             nightProgressStep = 0,
+            nightCompletedKeys = emptySet(),
             pendingNightDeaths = emptyList(),
             pendingRavenkeeperSeat = null,
             pendingSageSeat = null,
+            whisperCheckpoint = null,
+            publicPendingMentionsToday = emptyList(),
+            dayPublicDiscussionDone = false,
+            dayPublicCompletedActions = emptySet(),
+            activeVote = null,
+            duskSettledDay = null,
             publicHistory = publicHistory + announcement,
         )
         return base.checkImmediateEnd()

@@ -17,6 +17,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.util.UUID
 import kotlin.random.Random
@@ -49,12 +51,29 @@ class ClocktowerController(
     val retryCoordinator = TableRetryCoordinator()
     val liveControls = ClocktowerLiveControls()
 
+    private val saveMutex = Mutex()
+    private var lastSavedTable: ClocktowerTable? = null
     private var createdAt: Long = 0L
 
     fun closeTable() {
         retryCoordinator.cancelAll()
         liveControls.reset()
+        lastSavedTable = null
         _state.value = ClocktowerUiState()
+    }
+
+    private suspend fun persistTable(
+        id: String,
+        table: ClocktowerTable,
+        customPrompt: String?,
+        limitName: String,
+    ) {
+        withContext(NonCancellable) {
+            saveMutex.withLock {
+                store.save(id, table, createdAt, customPrompt, limitName, pacing.allThinkingOff)
+                lastSavedTable = table
+            }
+        }
     }
 
     suspend fun startNew(
@@ -108,7 +127,7 @@ class ClocktowerController(
         createdAt = clock()
         liveControls.reset()
         pacing.reset(limitFromName(limitName))
-        store.save(id, table, createdAt, customPrompt, limitName, pacing.allThinkingOff)
+        persistTable(id, table, customPrompt, limitName)
         _state.value = ClocktowerUiState(
             gameId = id,
             table = table,
@@ -150,7 +169,7 @@ class ClocktowerController(
         val cur = _state.value
         val id = cur.gameId ?: return
         val t = cur.table ?: return
-        store.save(id, t, createdAt, cur.customPrompt, limitName, pacing.allThinkingOff)
+        persistTable(id, t, cur.customPrompt, limitName)
     }
 
     suspend fun setSeatThinking(seat: Int, on: Boolean) {
@@ -158,7 +177,7 @@ class ClocktowerController(
         val cur = _state.value
         val id = cur.gameId ?: return
         val t = cur.table ?: return
-        store.save(id, t, createdAt, cur.customPrompt, cur.limitName, pacing.allThinkingOff)
+        persistTable(id, t, cur.customPrompt, cur.limitName)
     }
 
     suspend fun swapSeatAndResume(newTable: ClocktowerTable) {
@@ -166,7 +185,7 @@ class ClocktowerController(
         val id = cur.gameId ?: return
         if (newTable.game.isFinished) return
         liveControls.reset()
-        store.save(id, newTable, createdAt, cur.customPrompt, cur.limitName, pacing.allThinkingOff)
+        persistTable(id, newTable, cur.customPrompt, cur.limitName)
         _state.update {
             it.copy(
                 table = newTable,
@@ -191,6 +210,7 @@ class ClocktowerController(
     ) {
         val agents = initial.game.players.associate { p -> p.seat to agentsFor(p) }
         var latestCheckpoint: ClocktowerTable = initial
+        lastSavedTable = initial
         val director = ClocktowerDirector(
             agents = agents,
             random = random,
@@ -203,10 +223,9 @@ class ClocktowerController(
                 _state.update { it.copy(progress = progress) }
             },
             onTranscript = { t ->
-                if (t.game.phase != ClocktowerPhase.DAY_VOTE && t.game.phase != ClocktowerPhase.DUSK_EXECUTION) {
-                    latestCheckpoint = t
-                }
+                latestCheckpoint = t
                 _state.update { it.copy(table = t) }
+                persistTable(id, t, customPrompt, limitName)
             },
             onLive = { live ->
                 _state.update { it.copy(live = live) }
@@ -219,11 +238,11 @@ class ClocktowerController(
         try {
             val endTable = director.play(initial) { updated ->
                 latestCheckpoint = updated
-                store.save(id, updated, createdAt, customPrompt, limitName, pacing.allThinkingOff)
+                persistTable(id, updated, customPrompt, limitName)
                 _state.update { it.copy(table = updated, finished = updated.game.isFinished) }
             }
             latestCheckpoint = endTable
-            store.save(id, endTable, createdAt, customPrompt, limitName, pacing.allThinkingOff)
+            persistTable(id, endTable, customPrompt, limitName)
             _state.update {
                 it.copy(
                     table = endTable,
@@ -237,12 +256,20 @@ class ClocktowerController(
         } catch (ce: CancellationException) {
             withContext(NonCancellable) {
                 runCatching {
-                    store.save(id, latestCheckpoint, createdAt, customPrompt, limitName, pacing.allThinkingOff)
+                    saveMutex.withLock {
+                        if (lastSavedTable !== latestCheckpoint) {
+                            store.save(id, latestCheckpoint, createdAt, customPrompt, limitName, pacing.allThinkingOff)
+                            lastSavedTable = latestCheckpoint
+                        }
+                    }
                 }
             }
             _state.update { it.copy(running = false, live = null, humanRequest = null) }
             throw ce
         } catch (t: Throwable) {
+            runCatching {
+                persistTable(id, latestCheckpoint, customPrompt, limitName)
+            }
             _state.update {
                 it.copy(
                     running = false,

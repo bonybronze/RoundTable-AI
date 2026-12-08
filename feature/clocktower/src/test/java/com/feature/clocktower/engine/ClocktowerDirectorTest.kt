@@ -2861,4 +2861,475 @@ class ClocktowerDirectorTest {
         assertTrue("应醒目提示涡流全局生效", alert.contains("涡流全局生效"))
         assertTrue("博学者裁定应附带全场实态供说书人判断", savantReq.contextSummary.contains("全场实态"))
     }
+
+    private fun jsonMemoryStore(onSaved: (String, ClocktowerSnapshot) -> Unit = { _, _ -> }): Pair<MutableMap<String, String>, ClocktowerGameStore> {
+        val rawMap = mutableMapOf<String, String>()
+        val codec = kotlinx.serialization.json.Json { ignoreUnknownKeys = true; encodeDefaults = true }
+        val store = object : ClocktowerGameStore {
+            override suspend fun save(
+                id: String,
+                table: ClocktowerTable,
+                createdAt: Long,
+                customPrompt: String?,
+                limitName: String,
+                thinkingOff: Set<Int>,
+            ) {
+                val snap = ClocktowerSnapshot(table, customPrompt, limitName, thinkingOff, table.game.players.any { it.isHuman })
+                rawMap[id] = codec.encodeToString(ClocktowerSnapshot.serializer(), snap)
+                onSaved(id, snap)
+            }
+
+            override suspend fun load(id: String): ClocktowerSnapshot? =
+                rawMap[id]?.let { codec.decodeFromString(ClocktowerSnapshot.serializer(), it) }
+
+            override suspend fun summaries(): List<ClocktowerGameSummary> = emptyList()
+            override suspend fun delete(id: String) { rawMap.remove(id) }
+            override suspend fun deleteFinished() = Unit
+        }
+        return rawMap to store
+    }
+
+    @Test
+    fun `公开聊天每次发言都实时落库且重进保留点名反驳发言顺序`() = runBlocking {
+        var saveCount = 0
+        val (rawMap, store) = jsonMemoryStore { _, _ -> saveCount++ }
+        val spokenOrderPhase1 = mutableListOf<Int>()
+        val spokenOrderPhase2 = mutableListOf<Int>()
+        val seat1Done = CompletableDeferred<Unit>()
+        val gateOnSeat4 = CompletableDeferred<Unit>()
+        val resumedMode = AtomicBoolean(false)
+
+        val players = listOf(
+            ClocktowerPlayer(1, "f1", "1号", trueRole = ClocktowerRole.WASHERWOMAN),
+            ClocktowerPlayer(2, "f2", "2号", trueRole = ClocktowerRole.EMPATH),
+            ClocktowerPlayer(3, "f3", "3号", trueRole = ClocktowerRole.CHEF),
+            ClocktowerPlayer(4, "f4", "4号", trueRole = ClocktowerRole.POISONER),
+            ClocktowerPlayer(5, "f5", "5号", trueRole = ClocktowerRole.IMP),
+        )
+        val startTable = ClocktowerTable(
+            game = ClocktowerGame(day = 1, phase = ClocktowerPhase.DAY_PUBLIC, players = players),
+        )
+        store.save("g-pub", startTable, 1L, null, "FAST", emptySet())
+        saveCount = 0
+
+        val agents = players.associate { p ->
+            p.seat to ClocktowerSeatAgent(
+                p.friendId, "mock", false,
+                object : IAI {
+                    override var brandName = "AI"
+                    override var company = "AI"
+                    override var modelSet = mutableSetOf<String>()
+                    override val supportsJsonMode = true
+                    override suspend fun requestModel() = Unit
+                    @Suppress("DEPRECATION")
+                    override suspend fun chat(message: String, model: String) = ""
+                    override suspend fun chat(
+                        messages: List<ChatMessage>, model: String, systemPrompt: String?,
+                        enableThinking: Boolean, jsonMode: Boolean, webSearch: Boolean,
+                    ): String {
+                        val sys = systemPrompt.orEmpty()
+                        if (jsonMode || sys.contains("【输出要求】")) {
+                            return when {
+                                sys.contains("target 可填 null") && sys.contains("提名") -> """{"target":null,"reason":"略"}"""
+                                else -> """{"target":1,"reason":"略"}"""
+                            }
+                        }
+                        if (!resumedMode.get()) {
+                            spokenOrderPhase1 += p.seat
+                            if (p.seat == 4) {
+                                gateOnSeat4.await()
+                            }
+                            return if (p.seat == 1) "我是洗衣妇，点名4号回应一下！" else "${p.seat}号发言完毕。"
+                        } else {
+                            spokenOrderPhase2 += p.seat
+                            if (p.seat == 1) return "${p.seat}号补充。"
+                            return "${p.seat}号续播发言。"
+                        }
+                    }
+
+                    override fun chatStream(
+                        messages: List<ChatMessage>, model: String, systemPrompt: String?,
+                        enableThinking: Boolean, jsonMode: Boolean, webSearch: Boolean,
+                    ): Flow<ChatDelta> = flow {
+                        emit(ChatDelta(content = chat(messages, model, systemPrompt, enableThinking, jsonMode, webSearch)))
+                    }
+                },
+            )
+        }
+
+        val controller1 = ClocktowerController(
+            store = store,
+            agentsFor = { agents.getValue(it.seat) },
+            pacing = TablePacing(TableTurnLimit.FAST),
+            random = Random(7),
+        )
+        val job1 = launch {
+            try {
+                controller1.resume("g-pub")
+            } catch (_: CancellationException) {
+            }
+        }
+        // 等到 1 号说完并实时落库（4号刚好进入等待门控时，1号的发言应早已进库且 pendingMentions 含 4）
+        while ((store.load("g-pub")?.table?.transcript?.count { it.seat == 1 } ?: 0) == 0) {
+            delay(5)
+        }
+        assertTrue("1号刚说完就应实时写库，无需等到退桌", saveCount >= 1)
+        val midSnap = store.load("g-pub")!!
+        assertEquals(listOf(4), midSnap.table.game.publicPendingMentionsToday)
+
+        // 模拟直接丢弃 controller1（不调用 closeTable/leaveTable，等同强杀重进）
+        job1.cancel()
+        job1.join()
+        assertFalse("rawMap 应已持久化", rawMap["g-pub"].isNullOrBlank())
+
+        // 用全新 controller2 从 JSON 反序列化恢复
+        resumedMode.set(true)
+        val controller2 = ClocktowerController(
+            store = store,
+            agentsFor = { agents.getValue(it.seat) },
+            pacing = TablePacing(TableTurnLimit.FAST),
+            random = Random(7),
+        )
+        val job2 = launch {
+            try {
+                controller2.resume("g-pub")
+            } catch (_: CancellationException) {
+            }
+        }
+        withTimeout(10_000) {
+            while (controller2.state.value.table == null || controller2.state.value.table?.game?.phase == ClocktowerPhase.DAY_PUBLIC) {
+                delay(10)
+            }
+        }
+        job2.cancel()
+        job2.join()
+
+        assertEquals("恢复后首个公聊接麦者应严格按点名顺序轮到4号", 4, spokenOrderPhase2.firstOrNull())
+        val finalSnap = store.load("g-pub")!!
+        val seat1PublicCount = finalSnap.table.transcript.count {
+            it.day == 1 && it.phase == ClocktowerPhase.DAY_PUBLIC && it.seat == 1 && it.kind == ClocktowerMsgKind.SPEECH
+        }
+        assertEquals("1号只应计1次首轮发言（未重复重放）", 1, seat1PublicCount)
+    }
+
+    @Test
+    fun `投票阶段中途退出重进续接未完成投票而不丢失提名陈词或重复投票`() = runBlocking {
+        val (_, store) = jsonMemoryStore()
+        val votePromptsBeforePause = mutableListOf<Int>()
+        val votePromptsAfterResume = mutableListOf<Int>()
+        val defenseDoneSignal = CompletableDeferred<Unit>()
+        val allowFinishVote = CompletableDeferred<Unit>()
+        val resumedMode = AtomicBoolean(false)
+
+        val players = listOf(
+            ClocktowerPlayer(1, "f1", "1号", trueRole = ClocktowerRole.WASHERWOMAN),
+            ClocktowerPlayer(2, "f2", "2号", trueRole = ClocktowerRole.EMPATH),
+            ClocktowerPlayer(3, "f3", "3号", trueRole = ClocktowerRole.CHEF),
+            ClocktowerPlayer(4, "f4", "4号", trueRole = ClocktowerRole.POISONER),
+            ClocktowerPlayer(5, "f5", "5号", trueRole = ClocktowerRole.IMP),
+        )
+        store.save(
+            "g-vote",
+            ClocktowerTable(game = ClocktowerGame(day = 1, phase = ClocktowerPhase.DAY_NOMINATION, players = players)),
+            1L, null, "FAST", emptySet(),
+        )
+
+        val agents = players.associate { p ->
+            p.seat to ClocktowerSeatAgent(
+                p.friendId, "mock", false,
+                object : IAI {
+                    override var brandName = "AI"
+                    override var company = "AI"
+                    override var modelSet = mutableSetOf<String>()
+                    override val supportsJsonMode = true
+                    override suspend fun requestModel() = Unit
+                    @Suppress("DEPRECATION")
+                    override suspend fun chat(message: String, model: String) = ""
+                    override suspend fun chat(
+                        messages: List<ChatMessage>, model: String, systemPrompt: String?,
+                        enableThinking: Boolean, jsonMode: Boolean, webSearch: Boolean,
+                    ): String {
+                        val sys = systemPrompt.orEmpty()
+                        if (sys.contains("是否发起提名")) {
+                            return if (p.seat == 1) """{"target":5,"reason":"怀疑5"}""" else """{"target":null,"reason":"略"}"""
+                        }
+                        if (sys.contains("是否投出赞成处决票")) {
+                            if (!resumedMode.get()) {
+                                votePromptsBeforePause += p.seat
+                                if (p.seat == 1) {
+                                    return """{"vote":true,"reason":"投5"}"""
+                                }
+                                allowFinishVote.await()
+                                return """{"vote":true,"reason":"投5"}"""
+                            } else {
+                                votePromptsAfterResume += p.seat
+                                return """{"vote":true,"reason":"投5"}"""
+                            }
+                        }
+                        return if (p.seat == 1) "我提名5号陈词完毕。" else "5号辩护完毕。"
+                    }
+
+                    override fun chatStream(
+                        messages: List<ChatMessage>, model: String, systemPrompt: String?,
+                        enableThinking: Boolean, jsonMode: Boolean, webSearch: Boolean,
+                    ): Flow<ChatDelta> = flow {
+                        emit(ChatDelta(content = chat(messages, model, systemPrompt, enableThinking, jsonMode, webSearch)))
+                    }
+                },
+            )
+        }
+
+        val controller1 = ClocktowerController(store, { agents.getValue(it.seat) }, Random(2), pacing = TablePacing(TableTurnLimit.FAST))
+        val job1 = launch {
+            try { controller1.resume("g-vote") } catch (_: CancellationException) {}
+        }
+        // 等到 1 号投出第 1 票并实时写入数据库后立即中断
+        withTimeout(10_000) {
+            while (store.load("g-vote")?.table?.game?.activeVote?.votesBySeat?.containsKey(1) != true) {
+                delay(5)
+            }
+        }
+        val midSnap = store.load("g-vote")!!
+        assertEquals(ClocktowerPhase.DAY_VOTE, midSnap.table.game.phase)
+        assertTrue(midSnap.table.game.activeVote!!.prosecutionDone)
+        assertTrue(midSnap.table.game.activeVote!!.defenseDone)
+
+        job1.cancel()
+        job1.join()
+
+        resumedMode.set(true)
+        val controller2 = ClocktowerController(store, { agents.getValue(it.seat) }, Random(2), pacing = TablePacing(TableTurnLimit.FAST))
+        val job2 = launch {
+            try { controller2.resume("g-vote") } catch (_: CancellationException) {}
+        }
+        withTimeout(10_000) {
+            while ((store.load("g-vote")?.table?.game?.nominations?.size ?: 0) == 0) {
+                delay(10)
+            }
+        }
+        job2.cancel()
+        job2.join()
+
+        assertFalse("恢复后已投过票的 1 号不得被再次请求投票", 1 in votePromptsAfterResume)
+        val afterSnap = store.load("g-vote")!!
+        val nom = afterSnap.table.game.nominations.first()
+        assertEquals("恢复后全员 5 票均应完整结算到提名记录", 5, nom.yesVoters.size)
+        assertEquals("提名陈词只应保留 1 条", 1, afterSnap.table.transcript.count { it.phase == ClocktowerPhase.DAY_VOTE && it.seat == 1 && it.kind == ClocktowerMsgKind.SPEECH })
+        assertEquals("被提名辩护只应保留 1 条", 1, afterSnap.table.transcript.count { it.phase == ClocktowerPhase.DAY_VOTE && it.seat == 5 && it.kind == ClocktowerMsgKind.SPEECH })
+    }
+
+    @Test
+    fun `首夜多名爪牙逐位实时落库且中途退出不重复唤醒已确认爪牙`() = runBlocking {
+        val (_, store) = jsonMemoryStore()
+        val seenMinionSeatsPhase1 = mutableListOf<Int>()
+        val seenMinionSeatsPhase2 = mutableListOf<Int>()
+        val resumedMode = AtomicBoolean(false)
+        val holdSecondMinion = CompletableDeferred<Unit>()
+
+        val players = listOf(
+            ClocktowerPlayer(1, "f1", "1号", trueRole = ClocktowerRole.WASHERWOMAN),
+            ClocktowerPlayer(2, "f2", "2号", trueRole = ClocktowerRole.EMPATH),
+            ClocktowerPlayer(3, "f3", "3号", trueRole = ClocktowerRole.CHEF),
+            ClocktowerPlayer(4, "f4", "4号", trueRole = ClocktowerRole.BUTLER),
+            ClocktowerPlayer(5, "f5", "5号", trueRole = ClocktowerRole.POISONER),
+            ClocktowerPlayer(6, "f6", "6号", trueRole = ClocktowerRole.SPY),
+            ClocktowerPlayer(7, "f7", "7号", trueRole = ClocktowerRole.IMP),
+        )
+        store.save(
+            "g-night",
+            ClocktowerTable(game = ClocktowerGame(day = 1, phase = ClocktowerPhase.FIRST_NIGHT, players = players, humanStoryteller = true)),
+            1L, null, "FAST", emptySet(),
+        )
+
+        val stAi = object : IAI {
+            override var brandName = "Human"
+            override var company = "Human"
+            override var modelSet = mutableSetOf<String>()
+            override suspend fun requestModel() = Unit
+            @Suppress("DEPRECATION")
+            override suspend fun chat(message: String, model: String) = ""
+            override suspend fun chat(
+                messages: List<ChatMessage>, model: String, systemPrompt: String?,
+                enableThinking: Boolean, jsonMode: Boolean, webSearch: Boolean,
+            ): String {
+                val prompt = messages.last().content
+                if (prompt.contains("爪牙互认")) {
+                    // 从 progress/请求先后顺序区分：第 1 次 5 号，第 2 次 6 号
+                    if (!resumedMode.get()) {
+                        val idx = seenMinionSeatsPhase1.size
+                        val seat = if (idx == 0) 5 else 6
+                        seenMinionSeatsPhase1 += seat
+                        if (seat == 6) holdSecondMinion.await()
+                    } else {
+                        seenMinionSeatsPhase2 += 6
+                    }
+                }
+                return prompt
+            }
+        }
+        val dummyAgents = players.associate { p ->
+            p.seat to ClocktowerSeatAgent(
+                p.friendId, "mock", false,
+                object : IAI {
+                    override var brandName = "AI"
+                    override var company = "AI"
+                    override var modelSet = mutableSetOf<String>()
+                    override suspend fun requestModel() = Unit
+                    @Suppress("DEPRECATION")
+                    override suspend fun chat(message: String, model: String) = ""
+                    override suspend fun chat(
+                        messages: List<ChatMessage>, model: String, systemPrompt: String?,
+                        enableThinking: Boolean, jsonMode: Boolean, webSearch: Boolean,
+                    ): String = if (systemPrompt.orEmpty().contains("target")) """{"target":1,"reason":"ok"}""" else "ok"
+                },
+            )
+        }
+
+        val c1 = ClocktowerController(store, { dummyAgents.getValue(it.seat) }, Random(1), pacing = TablePacing(TableTurnLimit.FAST), storytellerAi = stAi)
+        val job1 = launch { try { c1.resume("g-night") } catch (_: CancellationException) {} }
+        withTimeout(10_000) {
+            while ("first_minion_5" !in store.load("g-night")?.table?.game?.nightCompletedKeys.orEmpty()) {
+                delay(5)
+            }
+            while (seenMinionSeatsPhase1.size < 2) {
+                delay(5)
+            }
+        }
+        job1.cancel()
+        job1.join()
+
+        resumedMode.set(true)
+        val c2 = ClocktowerController(store, { dummyAgents.getValue(it.seat) }, Random(1), pacing = TablePacing(TableTurnLimit.FAST), storytellerAi = stAi)
+        val job2 = launch { try { c2.resume("g-night") } catch (_: CancellationException) {} }
+        withTimeout(10_000) {
+            while ("first_minion_6" !in store.load("g-night")?.table?.game?.nightCompletedKeys.orEmpty()) {
+                delay(5)
+            }
+        }
+        job2.cancel()
+        job2.join()
+
+        assertEquals("恢复后不应再重新确认 5 号爪牙，应只继续确认 6 号爪牙", listOf(6), seenMinionSeatsPhase2)
+        assertEquals(
+            "5号爪牙互认密信只应有 1 条",
+            1,
+            store.load("g-night")!!.table.transcript.count {
+                it.seat == 5 && it.kind == ClocktowerMsgKind.NIGHT_SECRET && it.text.contains("爪牙互认")
+            },
+        )
+    }
+
+    @Test
+    fun `白天私聊密室中途退出重进续接未说完轮次而不重新发起首轮邀约`() = runBlocking {
+        val (_, store) = jsonMemoryStore()
+        val room1SpeakersBefore = mutableListOf<Int>()
+        val room1SpeakersAfter = mutableListOf<Int>()
+        val invitePromptsAfter = mutableListOf<Int>()
+        val resumedMode = AtomicBoolean(false)
+        val gateOnSeat2 = CompletableDeferred<Unit>()
+
+        val players = listOf(
+            ClocktowerPlayer(1, "f1", "1号", trueRole = ClocktowerRole.WASHERWOMAN),
+            ClocktowerPlayer(2, "f2", "2号", trueRole = ClocktowerRole.EMPATH),
+            ClocktowerPlayer(3, "f3", "3号", trueRole = ClocktowerRole.CHEF),
+            ClocktowerPlayer(4, "f4", "4号", trueRole = ClocktowerRole.POISONER),
+            ClocktowerPlayer(5, "f5", "5号", trueRole = ClocktowerRole.IMP),
+        )
+        store.save(
+            "g-whisper",
+            ClocktowerTable(game = ClocktowerGame(day = 1, phase = ClocktowerPhase.DAY_WHISPER, players = players)),
+            1L, null, "FAST", emptySet(),
+        )
+
+        val agents = players.associate { p ->
+            p.seat to ClocktowerSeatAgent(
+                p.friendId, "mock", false,
+                object : IAI {
+                    override var brandName = "AI"
+                    override var company = "AI"
+                    override var modelSet = mutableSetOf<String>()
+                    override val supportsJsonMode = true
+                    override suspend fun requestModel() = Unit
+                    @Suppress("DEPRECATION")
+                    override suspend fun chat(message: String, model: String) = ""
+                    override suspend fun chat(
+                        messages: List<ChatMessage>, model: String, systemPrompt: String?,
+                        enableThinking: Boolean, jsonMode: Boolean, webSearch: Boolean,
+                    ): String {
+                        val sys = systemPrompt.orEmpty()
+                        val action = sys.substringAfterLast("行动说明：", "")
+                        val userMsg = messages.lastOrNull()?.content.orEmpty()
+                        if (jsonMode || sys.contains("【输出要求】")) {
+                            return when {
+                                action.contains("自由私聊") -> {
+                                    val isRound1 = action.contains("进入自由私聊阶段")
+                                    if (resumedMode.get() && isRound1) invitePromptsAfter += p.seat
+                                    if (!isRound1) {
+                                        """{"target":null,"reason":"略"}"""
+                                    } else {
+                                        when (p.seat) {
+                                            1 -> """{"target":2,"reason":"互选2"}"""
+                                            2 -> """{"target":1,"reason":"互选1"}"""
+                                            else -> """{"target":null,"reason":"略"}"""
+                                        }
+                                    }
+                                }
+                                else -> """{"target":null,"reason":"略"}"""
+                            }
+                        }
+                        if (userMsg.contains("密室")) {
+                            if (!resumedMode.get()) {
+                                room1SpeakersBefore += p.seat
+                                if (p.seat == 2) gateOnSeat2.await()
+                                return "1号第1句私聊。"
+                            } else {
+                                room1SpeakersAfter += p.seat
+                                return "${p.seat}号续聊。"
+                            }
+                        }
+                        return "公聊。"
+                    }
+
+                    override fun chatStream(
+                        messages: List<ChatMessage>, model: String, systemPrompt: String?,
+                        enableThinking: Boolean, jsonMode: Boolean, webSearch: Boolean,
+                    ): Flow<ChatDelta> = flow {
+                        emit(ChatDelta(content = chat(messages, model, systemPrompt, enableThinking, jsonMode, webSearch)))
+                    }
+                },
+            )
+        }
+
+        val c1 = ClocktowerController(store, { agents.getValue(it.seat) }, Random(1), pacing = TablePacing(TableTurnLimit.FAST))
+        val job1 = launch { try { c1.resume("g-whisper") } catch (_: CancellationException) {} }
+        // 等 1 号完成密室第 1 句话并落库，且 2 号刚进入门控
+        withTimeout(10_000) {
+            while ((store.load("g-whisper")?.table?.game?.whisperCheckpoint?.roomTurnsDone?.get("1-2") ?: 0) < 1) {
+                delay(5)
+            }
+            while (2 !in room1SpeakersBefore) {
+                delay(5)
+            }
+        }
+        job1.cancel()
+        job1.join()
+
+        val savedMid = store.load("g-whisper")!!
+        assertEquals(listOf(listOf(1, 2)), savedMid.table.game.whisperCheckpoint!!.activeRooms)
+        assertEquals(1, savedMid.table.game.whisperCheckpoint!!.roomTurnsDone["1-2"])
+
+        resumedMode.set(true)
+        val c2 = ClocktowerController(store, { agents.getValue(it.seat) }, Random(1), pacing = TablePacing(TableTurnLimit.FAST))
+        val job2 = launch { try { c2.resume("g-whisper") } catch (_: CancellationException) {} }
+        withTimeout(10_000) {
+            while (store.load("g-whisper")?.table?.game?.phase == ClocktowerPhase.DAY_WHISPER) {
+                delay(10)
+            }
+        }
+        job2.cancel()
+        job2.join()
+
+        assertTrue("重进第1轮未结束密室时不应再重复发第1轮私聊邀约", invitePromptsAfter.isEmpty())
+        assertEquals("应从第1轮被中断的第2位（2号）起继续说完剩余3句密室发言（2, 1, 2）", listOf(2, 1, 2), room1SpeakersAfter)
+    }
 }
