@@ -98,6 +98,9 @@ class KtorClient {
         engine {
             config {
                 connectionPool(okHttpConnectionPool)
+                proxySelector(LocalBypassProxySelector())
+                addInterceptor(CleartextGuardInterceptor())
+                addNetworkInterceptor(CleartextGuardInterceptor())
                 // 大模型长耗时 POST / SSE 对多路复用的 HTTP/2 及反代/代理中转兼容较差，
                 // 极易被 Cloudflare / Nginx / 代理发 RST_STREAM (PROTOCOL_ERROR) 杀流。
                 // 统一协商 HTTP/1.1 可从协议层根除 HTTP/2 stream reset；WebSocket 也工作在 HTTP/1.1。

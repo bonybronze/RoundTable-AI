@@ -5,8 +5,12 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.EOFException
 import java.io.IOException
+import java.net.ConnectException
 import java.net.SocketException
 import java.net.SocketTimeoutException
+import java.net.UnknownHostException
+import java.net.UnknownServiceException
+import javax.net.ssl.SSLHandshakeException
 
 class NetworkExceptionTest {
 
@@ -36,5 +40,22 @@ class NetworkExceptionTest {
 
         assertSame(timeout, wrapped.cause)
         assertTrue(wrapped.message, wrapped.message.contains("超时"))
+    }
+
+    @Test
+    fun `本地部署常见连接被拒域名解析与证书错误各自给出明确提示`() {
+        val refused = DomainException.NetworkException(ConnectException("Failed to connect to /192.168.1.10:11434"))
+        val dns = DomainException.NetworkException(UnknownHostException("Unable to resolve host"))
+        val ssl = DomainException.NetworkException(SSLHandshakeException("Trust anchor not found"))
+        val cleartext = DomainException.NetworkException(CleartextBlockedIOException("api.example.com"))
+        val legacyCleartext = DomainException.NetworkException(
+            UnknownServiceException("CLEARTEXT communication to 192.168.1.10 not permitted")
+        )
+
+        assertTrue(refused.message, refused.message.contains("局域网 IP"))
+        assertTrue(dns.message, dns.message.contains("无法解析域名"))
+        assertTrue(ssl.message, ssl.message.contains("证书校验失败"))
+        assertTrue(cleartext.message, cleartext.message.contains("明文 HTTP"))
+        assertTrue(legacyCleartext.message, legacyCleartext.message.contains("明文 HTTP"))
     }
 }
