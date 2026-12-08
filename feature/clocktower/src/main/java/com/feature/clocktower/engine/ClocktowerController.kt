@@ -12,11 +12,15 @@ import com.feature.clocktower.game.ClocktowerSeatProfile
 import com.feature.clocktower.game.ClocktowerSetupRules
 import com.feature.clocktower.store.ClocktowerGameStore
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -44,6 +48,7 @@ class ClocktowerController(
     val pacing: TablePacing = TablePacing(),
     private val awaitSpeechCatchUp: suspend (ClocktowerTable) -> Unit = {},
     private val storytellerAi: IAI? = null,
+    private val isDuskPauseEnabled: () -> Boolean = { true },
 ) {
     private val _state = MutableStateFlow(ClocktowerUiState())
     val state: StateFlow<ClocktowerUiState> = _state.asStateFlow()
@@ -211,49 +216,66 @@ class ClocktowerController(
         val agents = initial.game.players.associate { p -> p.seat to agentsFor(p) }
         var latestCheckpoint: ClocktowerTable = initial
         lastSavedTable = initial
-        val director = ClocktowerDirector(
-            agents = agents,
-            random = random,
-            clock = clock,
-            pacing = pacing,
-            customPrompt = customPrompt,
-            controls = liveControls,
-            storytellerAi = if (initial.game.humanStoryteller) storytellerAi else null,
-            onProgress = { progress ->
-                _state.update { it.copy(progress = progress) }
-            },
-            onTranscript = { t ->
-                latestCheckpoint = t
-                _state.update { it.copy(table = t) }
-                persistTable(id, t, customPrompt, limitName)
-            },
-            onLive = { live ->
-                _state.update { it.copy(live = live) }
-            },
-            onHumanRequest = { req ->
-                _state.update { it.copy(humanRequest = req) }
-            },
-            awaitSpeechCatchUp = awaitSpeechCatchUp,
-        )
+        // Conflated channel decouples real-time snapshot writes from AI turn progression
+        val saveChannel = Channel<ClocktowerTable>(Channel.CONFLATED)
         try {
-            val endTable = director.play(initial) { updated ->
-                latestCheckpoint = updated
-                persistTable(id, updated, customPrompt, limitName)
-                _state.update { it.copy(table = updated, finished = updated.game.isFinished) }
-            }
-            latestCheckpoint = endTable
-            persistTable(id, endTable, customPrompt, limitName)
-            _state.update {
-                it.copy(
-                    table = endTable,
-                    progress = null,
-                    live = null,
-                    humanRequest = null,
-                    running = false,
-                    finished = true,
+            coroutineScope {
+                val writerJob = launch(Dispatchers.IO) {
+                    for (snapshot in saveChannel) {
+                        runCatching {
+                            persistTable(id, snapshot, customPrompt, limitName)
+                        }
+                    }
+                }
+                val director = ClocktowerDirector(
+                    agents = agents,
+                    random = random,
+                    clock = clock,
+                    pacing = pacing,
+                    customPrompt = customPrompt,
+                    controls = liveControls,
+                    storytellerAi = if (initial.game.humanStoryteller) storytellerAi else null,
+                    isDuskPauseEnabled = isDuskPauseEnabled,
+                    onProgress = { progress ->
+                        _state.update { it.copy(progress = progress) }
+                    },
+                    onTranscript = { t ->
+                        latestCheckpoint = t
+                        _state.update { it.copy(table = t) }
+                        saveChannel.trySend(t)
+                    },
+                    onLive = { live ->
+                        _state.update { it.copy(live = live) }
+                    },
+                    onHumanRequest = { req ->
+                        _state.update { it.copy(humanRequest = req) }
+                    },
+                    awaitSpeechCatchUp = awaitSpeechCatchUp,
                 )
+                val endTable = director.play(initial) { updated ->
+                    latestCheckpoint = updated
+                    _state.update { it.copy(table = updated, finished = updated.game.isFinished) }
+                    saveChannel.trySend(updated)
+                }
+                latestCheckpoint = endTable
+                saveChannel.close()
+                writerJob.join()
+                if (lastSavedTable !== endTable) {
+                    persistTable(id, endTable, customPrompt, limitName)
+                }
+                _state.update {
+                    it.copy(
+                        table = endTable,
+                        progress = null,
+                        live = null,
+                        humanRequest = null,
+                        running = false,
+                        finished = true,
+                    )
+                }
             }
         } catch (ce: CancellationException) {
+            saveChannel.close()
             withContext(NonCancellable) {
                 runCatching {
                     saveMutex.withLock {
@@ -267,6 +289,7 @@ class ClocktowerController(
             _state.update { it.copy(running = false, live = null, humanRequest = null) }
             throw ce
         } catch (t: Throwable) {
+            saveChannel.close()
             runCatching {
                 persistTable(id, latestCheckpoint, customPrompt, limitName)
             }

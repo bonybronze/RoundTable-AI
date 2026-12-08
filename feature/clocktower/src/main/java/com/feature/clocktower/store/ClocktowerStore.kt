@@ -12,6 +12,8 @@ import androidx.room.Room
 import androidx.room.RoomDatabase
 import com.feature.clocktower.engine.ClocktowerSnapshot
 import com.feature.clocktower.engine.ClocktowerTable
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 
@@ -109,13 +111,17 @@ class ClocktowerStore(context: Context) : ClocktowerGameStore {
         limitName: String,
         thinkingOff: Set<Int>,
     ) {
-        val snap = ClocktowerSnapshot(
-            table = table,
-            customPrompt = customPrompt,
-            limitName = limitName,
-            thinkingOff = thinkingOff,
-            hasHuman = table.game.players.any { it.isHuman },
-        )
+        val hasHuman = table.game.players.any { it.isHuman }
+        val encoded = withContext(Dispatchers.Default) {
+            val snap = ClocktowerSnapshot(
+                table = table,
+                customPrompt = customPrompt,
+                limitName = limitName,
+                thinkingOff = thinkingOff,
+                hasHuman = hasHuman,
+            )
+            json.encodeToString(snap)
+        }
         dao.upsert(
             ClocktowerGameEntity(
                 id = id,
@@ -126,15 +132,17 @@ class ClocktowerStore(context: Context) : ClocktowerGameStore {
                 phase = table.game.phase.name,
                 winner = table.game.winner?.name,
                 playerCount = table.game.players.size,
-                withHuman = snap.hasHuman,
-                snapshot = json.encodeToString(snap),
+                withHuman = hasHuman,
+                snapshot = encoded,
             ),
         )
     }
 
     override suspend fun load(id: String): ClocktowerSnapshot? {
         val entity = dao.byId(id) ?: return null
-        return runCatching { json.decodeFromString<ClocktowerSnapshot>(entity.snapshot) }.getOrNull()
+        return withContext(Dispatchers.Default) {
+            runCatching { json.decodeFromString<ClocktowerSnapshot>(entity.snapshot) }.getOrNull()
+        }
     }
 
     override suspend fun summaries(): List<ClocktowerGameSummary> = dao.summaries()

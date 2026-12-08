@@ -127,6 +127,7 @@ class ClocktowerViewModel(application: Application) : AndroidViewModel(applicati
         agentsFor = ::buildSeatAgent,
         awaitSpeechCatchUp = { t -> speechPlayer.awaitCaughtUp(t.transcript.size) },
         storytellerAi = humanSeatAi,
+        isDuskPauseEnabled = { speechPlayer.autoSpeak.value },
     )
     val state: StateFlow<ClocktowerUiState> = controller.state
     val retryPrompt: StateFlow<TableRetryPrompt?> = controller.retryCoordinator.prompt

@@ -13,6 +13,7 @@ import com.feature.clocktower.game.ClocktowerPlayer
 import com.feature.clocktower.game.ClocktowerRole
 import com.feature.clocktower.game.ClocktowerScript
 import com.feature.clocktower.game.ClocktowerSetupRules
+import com.feature.clocktower.game.ClocktowerWhisperCheckpoint
 import com.feature.clocktower.game.ClocktowerWinner
 import com.feature.clocktower.prompt.ClocktowerPrompt
 import com.feature.clocktower.route.buildClocktowerReviewScriptRoles
@@ -3202,7 +3203,10 @@ class ClocktowerDirectorTest {
         val c2 = ClocktowerController(store, { dummyAgents.getValue(it.seat) }, Random(1), pacing = TablePacing(TableTurnLimit.FAST), storytellerAi = stAi)
         val job2 = launch { try { c2.resume("g-night") } catch (_: CancellationException) {} }
         withTimeout(10_000) {
-            while ("first_minion_6" !in store.load("g-night")?.table?.game?.nightCompletedKeys.orEmpty()) {
+            while (store.load("g-night")?.table?.transcript?.any {
+                    it.seat == 6 && it.kind == ClocktowerMsgKind.NIGHT_SECRET && it.text.contains("爪牙互认")
+                } != true
+            ) {
                 delay(5)
             }
         }
@@ -3331,5 +3335,381 @@ class ClocktowerDirectorTest {
 
         assertTrue("重进第1轮未结束密室时不应再重复发第1轮私聊邀约", invitePromptsAfter.isEmpty())
         assertEquals("应从第1轮被中断的第2位（2号）起继续说完剩余3句密室发言（2, 1, 2）", listOf(2, 1, 2), room1SpeakersAfter)
+    }
+
+    @Test
+    fun `首夜并发唤醒独立信息角色且侍女与数学家严格在并发波之后结算`() = runBlocking {
+        val players = listOf(
+            ClocktowerPlayer(1, "f1", "1号", trueRole = ClocktowerRole.FORTUNE_TELLER),
+            ClocktowerPlayer(2, "f2", "2号", trueRole = ClocktowerRole.DREAMER),
+            ClocktowerPlayer(3, "f3", "3号", trueRole = ClocktowerRole.BUTLER),
+            ClocktowerPlayer(4, "f4", "4号", trueRole = ClocktowerRole.SEAMSTRESS),
+            ClocktowerPlayer(5, "f5", "5号", trueRole = ClocktowerRole.CHAMBERMAID),
+            ClocktowerPlayer(6, "f6", "6号", trueRole = ClocktowerRole.MATHEMATICIAN),
+            ClocktowerPlayer(7, "f7", "7号", trueRole = ClocktowerRole.IMP),
+        )
+        val parallelInFlight = AtomicInteger(0)
+        val maxParallelInFlight = AtomicInteger(0)
+        val finishedOrder = Collections.synchronizedList(mutableListOf<Int>())
+
+        val agents = players.associate { p ->
+            p.seat to ClocktowerSeatAgent(
+                p.friendId,
+                "mock",
+                false,
+                object : IAI {
+                    override var brandName = "AI"
+                    override var company = "AI"
+                    override var modelSet = mutableSetOf<String>()
+                    override val supportsJsonMode = true
+                    override suspend fun requestModel() = Unit
+                    @Suppress("DEPRECATION")
+                    override suspend fun chat(message: String, model: String) = ""
+                    override suspend fun chat(
+                        messages: List<ChatMessage>, model: String, systemPrompt: String?,
+                        enableThinking: Boolean, jsonMode: Boolean, webSearch: Boolean,
+                    ): String {
+                        val sys = systemPrompt.orEmpty()
+                        if (p.seat in 1..4) {
+                            val now = parallelInFlight.incrementAndGet()
+                            while (true) {
+                                val prev = maxParallelInFlight.get()
+                                if (now <= prev || maxParallelInFlight.compareAndSet(prev, now)) break
+                            }
+                            delay(60L)
+                            parallelInFlight.decrementAndGet()
+                        }
+                        finishedOrder += p.seat
+                        return when {
+                            sys.contains("first") -> """{"first":1,"second":2,"reason":"查验"}"""
+                            else -> """{"target":1,"reason":"选1"}"""
+                        }
+                    }
+                    override fun chatStream(
+                        messages: List<ChatMessage>, model: String, systemPrompt: String?,
+                        enableThinking: Boolean, jsonMode: Boolean, webSearch: Boolean,
+                    ): Flow<ChatDelta> = flow {
+                        emit(ChatDelta(content = chat(messages, model, systemPrompt, enableThinking, jsonMode, webSearch)))
+                    }
+                },
+            )
+        }
+
+        val initial = ClocktowerTable(
+            game = ClocktowerGame(
+                day = 1,
+                phase = ClocktowerPhase.FIRST_NIGHT,
+                players = players,
+                script = ClocktowerScript.SECTS_AND_VIOLETS,
+                nightProgressStep = 5,
+            ),
+        )
+        var afterFirstNight: ClocktowerTable? = null
+        val director = ClocktowerDirector(
+            agents = agents,
+            random = Random(1),
+            pacing = TablePacing(TableTurnLimit.FAST),
+            streamIntervalMs = 0L,
+            duskPauseMs = 0L,
+        )
+        val job = launch {
+            director.play(initial) { updated ->
+                if (afterFirstNight == null && updated.game.phase != ClocktowerPhase.FIRST_NIGHT) {
+                    afterFirstNight = updated
+                    throw CancellationException("stop after first night")
+                }
+            }
+        }
+        try {
+            job.join()
+        } catch (_: CancellationException) {
+        }
+
+        assertTrue("独立夜醒角色（占卜师/筑梦师/管家/女裁缝）应并发执行，实际最大并发=${maxParallelInFlight.get()}", maxParallelInFlight.get() >= 2)
+        val chambermaidIdx = finishedOrder.indexOf(5)
+        assertTrue("侍女必须被唤醒执行", chambermaidIdx >= 0)
+        for (s in listOf(1, 2, 3, 4)) {
+            assertTrue("侍女(5号)必须在独立并发角色 ${s}号之后唤醒", chambermaidIdx > finishedOrder.indexOf(s))
+        }
+        val finalGame = afterFirstNight!!.game
+        assertTrue(finalGame.player(1).registeredWokeTonight)
+        assertTrue(finalGame.player(2).registeredWokeTonight)
+        assertTrue(finalGame.player(3).registeredWokeTonight)
+        assertTrue(finalGame.player(4).registeredWokeTonight)
+        assertNotNull(finalGame.player(3).butlerMasterSeat)
+    }
+
+    @Test
+    fun `密室第3人双方互选不同人时并发确认且轻量决策关闭深度思考`() = runBlocking {
+        val players = listOf(
+            ClocktowerPlayer(1, "f1", "1号", trueRole = ClocktowerRole.WASHERWOMAN),
+            ClocktowerPlayer(2, "f2", "2号", trueRole = ClocktowerRole.EMPATH),
+            ClocktowerPlayer(3, "f3", "3号", trueRole = ClocktowerRole.CHEF),
+            ClocktowerPlayer(4, "f4", "4号", trueRole = ClocktowerRole.SOLDIER),
+            ClocktowerPlayer(5, "f5", "5号", trueRole = ClocktowerRole.IMP),
+        )
+        val confirmInFlight = AtomicInteger(0)
+        val maxConfirmConcurrent = AtomicInteger(0)
+        val whisperDecisionThinkings = Collections.synchronizedList(mutableListOf<Pair<String, Boolean>>())
+
+        val agents = players.associate { p ->
+            p.seat to ClocktowerSeatAgent(
+                p.friendId,
+                "mock",
+                true,
+                object : IAI {
+                    override var brandName = "AI"
+                    override var company = "AI"
+                    override var modelSet = mutableSetOf<String>()
+                    override val supportsJsonMode = true
+                    override suspend fun requestModel() = Unit
+                    @Suppress("DEPRECATION")
+                    override suspend fun chat(message: String, model: String) = ""
+                    override suspend fun chat(
+                        messages: List<ChatMessage>, model: String, systemPrompt: String?,
+                        enableThinking: Boolean, jsonMode: Boolean, webSearch: Boolean,
+                    ): String {
+                        val sys = systemPrompt.orEmpty()
+                        val userMsg = messages.lastOrNull()?.content.orEmpty()
+                        val combined = "$sys\n$userMsg"
+                        return when {
+                            combined.contains("进入自由私聊阶段") -> {
+                                whisperDecisionThinkings += "invite" to enableThinking
+                                when (p.seat) {
+                                    1 -> """{"target":2,"reason":"找2"}"""
+                                    2 -> """{"target":1,"reason":"找1"}"""
+                                    else -> """{"target":null,"reason":"略"}"""
+                                }
+                            }
+                            combined.contains("再拉第 3 位玩家") -> {
+                                whisperDecisionThinkings += "thirdPick" to enableThinking
+                                when (p.seat) {
+                                    1 -> """{"target":3,"reason":"拉3"}"""
+                                    2 -> """{"target":4,"reason":"拉4"}"""
+                                    else -> """{"target":null,"reason":"略"}"""
+                                }
+                            }
+                            combined.contains("提议邀请") -> {
+                                whisperDecisionThinkings += "partnerConfirm" to enableThinking
+                                val now = confirmInFlight.incrementAndGet()
+                                while (true) {
+                                    val prev = maxConfirmConcurrent.get()
+                                    if (now <= prev || maxConfirmConcurrent.compareAndSet(prev, now)) break
+                                }
+                                delay(60L)
+                                confirmInFlight.decrementAndGet()
+                                """{"accept":true,"reason":"同意"}"""
+                            }
+                            combined.contains("一致同意邀请你加入") -> {
+                                whisperDecisionThinkings += "thirdAccept" to enableThinking
+                                """{"accept":true,"reason":"加入"}"""
+                            }
+                            else -> """{"target":null,"reason":"略"}"""
+                        }
+                    }
+                    override fun chatStream(
+                        messages: List<ChatMessage>, model: String, systemPrompt: String?,
+                        enableThinking: Boolean, jsonMode: Boolean, webSearch: Boolean,
+                    ): Flow<ChatDelta> = flow {
+                        val text = chat(messages, model, systemPrompt, enableThinking, jsonMode, webSearch)
+                        emit(ChatDelta(content = text.ifBlank { "私聊发言。" }))
+                    }
+                },
+            )
+        }
+
+        val initial = ClocktowerTable(game = ClocktowerGame(day = 1, phase = ClocktowerPhase.DAY_WHISPER, players = players))
+        var afterWhisper: ClocktowerTable? = null
+        val director = ClocktowerDirector(
+            agents = agents,
+            random = Random(1),
+            pacing = TablePacing(TableTurnLimit.FAST),
+            streamIntervalMs = 0L,
+            duskPauseMs = 0L,
+            whisperMaxRounds = 1,
+        )
+        val job = launch {
+            director.play(initial) { updated ->
+                if (afterWhisper == null && updated.game.phase != ClocktowerPhase.DAY_WHISPER) {
+                    afterWhisper = updated
+                    throw CancellationException("stop after whisper")
+                }
+            }
+        }
+        try {
+            job.join()
+        } catch (_: CancellationException) {
+        }
+
+        assertTrue("同房间两人各自提议不同第3人时应并发向同伴确认，最大并发=${maxConfirmConcurrent.get()}", maxConfirmConcurrent.get() >= 2)
+        val rooms = afterWhisper!!.game.whisperRoomsToday
+        assertEquals(listOf(listOf(1, 2, 3)), rooms)
+        assertTrue("私聊阶段所有轻量决策（邀约/第3人/确认/加入）都应自动关闭深度思考", whisperDecisionThinkings.isNotEmpty() && whisperDecisionThinkings.none { it.second })
+    }
+
+    @Test
+    fun `中断恢复未完结密室时activeRooms过滤掉已满轮次的密室避免UI闪现`() = runBlocking {
+        val players = listOf(
+            ClocktowerPlayer(1, "f1", "1号", trueRole = ClocktowerRole.WASHERWOMAN),
+            ClocktowerPlayer(2, "f2", "2号", trueRole = ClocktowerRole.EMPATH),
+            ClocktowerPlayer(3, "f3", "3号", trueRole = ClocktowerRole.CHEF),
+            ClocktowerPlayer(4, "f4", "4号", trueRole = ClocktowerRole.SOLDIER),
+            ClocktowerPlayer(5, "f5", "5号", trueRole = ClocktowerRole.IMP),
+        )
+        val spokenInRoom34 = Collections.synchronizedList(mutableListOf<Int>())
+        val agents = players.associate { p ->
+            p.seat to ClocktowerSeatAgent(
+                p.friendId,
+                "mock",
+                false,
+                object : IAI {
+                    override var brandName = "AI"
+                    override var company = "AI"
+                    override var modelSet = mutableSetOf<String>()
+                    override val supportsJsonMode = true
+                    override suspend fun requestModel() = Unit
+                    @Suppress("DEPRECATION")
+                    override suspend fun chat(message: String, model: String) = """{"target":null,"reason":"略"}"""
+                    override suspend fun chat(
+                        messages: List<ChatMessage>, model: String, systemPrompt: String?,
+                        enableThinking: Boolean, jsonMode: Boolean, webSearch: Boolean,
+                    ): String = """{"target":null,"reason":"略"}"""
+                    override fun chatStream(
+                        messages: List<ChatMessage>, model: String, systemPrompt: String?,
+                        enableThinking: Boolean, jsonMode: Boolean, webSearch: Boolean,
+                    ): Flow<ChatDelta> = flow {
+                        spokenInRoom34 += p.seat
+                        emit(ChatDelta(content = "${p.seat}号续聊。"))
+                    }
+                },
+            )
+        }
+        val cp = ClocktowerWhisperCheckpoint(
+            round = 1,
+            activeRooms = listOf(listOf(1, 2), listOf(3, 4)),
+            roomTurnsDone = mapOf("1-2" to 4, "3-4" to 0),
+        )
+        val initial = ClocktowerTable(
+            game = ClocktowerGame(day = 1, phase = ClocktowerPhase.DAY_WHISPER, players = players, whisperCheckpoint = cp),
+        )
+        val emittedActiveRooms = Collections.synchronizedList(mutableListOf<List<List<Int>>>())
+        val director = ClocktowerDirector(
+            agents = agents,
+            random = Random(1),
+            pacing = TablePacing(TableTurnLimit.FAST),
+            streamIntervalMs = 0L,
+            duskPauseMs = 0L,
+            whisperMaxRounds = 1,
+            onProgress = { prog ->
+                if (prog.phase == ClocktowerPhase.DAY_WHISPER) {
+                    emittedActiveRooms += prog.activeRooms
+                }
+            },
+        )
+        val job = launch {
+            director.play(initial) { updated ->
+                if (updated.game.phase != ClocktowerPhase.DAY_WHISPER) {
+                    throw CancellationException("stop")
+                }
+            }
+        }
+        try {
+            job.join()
+        } catch (_: CancellationException) {
+        }
+
+        assertTrue(
+            "已满轮次的 [1,2] 密室不得出现在恢复后的 activeRooms 中，实际=$emittedActiveRooms",
+            emittedActiveRooms.all { snapshot -> snapshot.none { it == listOf(1, 2) } },
+        )
+        assertEquals("仅未完成的 [3,4] 密室按顺序说完 4 句", listOf(3, 4, 3, 4), spokenInRoom34)
+    }
+
+    @Test
+    fun `askFreeText在批内触发nudgeThinking后对后续发言自动降级关闭深度思考`() = runBlocking {
+        // 12人构成6组并发私聊密室（window = 5），前5组并发、第6组排队等候
+        val players = (1..12).map { seat ->
+            val role = if (seat == 12) ClocktowerRole.IMP else ClocktowerRole.WASHERWOMAN
+            ClocktowerPlayer(seat, "f$seat", "${seat}号", trueRole = role)
+        }
+        val pacing = TablePacing(TableTurnLimit.STANDARD)
+        val firstWaveReadyCount = AtomicInteger(0)
+        val fiveWavesStarted = CompletableDeferred<Unit>()
+        val releaseFirstWave = CompletableDeferred<Unit>()
+        val speechThinkings = Collections.synchronizedMap(mutableMapOf<Int, Boolean>())
+
+        val agents = players.associate { p ->
+            p.seat to ClocktowerSeatAgent(
+                p.friendId,
+                "mock",
+                true,
+                object : IAI {
+                    override var brandName = "AI"
+                    override var company = "AI"
+                    override var modelSet = mutableSetOf<String>()
+                    override val supportsJsonMode = true
+                    override suspend fun requestModel() = Unit
+                    @Suppress("DEPRECATION")
+                    override suspend fun chat(message: String, model: String) = ""
+                    override suspend fun chat(
+                        messages: List<ChatMessage>, model: String, systemPrompt: String?,
+                        enableThinking: Boolean, jsonMode: Boolean, webSearch: Boolean,
+                    ): String = """{"target":null,"reason":"略"}"""
+                    override fun chatStream(
+                        messages: List<ChatMessage>, model: String, systemPrompt: String?,
+                        enableThinking: Boolean, jsonMode: Boolean, webSearch: Boolean,
+                    ): Flow<ChatDelta> = flow {
+                        speechThinkings.putIfAbsent(p.seat, enableThinking)
+                        if (p.seat in setOf(1, 3, 5, 7, 9)) {
+                            if (firstWaveReadyCount.incrementAndGet() >= 5) {
+                                fiveWavesStarted.complete(Unit)
+                            }
+                            releaseFirstWave.await()
+                        }
+                        emit(ChatDelta(content = "${p.seat}号密室发言。"))
+                    }
+                },
+            )
+        }
+        val activeRooms = listOf(
+            listOf(1, 2), listOf(3, 4), listOf(5, 6), listOf(7, 8), listOf(9, 10), listOf(11, 12),
+        )
+        val initial = ClocktowerTable(
+            game = ClocktowerGame(
+                day = 1,
+                phase = ClocktowerPhase.DAY_WHISPER,
+                players = players,
+                whisperCheckpoint = ClocktowerWhisperCheckpoint(round = 1, activeRooms = activeRooms),
+            ),
+        )
+        val director = ClocktowerDirector(
+            agents = agents,
+            random = Random(1),
+            pacing = pacing,
+            streamIntervalMs = 0L,
+            duskPauseMs = 0L,
+            whisperMaxRounds = 1,
+        )
+        val job = launch {
+            director.play(initial) { updated ->
+                if (updated.game.phase != ClocktowerPhase.DAY_WHISPER) {
+                    throw CancellationException("stop")
+                }
+            }
+        }
+        fiveWavesStarted.await()
+        // 第1波占满 window=5 后手动催促，再释放房间；仍在排队的第6组（11/12号）入场时应因 batchNudged 关闭深度思考
+        pacing.nudge()
+        releaseFirstWave.complete(Unit)
+        withTimeout(10_000L) {
+            while (11 !in speechThinkings) {
+                delay(10L)
+            }
+        }
+        job.cancel()
+        job.join()
+
+        assertEquals("批内首批发言尚未触发催促时保持开启深度思考", true, speechThinkings[1])
+        assertEquals("触发 nudge 后同批排队入场的第6组发言应自动关闭深度思考", false, speechThinkings[11])
     }
 }
