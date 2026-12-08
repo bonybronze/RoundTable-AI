@@ -571,16 +571,39 @@ class ClocktowerDirector(
         val realDemon = table.game.players.firstOrNull { it.trulyAlive && it.isDemon }
         if (table.game.nightProgressStep < 3) {
             table.game.alivePlayers.firstOrNull { it.trueRole == ClocktowerRole.LUNATIC && !it.registeredWokeTonight }?.let { lunatic ->
-                val targets = table.game.alivePlayers.map { it.seat }
-                if (targets.isNotEmpty()) {
-                    val chosen = askSeatTarget(table, lunatic.seat, targets, false, "第 $day 夜【${lunatic.apparentRole.zhName}】选择今晚行动目标。") {
+                val canWakeLunatic = lunatic.apparentRole != ClocktowerRole.ZOMBUUL || table.game.nobodyDiedToday
+                val rawTargets = table.game.alivePlayers.map { it.seat }
+                val targets = if (lunatic.apparentRole == ClocktowerRole.IMP) {
+                    rawTargets
+                } else {
+                    rawTargets.filter { it != lunatic.seat }.ifEmpty { rawTargets }
+                }
+                if (canWakeLunatic && targets.isNotEmpty()) {
+                    val allowPass = lunatic.apparentRole == ClocktowerRole.PO
+                    val actionDesc = if (allowPass) {
+                        "第 $day 夜【珀】选择今晚杀 1 名玩家，或填 null 放弃杀人进行蓄力。"
+                    } else {
+                        "第 $day 夜【${lunatic.apparentRole.zhName}】选择今晚行动目标。"
+                    }
+                    val chosen = askSeatTarget(table, lunatic.seat, targets, allowPass, actionDesc) {
                         ClocktowerHumanRequest.NightTarget(lunatic.seat, day, ClocktowerPhase.OTHER_NIGHT, lunatic.apparentRole, "${lunatic.apparentRole.zhName}：选择今晚击杀目标", targets)
                     }
-                    val t = chosen.value ?: targets.random(random)
-                    table = table.copy(game = table.game.markWokeTonight(lunatic.seat).copy(lunaticLastTargets = listOf(t)))
-                        .appendSecret(lunatic.seat, "【第 $day 夜·${lunatic.apparentRole.zhName}】你今晚选择了 $t 号。", chosen.reasoning, chosen.usage)
-                    realDemon?.let {
-                        table = table.appendSecret(it.seat, "【疯子动向】第 $day 夜疯子 ${lunatic.seat}号选择了 $t 号。")
+                    val t = chosen.value ?: if (allowPass) null else targets.random(random)
+                    val updatedGame = table.game.markWokeTonight(lunatic.seat).copy(lunaticLastTargets = listOfNotNull(t))
+                    table = if (t != null) {
+                        var next = table.copy(game = updatedGame)
+                            .appendSecret(lunatic.seat, "【第 $day 夜·${lunatic.apparentRole.zhName}】你今晚选择了 $t 号。", chosen.reasoning, chosen.usage)
+                        realDemon?.let {
+                            next = next.appendSecret(it.seat, "【疯子动向】第 $day 夜疯子 ${lunatic.seat}号选择了 $t 号。")
+                        }
+                        next
+                    } else {
+                        var next = table.copy(game = updatedGame)
+                            .appendSecret(lunatic.seat, "【第 $day 夜·珀】你今晚选择了放弃击杀进行蓄力。", chosen.reasoning, chosen.usage)
+                        realDemon?.let {
+                            next = next.appendSecret(it.seat, "【疯子动向】第 $day 夜疯子 ${lunatic.seat}号选择了蓄力（未选目标）。")
+                        }
+                        next
                     }
                     onTranscript(table)
                 }

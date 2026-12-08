@@ -184,6 +184,31 @@ data class ClocktowerGame(
     fun player(seat: Int): ClocktowerPlayer = players.first { it.seat == seat }
     fun findPlayer(seat: Int): ClocktowerPlayer? = players.firstOrNull { it.seat == seat }
 
+    /** 局中换人时同步更新玩家身份资料与已有密信中的对应旧称呼，避免后续混名或认错队友。 */
+    fun swapSeatIdentity(
+        seat: Int,
+        friendId: String,
+        name: String,
+        avatarPath: String?,
+    ): ClocktowerGame {
+        val oldName = findPlayer(seat)?.name.orEmpty()
+        val updatedPlayers = players.map { p ->
+            if (p.seat == seat) p.copy(friendId = friendId, name = name, avatarPath = avatarPath) else p
+        }
+        val updatedHints = if (oldName.isBlank() || oldName == name) {
+            storyHints
+        } else {
+            storyHints.mapValues { (_, list) ->
+                list.map { msg ->
+                    msg.replace("${seat}号「$oldName」", "${seat}号「$name」")
+                        .replace("${seat}号 $oldName", "${seat}号 $name")
+                        .replace("${seat}号$oldName", "${seat}号$name")
+                }
+            }
+        }
+        return copy(players = updatedPlayers, storyHints = updatedHints)
+    }
+
     fun isSoberAndHealthy(seat: Int): Boolean =
         findPlayer(seat)?.let { !it.isDrunkOrPoisoned } ?: false
 

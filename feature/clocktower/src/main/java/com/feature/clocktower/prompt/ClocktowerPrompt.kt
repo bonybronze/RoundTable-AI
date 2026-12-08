@@ -38,7 +38,16 @@ object ClocktowerPrompt {
             appendLine("你的座位：${me.seat} 号「${me.name}」。")
             appendLine("你的身份：【${role.zhName}（${role.enName}）】，所属阵营：${if (me.isEvil && !role.team.isEvil) "邪恶阵营（已转变）" else role.team.label}。")
             appendLine("技能效果：${role.abilitySummary}")
-            appendLine("当前生存状态：${if (me.alive) "存活（每天可正常投票与发起提名）" else if (me.ghostVoteUsed) "已死亡（幽灵票已用完，不能发起提名，但仍可参与私聊、公聊，且仍可能被存活玩家再次提名处决）" else "已死亡（保留本局唯一 1 枚幽灵票，不能发起提名，但仍可参与私聊、公聊，且仍可能被存活玩家再次提名处决）"}。")
+            val lifeStatus = when {
+                me.alive -> "存活（每天可正常投票与发起提名）"
+                me.zombuulPseudoDead -> "已进入【僵怖】首次假死状态（对外看似已死亡：不能发起提名，投票将消耗唯一幽灵票，仍可参与私聊与公聊；但你真身仍在隐蔽存活，只要白天无人死亡的夜晚仍可继续杀人）"
+                me.ghostVoteUsed -> "已死亡（幽灵票已用完，不能发起提名，但仍可参与私聊、公聊，且仍可能被存活玩家再次提名处决）"
+                else -> "已死亡（保留本局唯一 1 枚幽灵票，不能发起提名，但仍可参与私聊、公聊，且仍可能被存活玩家再次提名处决）"
+            }
+            appendLine("当前生存状态：$lifeStatus。")
+            if (!me.isDemon && (me.slayerUsed || me.foolUsed || me.virginUsed || me.abilityUsed)) {
+                appendLine("技能使用状态：你的每局限一次技能已消耗完毕，请勿再规划发动或自称尚未用过该技能。")
+            }
             appendLine()
             val thinksEvil = role.team.isEvil || me.isEvil
             appendLine("【你的阵营胜负目标】")
@@ -86,6 +95,7 @@ object ClocktowerPrompt {
                 appendLine("- 梦陨春宵重点：【涡流】在场时全部镇民获得假信息且无人处决即邪恶胜；【诺-达鲺】毒害相邻镇民；【洗脑师】与【畸形秀演员】涉及疯狂伪装；角色可被【麻脸巫婆】【哲学家】【舞蛇人】改变。")
             }
             appendLine("- 干扰机制：中毒或醉酒的玩家能力失效或获得错误信息（酒鬼/疯子自身不知真实处境）。")
+            appendLine("- 隐私边界：未进入他人私聊密室时绝不可能听见其中对话，只有对方亲口公开或转述后你才知情，切勿声称自己“亲耳听见”他人私聊。")
             if (game.cerenovusTargetSeat == seat && game.cerenovusMadRole != null) {
                 appendLine("- 【紧急疯狂提示】你昨晚被【洗脑师】洗脑，今天必须「疯狂」伪装声称自己是【${game.cerenovusMadRole.zhName}】，否则说书人可能将你处决！")
             }
@@ -136,17 +146,32 @@ object ClocktowerPrompt {
      * 严格按 [TableVisibility.visibleTo] 过滤历史消息，确保私聊与说书人密信绝不串台泄漏。
      */
     fun buildConversation(table: ClocktowerTable, seat: Int, taskPrompt: String): List<ChatMessage> {
-        val visible = table.transcriptFor(seat).takeLast(36)
+        val allVisible = table.transcriptFor(seat)
+        val visible = allVisible.takeLast(36)
+        // 长对局中将早期的个人夜间密信与自身行动记录固定保留，避免滑出最近 36 条窗口导致“失忆”或编造目标
+        val earlierSecrets = allVisible
+            .dropLast(visible.size)
+            .filter { it.kind == ClocktowerMsgKind.NIGHT_SECRET }
+            .takeLast(12)
         val me = table.game.player(seat)
         val historyText = if (visible.isEmpty()) {
             "（暂无前序公开或私密对话记录）"
         } else {
             visible.joinToString("\n") { msg -> formatMsgForContext(table, msg) }
         }
+        val secretPinBlock = if (earlierSecrets.isNotEmpty()) {
+            buildString {
+                appendLine("【你早期的个人夜间密信与行动备忘（永久保留，切勿遗忘）】")
+                earlierSecrets.forEach { appendLine(formatMsgForContext(table, it)) }
+                appendLine()
+            }
+        } else {
+            ""
+        }
         return listOf(
             ChatMessage.user(
                 """
-                【你截至目前亲眼看到与听到的牌桌记录（已严格过滤他人私聊）】
+                $secretPinBlock【你截至目前亲眼看到与听到的牌桌记录（已严格过滤他人私聊）】
                 $historyText
 
                 【当前轮到你的行动要求】

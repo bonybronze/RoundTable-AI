@@ -2610,4 +2610,76 @@ class ClocktowerDirectorTest {
             assertFalse("点击结束提名后不应继续询问 4号 与 5号", 4 in askedSeats || 5 in askedSeats)
         }
     }
+
+    @Test
+    fun `自认僵怖的疯子在白天有人死亡的夜晚不会被唤醒`() = runBlocking {
+        val players = listOf(
+            ClocktowerPlayer(1, "f1", "P1", trueRole = ClocktowerRole.MASTERMIND),
+            ClocktowerPlayer(2, "f2", "P2", trueRole = ClocktowerRole.ZOMBUUL),
+            ClocktowerPlayer(3, "f3", "P3", trueRole = ClocktowerRole.PROFESSOR),
+            ClocktowerPlayer(4, "f4", "P4", trueRole = ClocktowerRole.LUNATIC, apparentRole = ClocktowerRole.ZOMBUUL),
+            ClocktowerPlayer(5, "f5", "P5", trueRole = ClocktowerRole.PACIFIST),
+        )
+        val nightWokenSeats = mutableListOf<Int>()
+        val agents = players.associate { p ->
+            p.seat to ClocktowerSeatAgent(
+                p.friendId,
+                "mock",
+                false,
+                object : IAI {
+                    override var brandName = "AI"
+                    override var company = "AI"
+                    override var modelSet = mutableSetOf<String>()
+                    override val supportsJsonMode = true
+                    override suspend fun requestModel() = Unit
+                    @Suppress("DEPRECATION")
+                    override suspend fun chat(message: String, model: String) = ""
+                    override suspend fun chat(
+                        messages: List<ChatMessage>, model: String, systemPrompt: String?,
+                        enableThinking: Boolean, jsonMode: Boolean, webSearch: Boolean,
+                    ): String {
+                        val sys = systemPrompt.orEmpty()
+                        if (!jsonMode && !sys.contains("【输出要求】")) return "${p.seat}号发言。"
+                        if (sys.contains("target")) {
+                            nightWokenSeats += p.seat
+                        }
+                        return """{"target":null,"reason":"略"}"""
+                    }
+                    override fun chatStream(
+                        messages: List<ChatMessage>, model: String, systemPrompt: String?,
+                        enableThinking: Boolean, jsonMode: Boolean, webSearch: Boolean,
+                    ): Flow<ChatDelta> = flow { emit(ChatDelta(content = chat(messages, model, systemPrompt, enableThinking, jsonMode, webSearch))) }
+                },
+            )
+        }
+        val game = ClocktowerGame(
+            day = 3,
+            phase = ClocktowerPhase.OTHER_NIGHT,
+            players = players,
+            script = ClocktowerScript.BAD_MOON_RISING,
+            nobodyDiedToday = false,
+        )
+        val director = ClocktowerDirector(
+            agents = agents,
+            random = Random(1),
+            pacing = TablePacing(TableTurnLimit.FAST),
+            streamIntervalMs = 0L,
+            duskPauseMs = 0L,
+        )
+        var afterNightTable: ClocktowerTable? = null
+        val job = launch {
+            director.play(ClocktowerTable(game = game)) { updated ->
+                if (updated.game.phase == ClocktowerPhase.DAY_WHISPER) {
+                    afterNightTable = updated
+                    throw CancellationException("stop after night 3")
+                }
+            }
+        }
+        try {
+            job.join()
+        } catch (_: Throwable) {
+        }
+        assertNotNull(afterNightTable)
+        assertFalse("白天有人死亡时，真僵怖(2)与假僵怖疯子(4)均不应在当夜被唤醒", 2 in nightWokenSeats || 4 in nightWokenSeats)
+    }
 }

@@ -876,4 +876,68 @@ class ClocktowerGrimoireTest {
         assertEquals(1, afterSweetheart.sweetheartTriggeredSeat)
         assertTrue(afterSweetheart.player(1).drunk)
     }
+
+    @Test
+    fun `换人同步更新密信称呼且提示词保留早期夜间密信与假死及限次状态`() {
+        val players = listOf(
+            ClocktowerPlayer(1, "f1", "澜汐", trueRole = ClocktowerRole.MASTERMIND),
+            ClocktowerPlayer(2, "f2", "涂涂", trueRole = ClocktowerRole.ZOMBUUL, alive = false, zombuulPseudoDead = true),
+            ClocktowerPlayer(3, "f3", "墨玄", trueRole = ClocktowerRole.PROFESSOR, abilityUsed = true),
+            ClocktowerPlayer(4, "f4", "月汐", trueRole = ClocktowerRole.LUNATIC, apparentRole = ClocktowerRole.ZOMBUUL),
+            ClocktowerPlayer(5, "f5", "账本", trueRole = ClocktowerRole.PACIFIST),
+        )
+        val baseGame = ClocktowerGame(
+            day = 5,
+            phase = ClocktowerPhase.DAY_PUBLIC,
+            players = players,
+            script = ClocktowerScript.BAD_MOON_RISING,
+            storyHints = mapOf(
+                1 to listOf("【首夜·爪牙互认】你的恶魔是 2号「涂涂」。"),
+                2 to listOf("【首夜·恶魔密信】你的爪牙队友是：1号「澜汐」(主谋)。此外，4号「月汐」是【疯子】。"),
+            ),
+        )
+        val swappedGame = baseGame
+            .swapSeatIdentity(seat = 1, friendId = "f1_new", name = "哈基米", avatarPath = null)
+            .swapSeatIdentity(seat = 2, friendId = "f2_new", name = "大肥鱼", avatarPath = null)
+            .swapSeatIdentity(seat = 5, friendId = "f1", name = "澜汐", avatarPath = null)
+
+        assertEquals("【首夜·爪牙互认】你的恶魔是 2号「大肥鱼」。", swappedGame.storyHints[1]?.single())
+        assertTrue(swappedGame.storyHints[2]?.single()?.contains("1号「哈基米」") == true)
+
+        // 假死僵怖提示词明确包含假死状态
+        val zombuulSys = com.feature.clocktower.prompt.ClocktowerPrompt.buildSystemPrompt(swappedGame, 2)
+        assertTrue(zombuulSys.contains("首次假死状态") && zombuulSys.contains("真身仍在隐蔽存活"))
+
+        // 教授已用一次技能时在系统提示中显式提醒
+        val profSys = com.feature.clocktower.prompt.ClocktowerPrompt.buildSystemPrompt(swappedGame, 3)
+        assertTrue(profSys.contains("每局限一次技能已消耗完毕"))
+
+        // 超过 36 条历史后早期个人夜间密信仍固定保留在对话上下文中
+        val earlySecret = com.feature.clocktower.engine.ClocktowerMessage(
+            day = 3,
+            phase = ClocktowerPhase.OTHER_NIGHT,
+            seat = 3,
+            kind = com.feature.clocktower.engine.ClocktowerMsgKind.NIGHT_SECRET,
+            visibility = com.core.table.TableVisibility.Private(3),
+            text = "【第 3 夜·教授】你指定了 4 号，未产生复活。",
+        )
+        val fillerPublic = (1..42).map { i ->
+            com.feature.clocktower.engine.ClocktowerMessage(
+                day = 4,
+                phase = ClocktowerPhase.DAY_PUBLIC,
+                seat = (i % 5) + 1,
+                kind = com.feature.clocktower.engine.ClocktowerMsgKind.SPEECH,
+                visibility = com.core.table.TableVisibility.Public,
+                text = "第 $i 条公聊占位",
+            )
+        }
+        val table = com.feature.clocktower.engine.ClocktowerTable(
+            game = swappedGame,
+            transcript = listOf(earlySecret) + fillerPublic,
+        )
+        val conv = com.feature.clocktower.prompt.ClocktowerPrompt.buildConversation(table, 3, "请发言")
+        val promptText = conv.single().content
+        assertTrue("早期夜间密信即使超出 36 条也应保留", promptText.contains("【第 3 夜·教授】你指定了 4 号，未产生复活。"))
+        assertTrue("应包含最新公聊记录", promptText.contains("第 42 条公聊占位"))
+    }
 }

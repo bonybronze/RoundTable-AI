@@ -450,21 +450,16 @@ class ClocktowerViewModel(application: Application) : AndroidViewModel(applicati
                 return@launch
             }
 
-            val updatedPlayers = currentTable.game.players.map { p ->
-                if (p.seat == seat) {
-                    p.copy(
-                        friendId = targetFriend.id,
-                        name = targetFriend.name,
-                        avatarPath = targetFriend.avatarPath,
-                    )
-                } else {
-                    p
-                }
-            }
-            val newTable = currentTable.copy(game = currentTable.game.copy(players = updatedPlayers))
+            val updatedGame = currentTable.game.swapSeatIdentity(
+                seat = seat,
+                friendId = targetFriend.id,
+                name = targetFriend.name,
+                avatarPath = targetFriend.avatarPath,
+            )
+            val newTable = currentTable.copy(game = updatedGame)
             controller.pacing.resetSeat(seat)
             _seatThinking.update { it + (seat to targetFriend.thinkingEnabled) }
-            configureSeatVoicesByPlayers(updatedPlayers)
+            configureSeatVoicesByPlayers(updatedGame.players)
             speechPlayer.reset(newTable.transcript.size)
             try {
                 controller.swapSeatAndResume(newTable)
