@@ -27,7 +27,7 @@ object ClocktowerPrompt {
         val outsiders = scriptRoles.filter { it.team == ClocktowerTeam.OUTSIDER }.joinToString("、") { it.zhName }
         val minions = scriptRoles.filter { it.team == ClocktowerTeam.MINION }.joinToString("、") { it.zhName }
         val demons = scriptRoles.filter { it.team == ClocktowerTeam.DEMON }.joinToString("、") { it.zhName }
-        val teammates = if (me.isEvil) {
+        val teammates = if (me.isEvil && me.effectiveRole != ClocktowerRole.GOON) {
             game.players.filter { it.isEvil && it.seat != seat }
         } else {
             emptyList()
@@ -41,11 +41,16 @@ object ClocktowerPrompt {
             val lifeStatus = when {
                 me.alive -> "存活（每天可正常投票与发起提名）"
                 me.zombuulPseudoDead -> "已进入【僵怖】首次假死状态（对外看似已死亡：不能发起提名，投票将消耗唯一幽灵票，仍可参与私聊与公聊；但你真身仍在隐蔽存活，只要白天无人死亡的夜晚仍可继续杀人）"
+                me.vigormortisRetained && me.ghostVoteUsed -> "已死亡（幽灵票已用完，不能发起提名，但因【亡骨魔】能力保留了爪牙技能，夜晚仍可继续发动能力）"
+                me.vigormortisRetained -> "已死亡（保留唯一 1 枚幽灵票，不能发起提名，且因【亡骨魔】能力保留了爪牙技能，夜晚仍可继续发动能力）"
                 me.ghostVoteUsed -> "已死亡（幽灵票已用完，不能发起提名，但仍可参与私聊、公聊，且仍可能被存活玩家再次提名处决）"
                 else -> "已死亡（保留本局唯一 1 枚幽灵票，不能发起提名，但仍可参与私聊、公聊，且仍可能被存活玩家再次提名处决）"
             }
             appendLine("当前生存状态：$lifeStatus。")
-            if (!me.isDemon && (me.slayerUsed || me.foolUsed || me.virginUsed || me.abilityUsed)) {
+            if (me.philosopherOriginalRole != null) {
+                appendLine("技能使用状态：你的【哲学家】变身能力已触发，本局请持续以获得的【${role.zhName}】身份与技能参与行动。")
+            }
+            if (!me.isDemon && (me.slayerUsed || me.foolUsed || me.virginUsed || (me.abilityUsed && me.philosopherOriginalRole == null))) {
                 appendLine("技能使用状态：你的每局限一次技能已消耗完毕，请勿再规划发动或自称尚未用过该技能。")
             }
             appendLine()
@@ -103,7 +108,7 @@ object ClocktowerPrompt {
                 appendLine("- 【疯狂提醒】你是【畸形秀演员】，请伪装成镇民并避免公开「疯狂」声称自己是外来者，否则说书人随时可能将你当场处决。")
             }
 
-            if (me.isEvil) {
+            if (me.isEvil && me.effectiveRole != ClocktowerRole.GOON) {
                 appendLine()
                 appendLine("【邪恶阵营信息】")
                 if (teammates.isNotEmpty()) {
@@ -118,9 +123,10 @@ object ClocktowerPrompt {
 
             val hints = game.storyHints[seat].orEmpty()
             if (hints.isNotEmpty()) {
+                val retainedHints = if (hints.size <= 10) hints else (hints.take(2) + hints.takeLast(8)).distinct()
                 appendLine()
                 appendLine("【说书人给你的专属密信（仅你自己知晓）】")
-                hints.takeLast(6).forEach { appendLine("- $it") }
+                retainedHints.forEach { appendLine("- $it") }
             }
 
             if (!personaPrompt.isNullOrBlank()) {

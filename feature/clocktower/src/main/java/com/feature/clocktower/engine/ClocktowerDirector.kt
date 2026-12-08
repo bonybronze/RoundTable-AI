@@ -397,10 +397,21 @@ class ClocktowerDirector(
                 ClocktowerRole.WITCH,
                 ClocktowerRole.CERENOVUS,
             )
+            val philSecondaryUtilityDone = mutableSetOf<Int>()
             for (uRole in firstUtilityRoles) {
-                val actor = table.game.alivePlayers.firstOrNull { it.apparentRole == uRole && !it.registeredWokeTonight } ?: continue
-                table = runNightUtilityActor(table, actor, isFirstNight = true)
-                onTranscript(table)
+                val actors = table.game.alivePlayers.filter { p ->
+                    p.apparentRole == uRole && (
+                        !p.registeredWokeTonight ||
+                            (uRole != ClocktowerRole.PHILOSOPHER && p.philosopherOriginalRole != null && p.seat !in philSecondaryUtilityDone)
+                        )
+                }
+                for (actor in actors) {
+                    if (actor.philosopherOriginalRole != null && uRole != ClocktowerRole.PHILOSOPHER) {
+                        philSecondaryUtilityDone += actor.seat
+                    }
+                    table = runNightUtilityActor(table, actor, isFirstNight = true)
+                    onTranscript(table)
+                }
             }
             table = table.copy(game = table.game.copy(nightProgressStep = 4))
             onTranscript(table)
@@ -462,24 +473,27 @@ class ClocktowerDirector(
                 ClocktowerRole.MATHEMATICIAN,
             )
             for ((idx, role) in firstNightRoles.withIndex()) {
-                val actor = table.game.alivePlayers.firstOrNull { p ->
+                val actors = table.game.alivePlayers.filter { p ->
                     p.apparentRole == role && (
                         !p.registeredWokeTonight || (
                             p.philosopherOriginalRole != null &&
                                 table.transcript.none { m ->
                                     m.day == 1 && m.phase == ClocktowerPhase.FIRST_NIGHT &&
                                         m.seat == p.seat && m.kind == ClocktowerMsgKind.NIGHT_SECRET &&
+                                        !m.text.startsWith("【第 1 夜·哲学家】") &&
                                         m.text.contains(role.zhName)
                                 }
                             )
                         )
-                } ?: continue
-                onProgress(ClocktowerProgress(1, ClocktowerPhase.FIRST_NIGHT, idx + 1, firstNightRoles.size, seat = actor.seat))
-                if (role == ClocktowerRole.GRANDMOTHER && table.game.grandmotherChildSeat == null) {
-                    table = resolveGrandmotherChildIfNeeded(table, actor.seat)
                 }
-                table = executeInfoOrChoiceRole(table, actor, role)
-                onTranscript(table)
+                for (actor in actors) {
+                    onProgress(ClocktowerProgress(1, ClocktowerPhase.FIRST_NIGHT, idx + 1, firstNightRoles.size, seat = actor.seat))
+                    if (role == ClocktowerRole.GRANDMOTHER && table.game.grandmotherChildSeat == null) {
+                        table = resolveGrandmotherChildIfNeeded(table, actor.seat)
+                    }
+                    table = executeInfoOrChoiceRole(table, actor, role)
+                    onTranscript(table)
+                }
             }
         }
 
@@ -528,12 +542,19 @@ class ClocktowerDirector(
                 ClocktowerRole.CERENOVUS,
                 ClocktowerRole.PIT_HAG,
             )
+            val philSecondaryUtilityDone = mutableSetOf<Int>()
             for (uRole in otherUtilityRoles) {
-                val actors = table.game.players.filter {
-                    (it.alive || it.vigormortisRetained) && it.apparentRole == uRole && !it.registeredWokeTonight
+                val actors = table.game.players.filter { p ->
+                    (p.alive || p.vigormortisRetained) && p.apparentRole == uRole && (
+                        !p.registeredWokeTonight ||
+                            (uRole != ClocktowerRole.PHILOSOPHER && p.philosopherOriginalRole != null && p.seat !in philSecondaryUtilityDone)
+                        )
                 }
                 for (actor in actors) {
                     if (table.game.isFinished) break
+                    if (actor.philosopherOriginalRole != null && uRole != ClocktowerRole.PHILOSOPHER) {
+                        philSecondaryUtilityDone += actor.seat
+                    }
                     val aliveBefore = table.game.alivePlayers.map { it.seat }.toSet()
                     table = runNightUtilityActor(table, actor, isFirstNight = false)
                     val diedFromUtility = aliveBefore - table.game.alivePlayers.map { it.seat }.toSet()
@@ -748,7 +769,7 @@ class ClocktowerDirector(
 
             // 修补匠意外死亡（说书人在场时由说书人裁定，否则保留 12% 夜间随机触发）
             if (!table.game.isFinished) {
-                table.game.alivePlayers.firstOrNull { it.trueRole == ClocktowerRole.TINKER }?.let { tinker ->
+                table.game.alivePlayers.firstOrNull { it.effectiveRole == ClocktowerRole.TINKER }?.let { tinker ->
                     val shouldKill = if (table.game.humanStoryteller && storytellerAi != null) {
                         val picked = resolveStorytellerSeatPick(
                             table = table,
@@ -876,7 +897,7 @@ class ClocktowerDirector(
             }
 
             if (!table.game.isFinished) {
-                val deadKlutz = table.game.players.firstOrNull { !it.alive && it.trueRole == ClocktowerRole.KLUTZ && !it.abilityUsed }
+                val deadKlutz = table.game.players.firstOrNull { !it.alive && it.effectiveRole == ClocktowerRole.KLUTZ && !it.abilityUsed }
                 if (deadKlutz != null) {
                     val aliveTargets = table.game.alivePlayers.map { it.seat }
                     if (aliveTargets.isNotEmpty()) {
@@ -927,22 +948,25 @@ class ClocktowerDirector(
                 ClocktowerRole.MATHEMATICIAN,
             )
             for ((idx, role) in otherNightRoles.withIndex()) {
-                val actor = table.game.players.firstOrNull { p ->
+                if (role == ClocktowerRole.JUGGLER && (day != 2 || table.game.jugglerCorrectCount == null)) continue
+                val actors = table.game.players.filter { p ->
                     (p.alive || p.vigormortisRetained) && p.apparentRole == role && (
                         !p.registeredWokeTonight || (
                             p.philosopherOriginalRole != null &&
                                 table.transcript.none { m ->
                                     m.day == day && m.phase == ClocktowerPhase.OTHER_NIGHT &&
                                         m.seat == p.seat && m.kind == ClocktowerMsgKind.NIGHT_SECRET &&
+                                        !m.text.startsWith("【第 $day 夜·哲学家】") &&
                                         m.text.contains(role.zhName)
                                 }
                             )
                         )
-                } ?: continue
-                if (role == ClocktowerRole.JUGGLER && (day != 2 || table.game.jugglerCorrectCount == null)) continue
-                onProgress(ClocktowerProgress(day, ClocktowerPhase.OTHER_NIGHT, idx + 1, otherNightRoles.size, seat = actor.seat))
-                table = executeInfoOrChoiceRole(table, actor, role)
-                onTranscript(table)
+                }
+                for (actor in actors) {
+                    onProgress(ClocktowerProgress(day, ClocktowerPhase.OTHER_NIGHT, idx + 1, otherNightRoles.size, seat = actor.seat))
+                    table = executeInfoOrChoiceRole(table, actor, role)
+                    onTranscript(table)
+                }
             }
         }
 
@@ -1040,9 +1064,13 @@ class ClocktowerDirector(
                 } else null
             } else null
             if (regurgitate != null) {
+                val regPlayer = nextGame.player(regurgitate)
+                val regMsg = "昨晚已故的 ${regurgitate}号「${regPlayer.name}」竟被反刍复活，重返存活之列！"
                 nextGame = nextGame.copy(
                     players = nextGame.players.map { if (it.seat == regurgitate) it.copy(alive = true) else it },
+                    publicHistory = nextGame.publicHistory + regMsg,
                 ).refreshPassiveAuras()
+                table = table.appendStoryteller(regMsg)
             }
             table = table.copy(game = nextGame)
                 .appendSecret(currentDemon.seat, "【第 $day 夜·沙巴洛斯】你今晚袭击了 ${pair.first} 号与 ${pair.second} 号。", pair.reasoning, pair.usage)
@@ -1598,6 +1626,7 @@ class ClocktowerDirector(
             ClocktowerRole.UNDERTAKER -> {
                 val exSeat = table.game.lastExecutedSeat ?: return table
                 val exPlayer = table.game.findPlayer(exSeat)
+                val actualExRole = exPlayer?.philosopherOriginalRole ?: exPlayer?.effectiveRole
                 val suggested = table.game.computeNightInfo(seat, random = random)
                 if (suggested.isBlank()) return table
                 val info = resolveStorytellerDelivery(
@@ -1606,7 +1635,7 @@ class ClocktowerDirector(
                     roleTitle = roleTitleForStoryteller(actor),
                     teamLabel = roleTeamForStoryteller(actor),
                     abilitySummary = roleAbilityForStoryteller(actor),
-                    contextSummary = "今日处决 ${exSeat}号「${exPlayer?.name ?: "${exSeat}号"}」（真实身份：【${exPlayer?.trueRole?.zhName ?: "未知"}】）",
+                    contextSummary = "今日处决 ${exSeat}号「${exPlayer?.name ?: "${exSeat}号"}」（真实身份：【${actualExRole?.zhName ?: "未知"}】）",
                     suggestedInfo = suggested,
                 )
                 table.copy(game = table.game.appendStoryHint(seat, info)).appendSecret(seat, info)
@@ -1825,7 +1854,7 @@ class ClocktowerDirector(
         if (!(table.game.humanStoryteller && storytellerAi != null)) return table
         if (table.game.isFinished || table.game.sweetheartTriggeredSeat != null) return table
         val deadSweetheart = table.game.players.firstOrNull {
-            !it.alive && it.trueRole == ClocktowerRole.SWEETHEART
+            !it.alive && it.effectiveRole == ClocktowerRole.SWEETHEART
         } ?: return table
         val aliveTargets = table.game.alivePlayers.map { it.seat }
         if (aliveTargets.isEmpty()) return table
@@ -1848,7 +1877,7 @@ class ClocktowerDirector(
         val result = mutableMapOf<Int, Int?>()
         for (seat in targets.distinct()) {
             val target = table.game.findPlayer(seat) ?: continue
-            if (!target.trulyAlive || target.trueRole != ClocktowerRole.MAYOR) continue
+            if (!target.trulyAlive || target.effectiveRole != ClocktowerRole.MAYOR) continue
             if (!table.game.isSoberAndHealthy(target.seat) || target.protectedTonight || target.protectedFromDemonTonight) continue
             val bounceCandidates = table.game.alivePlayers.filter { it.seat != target.seat && !it.isDemon }.map { it.seat }
             if (bounceCandidates.isEmpty()) continue
@@ -1868,7 +1897,7 @@ class ClocktowerDirector(
     private suspend fun handleMoonchildDeathPickIfPending(initial: ClocktowerTable): ClocktowerTable {
         var table = initial
         val deadMoonchild = table.game.players.firstOrNull {
-            !it.alive && it.trueRole == ClocktowerRole.MOONCHILD && !it.abilityUsed
+            !it.alive && it.effectiveRole == ClocktowerRole.MOONCHILD && !it.abilityUsed
         } ?: return table
         val aliveTargets = table.game.alivePlayers.map { it.seat }
         if (aliveTargets.isEmpty()) return table

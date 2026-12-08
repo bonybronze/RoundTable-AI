@@ -2682,4 +2682,84 @@ class ClocktowerDirectorTest {
         assertNotNull(afterNightTable)
         assertFalse("白天有人死亡时，真僵怖(2)与假僵怖疯子(4)均不应在当夜被唤醒", 2 in nightWokenSeats || 4 in nightWokenSeats)
     }
+
+    @Test
+    fun `哲学家首夜选择在场钟表匠时双方均应在首夜收到信息`() = runBlocking {
+        val players = listOf(
+            ClocktowerPlayer(1, "f1", "P1", trueRole = ClocktowerRole.PHILOSOPHER),
+            ClocktowerPlayer(2, "f2", "P2", trueRole = ClocktowerRole.CLOCKMAKER),
+            ClocktowerPlayer(3, "f3", "P3", trueRole = ClocktowerRole.SAVANT),
+            ClocktowerPlayer(4, "f4", "P4", trueRole = ClocktowerRole.PIT_HAG),
+            ClocktowerPlayer(5, "f5", "P5", trueRole = ClocktowerRole.VORTEX),
+        )
+        val agents = players.associate { p ->
+            p.seat to ClocktowerSeatAgent(
+                p.friendId,
+                "stub",
+                false,
+                object : IAI {
+                    override var brandName = "AI"
+                    override var company = "AI"
+                    override var modelSet = mutableSetOf<String>()
+                    override val supportsJsonMode = true
+                    override suspend fun requestModel() = Unit
+                    @Suppress("DEPRECATION")
+                    override suspend fun chat(message: String, model: String) = ""
+                    override suspend fun chat(
+                        messages: List<ChatMessage>, model: String, systemPrompt: String?,
+                        enableThinking: Boolean, jsonMode: Boolean, webSearch: Boolean,
+                    ): String {
+                        val user = messages.lastOrNull()?.content.orEmpty()
+                        val sys = systemPrompt.orEmpty()
+                        return when {
+                            user.contains("哲学家") && sys.contains("\"role\"") -> """{"role":"钟表匠","reason":"声明钟表匠"}"""
+                            !jsonMode && !sys.contains("【输出要求】") -> "${p.seat}号发言。"
+                            else -> """{"target":null,"reason":"略"}"""
+                        }
+                    }
+                    override fun chatStream(
+                        messages: List<ChatMessage>, model: String, systemPrompt: String?,
+                        enableThinking: Boolean, jsonMode: Boolean, webSearch: Boolean,
+                    ): Flow<ChatDelta> = flow { emit(ChatDelta(content = chat(messages, model, systemPrompt, enableThinking, jsonMode, webSearch))) }
+                },
+            )
+        }
+        val game = ClocktowerGame(
+            day = 1,
+            phase = ClocktowerPhase.FIRST_NIGHT,
+            players = players,
+            script = ClocktowerScript.SECTS_AND_VIOLETS,
+        )
+        val director = ClocktowerDirector(
+            agents = agents,
+            random = Random(1),
+            pacing = TablePacing(TableTurnLimit.FAST),
+            streamIntervalMs = 0L,
+            duskPauseMs = 0L,
+        )
+        var afterFirstNight: ClocktowerTable? = null
+        val job = launch {
+            director.play(ClocktowerTable(game = game)) { updated ->
+                if (updated.game.phase == ClocktowerPhase.DAY_WHISPER) {
+                    afterFirstNight = updated
+                    throw CancellationException("stop after night 1")
+                }
+            }
+        }
+        try {
+            job.join()
+        } catch (_: Throwable) {
+        }
+        val table = requireNotNull(afterFirstNight)
+        val philClockMsg = table.transcript.firstOrNull {
+            it.seat == 1 && it.kind == ClocktowerMsgKind.NIGHT_SECRET &&
+                it.text.contains("钟表匠") && !it.text.contains("你声明并获得了")
+        }
+        val origClockMsg = table.transcript.firstOrNull {
+            it.seat == 2 && it.kind == ClocktowerMsgKind.NIGHT_SECRET && it.text.contains("钟表匠")
+        }
+        assertNotNull("哲学家首夜声明钟表匠后也应在首夜收到钟表匠信息", philClockMsg)
+        assertNotNull("原钟表匠被哲学家喝醉后首夜也仍应被唤醒收到钟表匠信息", origClockMsg)
+        assertTrue(table.game.player(2).drunk)
+    }
 }

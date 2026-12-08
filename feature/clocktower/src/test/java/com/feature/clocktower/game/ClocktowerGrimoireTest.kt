@@ -940,4 +940,111 @@ class ClocktowerGrimoireTest {
         assertTrue("早期夜间密信即使超出 36 条也应保留", promptText.contains("【第 3 夜·教授】你指定了 4 号，未产生复活。"))
         assertTrue("应包含最新公聊记录", promptText.contains("第 42 条公聊占位"))
     }
+
+    @Test
+    fun `吟游诗人处决爪牙后全员醉酒应保留过当晚并在次日黄昏后消退`() {
+        val players = samplePlayers(
+            listOf(
+                ClocktowerRole.MINSTREL,
+                ClocktowerRole.ASSASSIN,
+                ClocktowerRole.EXORCIST,
+                ClocktowerRole.GAMBLER,
+                ClocktowerRole.PUKKA,
+            ),
+        )
+        val game = ClocktowerGame(
+            day = 1,
+            phase = ClocktowerPhase.DUSK_EXECUTION,
+            players = players,
+            script = ClocktowerScript.BAD_MOON_RISING,
+            onTheBlockSeat = 2,
+            onTheBlockVotes = 3,
+        )
+        val night2 = game.settleDuskAndAdvanceNight(Random(1))
+        assertEquals(ClocktowerPhase.OTHER_NIGHT, night2.phase)
+        assertFalse("吟游诗人自身保持清醒", night2.player(1).drunk)
+        assertTrue("吟游诗人能力应使其他玩家当晚及次日醉酒", night2.player(3).drunk)
+        assertTrue(night2.player(5).drunk)
+
+        val night3 = night2.copy(phase = ClocktowerPhase.DUSK_EXECUTION, onTheBlockSeat = null)
+            .settleDuskAndAdvanceNight(Random(1))
+        assertFalse("再经过一轮黄昏后吟游诗人醉酒应消退", night3.player(3).drunk)
+        assertFalse(night3.player(5).drunk)
+    }
+
+    @Test
+    fun `送葬者应识别继位恶魔，醉酒陌客不应继续误判，主谋额外日贞洁者处决应结案`() {
+        val promotedPlayers = listOf(
+            ClocktowerPlayer(1, "f1", "P1", trueRole = ClocktowerRole.UNDERTAKER),
+            ClocktowerPlayer(2, "f2", "P2", trueRole = ClocktowerRole.SCARLET_WOMAN, effectiveRole = ClocktowerRole.IMP, apparentRole = ClocktowerRole.IMP, alive = false),
+            ClocktowerPlayer(3, "f3", "P3", trueRole = ClocktowerRole.RECLUSE, drunk = true),
+            ClocktowerPlayer(4, "f4", "P4", trueRole = ClocktowerRole.VIRGIN),
+            ClocktowerPlayer(5, "f5", "P5", trueRole = ClocktowerRole.SOLDIER),
+        )
+        val undertakerGame = ClocktowerGame(
+            day = 2,
+            phase = ClocktowerPhase.OTHER_NIGHT,
+            players = promotedPlayers,
+            lastExecutedSeat = 2,
+            script = ClocktowerScript.TROUBLE_BREWING,
+        )
+        val utInfo = undertakerGame.computeNightInfo(1, random = Random(1))
+        assertTrue("继位恶魔被处决后送葬者应看到小恶魔，实际=$utInfo", utInfo.contains("小恶魔"))
+        repeat(10) { i ->
+            assertFalse("醉酒陌客不应再被误判为邪恶", undertakerGame.registersAsEvil(3, allowMisregistration = true, random = Random(i)))
+        }
+
+        val mmGame = ClocktowerGame(
+            day = 3,
+            phase = ClocktowerPhase.DAY_NOMINATION,
+            players = listOf(
+                ClocktowerPlayer(1, "f1", "P1", trueRole = ClocktowerRole.MASTERMIND),
+                ClocktowerPlayer(2, "f2", "P2", trueRole = ClocktowerRole.IMP, alive = false),
+                ClocktowerPlayer(3, "f3", "P3", trueRole = ClocktowerRole.VIRGIN),
+                ClocktowerPlayer(4, "f4", "P4", trueRole = ClocktowerRole.EMPATH),
+                ClocktowerPlayer(5, "f5", "P5", trueRole = ClocktowerRole.WASHERWOMAN),
+            ),
+            mastermindExtraDay = true,
+            script = ClocktowerScript.TROUBLE_BREWING,
+        )
+        val afterVirgin = mmGame.beginNomination(nominatorSeat = 4, nomineeSeat = 3, random = Random(1)).game
+        assertTrue(afterVirgin.executedToday)
+        val settled = afterVirgin.settleDuskAndAdvanceNight(Random(1))
+        assertTrue("主谋额外日触发贞洁者处决善良玩家应在黄昏立即结算邪恶获胜", settled.isFinished)
+        assertEquals(ClocktowerWinner.EVIL, settled.winner)
+    }
+
+    @Test
+    fun `邪恶莽夫不泄密队友与伪装，亡骨魔死爪牙与哲学家提示词准确`() {
+        val game = ClocktowerGame(
+            day = 3,
+            phase = ClocktowerPhase.OTHER_NIGHT,
+            script = ClocktowerScript.SECTS_AND_VIOLETS,
+            demonBluffs = listOf(ClocktowerRole.ARTIST, ClocktowerRole.ORACLE, ClocktowerRole.JUGGLER),
+            players = listOf(
+                ClocktowerPlayer(1, "f1", "P1", trueRole = ClocktowerRole.GOON, alignmentEvilOverride = true),
+                ClocktowerPlayer(2, "f2", "P2", trueRole = ClocktowerRole.WITCH, alive = false, vigormortisRetained = true),
+                ClocktowerPlayer(
+                    3, "f3", "P3",
+                    trueRole = ClocktowerRole.PHILOSOPHER,
+                    effectiveRole = ClocktowerRole.EMPATH,
+                    apparentRole = ClocktowerRole.EMPATH,
+                    philosopherOriginalRole = ClocktowerRole.PHILOSOPHER,
+                    abilityUsed = true,
+                ),
+                ClocktowerPlayer(4, "f4", "P4", trueRole = ClocktowerRole.VIGORMORTIS),
+                ClocktowerPlayer(5, "f5", "P5", trueRole = ClocktowerRole.SAVANT),
+            ),
+        )
+        val goonPrompt = ClocktowerPrompt.buildSystemPrompt(game, 1)
+        assertFalse("转邪恶的莽夫不应直接获知恶魔队友", goonPrompt.contains("你的邪恶同伴"))
+        assertFalse("转邪恶的莽夫不应直接获知恶魔伪装", goonPrompt.contains("不在场的三个善良角色"))
+
+        val witchPrompt = ClocktowerPrompt.buildSystemPrompt(game, 2)
+        assertTrue("亡骨魔保留技能的已死爪牙应被明确告知保留夜晚能力", witchPrompt.contains("保留了爪牙技能"))
+
+        val philPrompt = ClocktowerPrompt.buildSystemPrompt(game, 3)
+        assertTrue("哲学家变身后应继续按新角色行动", philPrompt.contains("持续以获得的【共情者】"))
+        assertFalse("哲学家变身为持续技能角色时不应被误导停止使用技能", philPrompt.contains("请勿再规划发动"))
+    }
 }
