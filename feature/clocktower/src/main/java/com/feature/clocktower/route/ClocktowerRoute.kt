@@ -718,6 +718,7 @@ private fun mapTableState(
                     isHealthyAndSober = req.isHealthyAndSober,
                     contextSummary = req.contextSummary,
                     suggestedInfo = req.suggestedInfo,
+                    alertBanner = req.alertBanner,
                 )
             }
             is ClocktowerHumanRequest.StorytellerTargetPick -> UIClocktowerHumanAction.PickTarget(
@@ -725,6 +726,8 @@ private fun mapTableState(
                 subtitle = req.subtitle,
                 allowPass = req.allowPass,
                 targets = req.validTargets.mapNotNull { seatMap[it] },
+                isStorytellerPick = true,
+                alertBanner = req.alertBanner,
             )
         }
     }

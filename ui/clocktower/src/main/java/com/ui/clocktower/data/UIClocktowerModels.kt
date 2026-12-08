@@ -271,6 +271,8 @@ sealed interface UIClocktowerHumanAction {
         val allowPass: Boolean,
         val passLabel: String = "跳过 / 不选",
         val targets: List<UIClocktowerSeat>,
+        val isStorytellerPick: Boolean = false,
+        val alertBanner: String? = null,
     ) : UIClocktowerHumanAction
 
     data class PickPair(
@@ -309,12 +311,13 @@ sealed interface UIClocktowerHumanAction {
         val targetAvatarPath: String? = null,
         val roleTitle: String,
         val teamLabel: String,
-        val team: UIClocktowerTeam,
         val abilitySummary: String,
         val statusSummary: String,
         val isHealthyAndSober: Boolean,
         val contextSummary: String,
         val suggestedInfo: String,
+        val team: UIClocktowerTeam,
+        val alertBanner: String? = null,
     ) : UIClocktowerHumanAction
 }
 

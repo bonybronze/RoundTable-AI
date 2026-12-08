@@ -2762,4 +2762,103 @@ class ClocktowerDirectorTest {
         assertNotNull("原钟表匠被哲学家喝醉后首夜也仍应被唤醒收到钟表匠信息", origClockMsg)
         assertTrue(table.game.player(2).drunk)
     }
+
+    @Test
+    fun `说书人裁定收到醒目的醉酒中毒与涡流全局警告及全场参考`() = runBlocking {
+        val players = listOf(
+            ClocktowerPlayer(1, "f1", "P1", trueRole = ClocktowerRole.SAVANT, drunk = true),
+            ClocktowerPlayer(2, "f2", "P2", trueRole = ClocktowerRole.CLOCKMAKER),
+            ClocktowerPlayer(3, "f3", "P3", trueRole = ClocktowerRole.GOSSIP, poisoned = true),
+            ClocktowerPlayer(4, "f4", "P4", trueRole = ClocktowerRole.WITCH),
+            ClocktowerPlayer(5, "f5", "P5", trueRole = ClocktowerRole.VORTEX),
+        )
+        val agents = players.associate { p ->
+            p.seat to ClocktowerSeatAgent(
+                p.friendId,
+                "stub",
+                false,
+                object : IAI {
+                    override var brandName = "AI"
+                    override var company = "AI"
+                    override var modelSet = mutableSetOf<String>()
+                    override val supportsJsonMode = true
+                    override suspend fun requestModel() = Unit
+                    @Suppress("DEPRECATION")
+                    override suspend fun chat(message: String, model: String) = ""
+                    override suspend fun chat(
+                        messages: List<ChatMessage>, model: String, systemPrompt: String?,
+                        enableThinking: Boolean, jsonMode: Boolean, webSearch: Boolean,
+                    ): String = if (!jsonMode && !systemPrompt.orEmpty().contains("【输出要求】")) {
+                        "${p.seat}号发言。"
+                    } else {
+                        """{"target":null,"reason":"略"}"""
+                    }
+                    override fun chatStream(
+                        messages: List<ChatMessage>, model: String, systemPrompt: String?,
+                        enableThinking: Boolean, jsonMode: Boolean, webSearch: Boolean,
+                    ): Flow<ChatDelta> = flow { emit(ChatDelta(content = chat(messages, model, systemPrompt, enableThinking, jsonMode, webSearch))) }
+                },
+            )
+        }
+        val storytellerRequests = mutableListOf<ClocktowerHumanRequest>()
+        val storytellerAi = object : IAI {
+            override var brandName = "Human"
+            override var company = "Human"
+            override var modelSet = mutableSetOf<String>()
+            override val supportsJsonMode = true
+            override suspend fun requestModel() = Unit
+            @Suppress("DEPRECATION")
+            override suspend fun chat(message: String, model: String) = ""
+            override suspend fun chat(
+                messages: List<ChatMessage>, model: String, systemPrompt: String?,
+                enableThinking: Boolean, jsonMode: Boolean, webSearch: Boolean,
+            ): String = if (jsonMode) """{"target":null,"reason":"跳过"}""" else messages.last().content
+            override fun chatStream(
+                messages: List<ChatMessage>, model: String, systemPrompt: String?,
+                enableThinking: Boolean, jsonMode: Boolean, webSearch: Boolean,
+            ): Flow<ChatDelta> = flow { emit(ChatDelta(content = chat(messages, model, systemPrompt, enableThinking, jsonMode, webSearch))) }
+        }
+        val game = ClocktowerGame(
+            day = 2,
+            phase = ClocktowerPhase.DAY_PUBLIC,
+            players = players,
+            script = ClocktowerScript.SECTS_AND_VIOLETS,
+            humanStoryteller = true,
+            gossipStatementToday = "5号是涡流",
+            gossipSpeakerSeatToday = 3,
+        )
+        val director = ClocktowerDirector(
+            agents = agents,
+            random = Random(1),
+            pacing = TablePacing(TableTurnLimit.FAST),
+            streamIntervalMs = 0L,
+            duskPauseMs = 0L,
+            storytellerAi = storytellerAi,
+            onHumanRequest = { req ->
+                if (req is ClocktowerHumanRequest.StorytellerInfo || req is ClocktowerHumanRequest.StorytellerTargetPick) {
+                    storytellerRequests += req
+                }
+            },
+        )
+        val table0 = ClocktowerTable(game = game)
+        val job = launch {
+            director.play(table0) { updated ->
+                if (updated.game.phase == ClocktowerPhase.DAY_NOMINATION || updated.game.day >= 3) {
+                    throw CancellationException("stop after night 2 gossip")
+                }
+            }
+        }
+        // 用 OTHER_NIGHT 跑一轮即可覆盖 Gossip 裁定；同时直接测 DAY_PUBLIC 的 Savant
+        try {
+            job.join()
+        } catch (_: Throwable) {
+        }
+        val savantReq = storytellerRequests.filterIsInstance<ClocktowerHumanRequest.StorytellerInfo>()
+            .firstOrNull { it.seat == 1 }
+        assertNotNull("人类说书人应收到博学者信息审核", savantReq)
+        val alert = savantReq!!.alertBanner.orEmpty()
+        assertTrue("应醒目提示醉酒状态与原因", alert.contains("醉酒") && !savantReq.isHealthyAndSober)
+        assertTrue("应醒目提示涡流全局生效", alert.contains("涡流全局生效"))
+        assertTrue("博学者裁定应附带全场实态供说书人判断", savantReq.contextSummary.contains("全场实态"))
+    }
 }

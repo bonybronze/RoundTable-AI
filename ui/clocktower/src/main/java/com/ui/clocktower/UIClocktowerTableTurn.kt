@@ -43,6 +43,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.ui.clocktower.data.UIClocktowerHumanAction
+import com.ui.clocktower.data.UIClocktowerTeam
 import com.ui.clocktower.data.UIClocktowerSeat
 import com.ui.clocktower.data.UIClocktowerTableState
 import com.ui.clocktower.data.accentColor
@@ -123,11 +124,15 @@ internal fun ClocktowerTurnPanel(
                         )
                     }
                 }
+                if (!action.alertBanner.isNullOrBlank()) {
+                    StorytellerAlertBanner(text = action.alertBanner, night = night)
+                }
                 if (action.subtitle.isNotBlank()) {
                     Text(
                         text = action.subtitle,
                         fontSize = UITableTokens.FsMeta,
-                        color = dimColor,
+                        color = if (action.isStorytellerPick) textColor.copy(alpha = 0.88f) else dimColor,
+                        lineHeight = 16.sp,
                     )
                 }
                 FlowRow(
@@ -135,11 +140,18 @@ internal fun ClocktowerTurnPanel(
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     action.targets.forEach { t ->
+                        val chipRole = t.trueRoleLabel.ifBlank { t.apparentRoleLabel }
+                        val roleAccent = if (action.isStorytellerPick && t.team != UIClocktowerTeam.UNKNOWN) {
+                            t.team.accentColor(night = night)
+                        } else {
+                            accent
+                        }
+                        val statusBgAlpha = if (night) 0.22f else 0.12f
                         Row(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(50))
-                                .background(accent.copy(alpha = if (night) 0.22f else 0.12f))
-                                .border(0.75.dp, accent.copy(alpha = if (night) 0.48f else 0.28f), RoundedCornerShape(50))
+                                .background(roleAccent.copy(alpha = statusBgAlpha))
+                                .border(0.75.dp, roleAccent.copy(alpha = if (night) 0.48f else 0.30f), RoundedCornerShape(50))
                                 .clickable { onSubmitTarget(t.seat) }
                                 .padding(start = 6.dp, end = 12.dp, top = 5.dp, bottom = 5.dp),
                             verticalAlignment = Alignment.CenterVertically,
@@ -147,11 +159,21 @@ internal fun ClocktowerTurnPanel(
                         ) {
                             UIAvatar(name = t.name, avatarPath = t.avatarPath, size = 20.dp, shape = CircleShape)
                             Text(
-                                text = "${t.seat}号 ${t.name}",
+                                text = if (action.isStorytellerPick && chipRole.isNotBlank()) {
+                                    "${t.seat}号 ${t.name}·$chipRole"
+                                } else {
+                                    "${t.seat}号 ${t.name}"
+                                },
                                 fontSize = UITableTokens.FsName,
                                 fontWeight = FontWeight.SemiBold,
-                                color = accent,
+                                color = roleAccent,
                             )
+                            if (action.isStorytellerPick) {
+                                if (t.poisoned) StorytellerMicroStatus("毒", if (night) Color(0xFFB88AF7) else UITableTokens.PoisonPurple)
+                                if (t.drunk) StorytellerMicroStatus("醉", Color(0xFFD9822B))
+                                if (t.isProtected || t.isExecutionProtected) StorytellerMicroStatus("护", if (night) UITableTokens.TealNight else UITableTokens.Teal)
+                                if (!t.alive) StorytellerMicroStatus("亡", UITableTokens.VoteRed)
+                            }
                         }
                     }
                 }
@@ -485,10 +507,16 @@ internal fun ClocktowerTurnPanel(
                     mutableStateOf(action.suggestedInfo)
                 }
                 val teamColor = action.team.accentColor(night = night)
-                val statusColor = if (action.isHealthyAndSober) {
-                    if (night) UITableTokens.SelfBlueNight else UITableTokens.SelfBlue
-                } else {
-                    if (night) Color(0xFFB88AF7) else UITableTokens.PoisonPurple
+                val statusColor = when {
+                    action.statusSummary.contains("涡流") -> UITableTokens.VoteRed
+                    action.statusSummary.contains("中毒") || action.statusSummary.contains("毒") ->
+                        if (night) Color(0xFFB88AF7) else UITableTokens.PoisonPurple
+                    action.statusSummary.contains("醉酒") || action.statusSummary.contains("醉") ->
+                        if (night) Color(0xFFF5A54A) else Color(0xFFD9822B)
+                    action.isHealthyAndSober ->
+                        if (night) UITableTokens.SelfBlueNight else UITableTokens.SelfBlue
+                    else ->
+                        if (night) Color(0xFFB88AF7) else UITableTokens.PoisonPurple
                 }
 
                 Column(
@@ -528,15 +556,24 @@ internal fun ClocktowerTurnPanel(
                                 Text(
                                     text = action.statusSummary,
                                     fontSize = 11.5.sp,
-                                    fontWeight = FontWeight.Medium,
+                                    fontWeight = if (action.isHealthyAndSober) FontWeight.Medium else FontWeight.Bold,
                                     color = statusColor,
                                     modifier = Modifier
                                         .clip(RoundedCornerShape(50))
-                                        .background(statusColor.copy(alpha = 0.14f))
+                                        .background(statusColor.copy(alpha = if (action.isHealthyAndSober) 0.14f else 0.22f))
+                                        .border(
+                                            width = if (action.isHealthyAndSober) 0.dp else 0.8.dp,
+                                            color = statusColor.copy(alpha = if (action.isHealthyAndSober) 0f else 0.55f),
+                                            shape = RoundedCornerShape(50),
+                                        )
                                         .padding(horizontal = 8.dp, vertical = 2.dp),
                                 )
                             }
                         }
+                    }
+
+                    if (!action.alertBanner.isNullOrBlank()) {
+                        StorytellerAlertBanner(text = action.alertBanner, night = night)
                     }
 
                     // 角色技能与场上参照信息
@@ -612,6 +649,53 @@ internal fun ClocktowerTurnPanel(
             }
         }
     }
+}
+
+@Composable
+private fun StorytellerAlertBanner(
+    text: String,
+    night: Boolean,
+) {
+    val bannerColor = when {
+        text.contains("涡流") || text.contains("双子") || text.contains("主谋") -> UITableTokens.VoteRed
+        text.contains("毒") -> if (night) Color(0xFFB88AF7) else UITableTokens.PoisonPurple
+        text.contains("醉") -> if (night) Color(0xFFF5A54A) else Color(0xFFD9822B)
+        else -> if (night) UITableTokens.SelfBlueNight else UITableTokens.SelfBlue
+    }
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(UIRadiusControl))
+            .background(bannerColor.copy(alpha = if (night) 0.18f else 0.12f))
+            .border(1.dp, bannerColor.copy(alpha = if (night) 0.55f else 0.42f), RoundedCornerShape(UIRadiusControl))
+            .padding(horizontal = 10.dp, vertical = 7.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = text,
+            fontSize = 12.sp,
+            fontWeight = FontWeight.Bold,
+            color = bannerColor,
+            lineHeight = 16.sp,
+        )
+    }
+}
+
+@Composable
+private fun StorytellerMicroStatus(
+    label: String,
+    color: Color,
+) {
+    Text(
+        text = label,
+        fontSize = 10.sp,
+        fontWeight = FontWeight.Bold,
+        color = Color.White,
+        modifier = Modifier
+            .clip(RoundedCornerShape(50))
+            .background(color)
+            .padding(horizontal = 5.dp, vertical = 1.dp),
+    )
 }
 
 @Composable
