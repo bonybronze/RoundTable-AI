@@ -23,10 +23,10 @@ object ClocktowerPrompt {
         // 注意：酒鬼玩家在系统提示词中绝对不能得知自己是酒鬼，只能看到 apparentRole
         val role = me.apparentRole
         val scriptRoles = ClocktowerSetupRules.rolesFor(game.script)
-        val towns = scriptRoles.filter { it.team == ClocktowerTeam.TOWNSFOLK }.joinToString("、") { it.zhName }
-        val outsiders = scriptRoles.filter { it.team == ClocktowerTeam.OUTSIDER }.joinToString("、") { it.zhName }
-        val minions = scriptRoles.filter { it.team == ClocktowerTeam.MINION }.joinToString("、") { it.zhName }
-        val demons = scriptRoles.filter { it.team == ClocktowerTeam.DEMON }.joinToString("、") { it.zhName }
+        val towns = scriptRoles.filter { it.team == ClocktowerTeam.TOWNSFOLK }.joinToString("、") { "${it.zhName}(${it.enName})" }
+        val outsiders = scriptRoles.filter { it.team == ClocktowerTeam.OUTSIDER }.joinToString("、") { "${it.zhName}(${it.enName})" }
+        val minions = scriptRoles.filter { it.team == ClocktowerTeam.MINION }.joinToString("、") { "${it.zhName}(${it.enName})" }
+        val demons = scriptRoles.filter { it.team == ClocktowerTeam.DEMON }.joinToString("、") { "${it.zhName}(${it.enName})" }
         val teammates = if (me.isEvil && me.effectiveRole != ClocktowerRole.GOON) {
             game.players.filter { it.isEvil && it.seat != seat }
         } else {
@@ -174,10 +174,11 @@ object ClocktowerPrompt {
         } else {
             ""
         }
+        val publicClaimLedger = buildPublicClaimLedger(table)
         return listOf(
             ChatMessage.user(
                 """
-                $secretPinBlock【你截至目前亲眼看到与听到的牌桌记录（已严格过滤他人私聊）】
+                $secretPinBlock$publicClaimLedger【你截至目前亲眼看到与听到的牌桌记录（已严格过滤他人私聊）】
                 $historyText
 
                 【当前轮到你的行动要求】
@@ -186,6 +187,83 @@ object ClocktowerPrompt {
                 """.trimIndent(),
             ),
         )
+    }
+
+    internal data class PublicRoleClaim(
+        val day: Int,
+        val role: ClocktowerRole,
+        val snippet: String,
+    )
+
+    internal fun buildPublicClaimLedger(table: ClocktowerTable): String {
+        val scriptRoles = ClocktowerSetupRules.rolesFor(table.game.script)
+            .sortedByDescending { it.zhName.length }
+        if (scriptRoles.isEmpty()) return ""
+        val rolesPattern = scriptRoles.joinToString("|") { Regex.escape(it.zhName) }
+        val selfPrefix = "(?:我[^，,。！？；;0-9]{0,8}(?:是|拿(?:的|了)?(?:是)?|认(?:领)?|跳(?:的|了)?|抽到(?:的|了)?)|(?:^|[，,：: ])我(?:[，, ]*真)?|(?:^|[，,：: ])(?:底牌|身份)(?:是)?[：: ]*)"
+        val claimRegex = Regex("$selfPrefix[【「]?($rolesPattern)[】」]?(?=$|[，,。.！!？?：:；;（(\\[\\]\"”]|牌|身份|两|首夜|昨夜|第|今晚|昨晚|能力|视角|信息|查|验|护|毒|杀|死|看|给|没|在)")
+        val roleByZh = scriptRoles.associateBy { it.zhName }
+        val negationTokens = listOf("不是", "并非", "绝非", "而非", "不像", "没拿", "没跳", "未跳", "假扮", "假冒", "伪装", "假设", "如果", "假如", "要是", "怀疑")
+        val claimsBySeat = linkedMapOf<Int, MutableList<PublicRoleClaim>>()
+
+        for (msg in table.transcript) {
+            if (msg.visibility != TableVisibility.Public) continue
+            if (msg.kind != ClocktowerMsgKind.SPEECH) continue
+            val speakerSeat = msg.seat ?: continue
+            val clauses = msg.text.split(Regex("[。！？\n；;]+"))
+            for (rawClause in clauses) {
+                val clause = rawClause.trim()
+                if (clause.isEmpty()) continue
+                for (m in claimRegex.findAll(clause)) {
+                    val matchedName = m.groupValues[1]
+                    val role = roleByZh[matchedName] ?: continue
+                    val roleStart = m.groups[1]?.range?.first ?: continue
+                    val prefixWindow = clause.substring((roleStart - 10).coerceAtLeast(0), roleStart)
+                    if (negationTokens.any { prefixWindow.contains(it) }) continue
+                    if (Regex("[0-9]+号").containsMatchIn(prefixWindow)) continue
+                    val snippet = clause.take(44) + if (clause.length > 44) "…" else ""
+                    val list = claimsBySeat.getOrPut(speakerSeat) { mutableListOf() }
+                    if (list.lastOrNull()?.role != role) {
+                        list += PublicRoleClaim(day = msg.day, role = role, snippet = snippet)
+                    }
+                }
+            }
+        }
+        if (claimsBySeat.isEmpty()) return ""
+
+        val sortedPlayers = table.game.players.sortedBy { it.seat }
+        val unclaimed = sortedPlayers.filter { it.seat !in claimsBySeat }
+        val latestRoles = claimsBySeat.values.map { it.last().role }
+        val townsClaimed = latestRoles.count { it.team == ClocktowerTeam.TOWNSFOLK }
+        val outsidersClaimed = latestRoles.count { it.team == ClocktowerTeam.OUTSIDER }
+        val evilClaimed = latestRoles.count { it.team.isEvil }
+
+        return buildString {
+            appendLine("【截至当前公开身份宣称台账（仅摘录本人公聊自称，真假与醉毒请结合局势自辨）】")
+            for (p in sortedPlayers) {
+                val history = claimsBySeat[p.seat] ?: continue
+                val stateTag = if (p.alive) "" else "(已死)"
+                val chain = history.joinToString(" → ") {
+                    "D${it.day}自称【${it.role.zhName}(${it.role.team.label})】"
+                }
+                val latestQuote = history.last().snippet
+                appendLine("- ${p.seat}号「${p.name}」$stateTag：$chain（原句：“$latestQuote”）")
+            }
+            if (unclaimed.isNotEmpty()) {
+                val names = unclaimed.joinToString("、") {
+                    "${it.seat}号「${it.name}」${if (it.alive) "" else "(已死)"}"
+                }
+                appendLine("- 尚未在公聊明确自称角色：$names")
+            }
+            val stdNote = if (sortedPlayers.size in ClocktowerSetupRules.MIN_PLAYERS..ClocktowerSetupRules.MAX_PLAYERS) {
+                val dist = ClocktowerSetupRules.baseDistribution(sortedPlayers.size)
+                "；${sortedPlayers.size}人默认基准为 ${dist.townsfolk} 镇民 / ${dist.outsiders} 外来者（受角色修正与隐匿/伪装影响）"
+            } else {
+                ""
+            }
+            appendLine("- 公开自称阵营统计：镇民 $townsClaimed 人、外来者 $outsidersClaimed 人、邪恶 $evilClaimed 人$stdNote。")
+            appendLine()
+        }
     }
 
     private fun formatMsgForContext(table: ClocktowerTable, msg: ClocktowerMessage): String {

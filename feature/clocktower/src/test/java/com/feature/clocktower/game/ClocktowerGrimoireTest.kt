@@ -1047,4 +1047,85 @@ class ClocktowerGrimoireTest {
         assertTrue("哲学家变身后应继续按新角色行动", philPrompt.contains("持续以获得的【共情者】"))
         assertFalse("哲学家变身为持续技能角色时不应被误导停止使用技能", philPrompt.contains("请勿再规划发动"))
     }
+
+    @Test
+    fun `剧本角色池包含中英对照且公开宣称台账仅摘录公聊本人自称不泄漏私聊`() {
+        val players = listOf(
+            ClocktowerPlayer(1, "f1", "哈基米", trueRole = ClocktowerRole.MASTERMIND),
+            ClocktowerPlayer(2, "f2", "大肥鱼", trueRole = ClocktowerRole.ZOMBUUL),
+            ClocktowerPlayer(3, "f3", "墨玄", trueRole = ClocktowerRole.PROFESSOR),
+            ClocktowerPlayer(4, "f4", "月汐", trueRole = ClocktowerRole.LUNATIC, apparentRole = ClocktowerRole.ZOMBUUL),
+            ClocktowerPlayer(5, "f5", "澜汐", trueRole = ClocktowerRole.PACIFIST),
+            ClocktowerPlayer(6, "f6", "龙娘", trueRole = ClocktowerRole.INNKEEPER),
+            ClocktowerPlayer(7, "f7", "傻包", trueRole = ClocktowerRole.COURTIER),
+            ClocktowerPlayer(8, "f8", "海棠", trueRole = ClocktowerRole.GOSSIP),
+        )
+        val game = ClocktowerGame(
+            day = 4,
+            phase = ClocktowerPhase.DAY_PUBLIC,
+            players = players,
+            script = ClocktowerScript.BAD_MOON_RISING,
+        )
+        val sysPrompt = ClocktowerPrompt.buildSystemPrompt(game, 3)
+        assertTrue("镇民池应含中英对照", sysPrompt.contains("弄臣(Fool)"))
+        assertTrue("外来者池应含中英对照", sysPrompt.contains("莽夫(Goon)"))
+
+        val table = com.feature.clocktower.engine.ClocktowerTable(
+            game = game,
+            transcript = listOf(
+                // 私聊跳牌绝不可出现在公开台账里
+                com.feature.clocktower.engine.ClocktowerMessage(
+                    day = 1,
+                    phase = com.feature.clocktower.game.ClocktowerPhase.DAY_WHISPER,
+                    seat = 2,
+                    kind = com.feature.clocktower.engine.ClocktowerMsgKind.WHISPER,
+                    visibility = com.core.table.TableVisibility.Participants(setOf(2, 5)),
+                    text = "私聊跟你说，我是祖母，保2号没死过。",
+                ),
+                // 正常公聊自称（含简化自称与“我摊牌，我是X”）
+                com.feature.clocktower.engine.ClocktowerMessage(
+                    day = 3,
+                    phase = com.feature.clocktower.game.ClocktowerPhase.DAY_PUBLIC,
+                    seat = 1,
+                    kind = com.feature.clocktower.engine.ClocktowerMsgKind.SPEECH,
+                    visibility = com.core.table.TableVisibility.Public,
+                    text = "昨夜4号倒下，我摊牌，我是莽夫。一直观望是因为外来者没信息。",
+                ),
+                com.feature.clocktower.engine.ClocktowerMessage(
+                    day = 3,
+                    phase = com.feature.clocktower.game.ClocktowerPhase.DAY_PUBLIC,
+                    seat = 4,
+                    kind = com.feature.clocktower.engine.ClocktowerMsgKind.SPEECH,
+                    visibility = com.core.table.TableVisibility.Public,
+                    text = "我侍女两夜查的都是边角位，并不是茶艺师。如果我是水手早跳了。",
+                ),
+                // 讨论他人角色与否定词不应被误统计成3号自称赌徒/教授外他人角色
+                com.feature.clocktower.engine.ClocktowerMessage(
+                    day = 4,
+                    phase = com.feature.clocktower.game.ClocktowerPhase.DAY_PUBLIC,
+                    seat = 3,
+                    kind = com.feature.clocktower.engine.ClocktowerMsgKind.SPEECH,
+                    visibility = com.core.table.TableVisibility.Public,
+                    text = "我不是赌徒，2号认的弄臣可能是假的，我非常确定我是教授。",
+                ),
+                com.feature.clocktower.engine.ClocktowerMessage(
+                    day = 4,
+                    phase = com.feature.clocktower.game.ClocktowerPhase.DAY_PUBLIC,
+                    seat = 7,
+                    kind = com.feature.clocktower.engine.ClocktowerMsgKind.SPEECH,
+                    visibility = com.core.table.TableVisibility.Public,
+                    text = "我是侍臣，首夜点过普卡。",
+                ),
+            ),
+        )
+        val convText = ClocktowerPrompt.buildConversation(table, 3, "请发言").single().content
+        assertTrue("应收录1号莽夫公开宣称", convText.contains("1号「哈基米」：D3自称【莽夫(外来者)】"))
+        assertTrue("应收录4号侍女公开宣称", convText.contains("4号「月汐」：D3自称【侍女(镇民)】"))
+        assertTrue("应收录3号教授公开宣称（不受“非常”误伤）", convText.contains("3号「墨玄」：D4自称【教授(镇民)】"))
+        assertTrue("应收录7号侍臣公开宣称", convText.contains("7号「傻包」：D4自称【侍臣(镇民)】"))
+        assertFalse("私聊中的祖母身份绝不能泄漏到公开台账", convText.contains("祖母"))
+        assertFalse("否定句“我不是赌徒”不应误判为自称赌徒", convText.contains("自称【赌徒"))
+        assertFalse("条件句“如果我是水手”不应误判为自称水手", convText.contains("自称【水手"))
+        assertTrue("应统计镇民与外来者宣称人数及8人标准对照", convText.contains("镇民 3 人、外来者 1 人") && convText.contains("8人默认基准为 5 镇民 / 1 外来者"))
+    }
 }
